@@ -16,6 +16,14 @@ makes it worth keeping.
 
 ### Changed
 
+- **The test suite now checks explicit imports with `ExplicitImports.jl`.**
+  `test/quality/explicit_imports.jl` runs `test_explicit_imports(SparseIdentification; ...)` in the
+  `core` group, adding `ExplicitImports` (`1.15`) to `test/Project.toml`. Three unused
+  `GeometricBase` imports (`issymmetric`, `isstifflyaccurate`, `order`) are removed from
+  `src/SparseIdentification.jl`, and the four extended trait methods (`isexplicit`, `isimplicit`,
+  `issymplectic`, `isenergypreserving`) use the imported bindings unqualified so
+  `no_stale_explicit_imports` passes with no ignores.
+
 - `Pkg.test()` no longer runs the doctests. `test/quality/doctests.jl` is now the group
   `doctests`, which an empty `ARGS` does not run; `Pkg.test(test_args = ["doctests"])` runs it.
   In CI the Doctests job stays their runner, so the test matrix no longer runs them a second time.

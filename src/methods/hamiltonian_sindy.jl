@@ -65,11 +65,11 @@ end
 
 # The identified model is J∇H for a scalar H, so it is symplectic and conserves H exactly,
 # whatever the fitted coefficients turn out to be. This is the whole point of the method.
-GeometricBase.issymplectic(::HamiltonianSINDy) = true
-GeometricBase.isenergypreserving(::HamiltonianSINDy) = true
+issymplectic(::HamiltonianSINDy) = true
+isenergypreserving(::HamiltonianSINDy) = true
 # The regression goes through an implicit-midpoint step, so it is not a direct solve.
-GeometricBase.isexplicit(::HamiltonianSINDy) = false
-GeometricBase.isimplicit(::HamiltonianSINDy) = true
+isexplicit(::HamiltonianSINDy) = false
+isimplicit(::HamiltonianSINDy) = true
 
 """
     HamiltonianSINDyResult

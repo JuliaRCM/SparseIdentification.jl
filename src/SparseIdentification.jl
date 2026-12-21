@@ -20,8 +20,7 @@ import SimpleSolvers: solve, solve!
 # for callers who reach them through this package.
 import GeometricBase: basis, datatype, arrtype, equations, functions, nsamples, parameters,
                       timestep, name, description, reference,
-                      isexplicit, isimplicit, issymmetric, issymplectic,
-                      isenergypreserving, isstifflyaccurate, order
+                      isexplicit, isimplicit, issymplectic, isenergypreserving
 
 # `AbstractSolver` is GeometricBase's, and the solvers here are subtypes of it rather than of a
 # second abstract type of the same name. Declaring one locally would make `using GeometricBase`
@@ -35,16 +34,16 @@ RuntimeGeneratedFunctions.init(@__MODULE__)
 export basis, datatype, arrtype, equations, functions, nsamples, parameters, timestep
 export name, description, reference
 
-# `isexplicit`, `isimplicit`, `issymmetric`, `issymplectic`, `isenergypreserving`,
-# `isstifflyaccurate` and `order` are imported above but deliberately NOT exported.
-# GeometricIntegratorsBase defines its own generics of those names rather than extending
-# GeometricBase's stubs, and exports them; a session with both `using SparseIdentification` and
-# `using GeometricIntegrators` would then see two different bindings under one name and resolve it
-# to neither. Reach them qualified — `SparseIdentification.issymplectic(method)` — as SimpleSolvers
-# has callers do with `status` and `isconverged`, and for the same reason.
+# `isexplicit`, `isimplicit`, `issymplectic` and `isenergypreserving` are imported above and
+# extended below, but deliberately NOT exported. GeometricIntegratorsBase defines its own generics
+# of those names rather than extending GeometricBase's stubs, and exports them; a session with both
+# `using SparseIdentification` and `using GeometricIntegrators` would then see two different
+# bindings under one name and resolve it to neither. Reach them qualified —
+# `SparseIdentification.issymplectic(method)` — as SimpleSolvers has callers do with `status` and
+# `isconverged`, and for the same reason.
 #
-# Four of them carry methods here; `issymmetric`, `isstifflyaccurate` and `order` describe a
-# Runge–Kutta tableau and are left at GeometricBase's `missing`.
+# `issymmetric`, `isstifflyaccurate` and `order` describe a Runge–Kutta tableau and are left at
+# GeometricBase's `missing`.
 
 export calculate_nparams, hamiltonian_poly
 

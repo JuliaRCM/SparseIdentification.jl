@@ -44,11 +44,11 @@ function GeometricBase.reference(::SINDy)
 end
 
 # The identified model is a general vector field: nothing constrains it to conserve anything.
-GeometricBase.issymplectic(::SINDy) = false
-GeometricBase.isenergypreserving(::SINDy) = false
+issymplectic(::SINDy) = false
+isenergypreserving(::SINDy) = false
 # The regression is a direct linear solve.
-GeometricBase.isexplicit(::SINDy) = true
-GeometricBase.isimplicit(::SINDy) = false
+isexplicit(::SINDy) = true
+isimplicit(::SINDy) = false
 
 """
     SINDyResult
