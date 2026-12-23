@@ -102,7 +102,7 @@ makes it worth keeping.
 - **The scripts in `scripts/` run against the current API (K7).** Ten of the eleven stopped at
   `Package DifferentialEquations not found in current path`; `verify_thesis_examples.jl` ran and is
   unchanged. `scripts/Project.toml` is new and holds their environment, with CairoMakie in place of
-  `Plots`. Seven of the ten were near-copies that differed in the system and the sampling, and are
+  `Plots`. Seven of the ten repeated one workflow for different systems and samplings, and are
   now two drivers, each of which prints the identified coefficients beside the exact ones and saves
   a figure per system in `results/`, or in the directory that `--results-dir` names:
 
@@ -115,11 +115,11 @@ makes it worth keeping.
   | `hamiltonian_sindy.jl`, `oscillators` | `multi_traj_trig_2D.jl`, `multi_traj_trig_1D.jl` |
   | `hamiltonian_sindy.jl`, `saddle_centre` | `uniSam_PCR3BP.jl` |
 
-  The Hamiltonian fits use exact state pairs; the old scripts asked for noise of `0.05` on them. The
-  second degree of freedom of `multi_traj_trig_1D.jl` was always zero, so its terms could not be
-  identified. The field of `uniSam_PCR3BP.jl` was a linear saddle and centre and not the three-body
-  problem, which the new name says. The other three are deleted, because none could identify its
-  system:
+  The Hamiltonian fits use state pairs without noise, and the `linear` fit derivatives without
+  noise; the old scripts asked for noise of `0.05` on them. The second degree of freedom of
+  `multi_traj_trig_1D.jl` was always zero, so its terms could not be identified. The field of
+  `uniSam_PCR3BP.jl` was a linear saddle and centre and not the three-body problem, which the new
+  name says. The other three are deleted, because none could identify its system:
 
   - `non-hamil_examples/ex3_Cylinder.jl` read four CSV files that are not in the repository.
   - `3bodyProb_2dim.jl` had misplaced parentheses in its force, so its field was not Hamiltonian,

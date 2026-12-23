@@ -114,6 +114,10 @@ end
 
     sol = integrate(ODEProblem(result, (0.0, 1.0), 0.01, [2.0, 0.0]), Gauss(2))
     @test sol.q[end]≈2exp(-0.1) .* [cos(2.0), -sin(2.0)] atol=1e-8
+
+    # The field is a `Function`, and still displays its coefficients.
+    vf = SINDyVectorField(result)
+    @test occursin(repr(parameters(result)), repr("text/plain", vf))
 end
 
 @testset "SINDyData from a GeometricSolution" begin
