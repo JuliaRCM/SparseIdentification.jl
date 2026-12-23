@@ -89,6 +89,7 @@ end
     # H = p²/2m + k q²/2 with m = 1, so ż = J∇H = (p, -k q).
     k = parameters(ref).k
     vf = HamiltonianSINDyVectorField(result)
+    @test occursin(repr(parameters(result)), repr("text/plain", vf))
     dz = zeros(2)
     for _ in 1:5
         z = randn(2)
@@ -104,6 +105,29 @@ end
     @test idsol isa GeometricSolutions.GeometricSolution
     @test all(n -> all(isfinite, idsol.q[n]) && all(isfinite, idsol.p[n]),
         eachindex(idsol.q))
+end
+
+@testset "Round trip of a SINDy result" begin
+    # A damped rotation, whose flow is known: x(t) = e^{-t/10} (2cos 2t, -2sin 2t) from (2, 0).
+    A = [-0.1 2.0; -2.0 -0.1]
+    x = randn(2, 100)
+    result = identify(SINDyData(x, A * x), SINDy(CompoundBasis(polyorder = 2)))
+
+    sol = integrate(ODEProblem(result, (0.0, 1.0), 0.01, [2.0, 0.0]), Gauss(2))
+    @test sol.q[end]≈2exp(-0.1) .* [cos(2.0), -sin(2.0)] atol=1e-8
+
+    # The field is a `Function`, and still displays its coefficients.
+    vf = SINDyVectorField(result)
+    @test occursin(repr(parameters(result)), repr("text/plain", vf))
+
+    # `evaluate` accepts non-`Vector` state types such as `GeometricBase.StateVariable` on every
+    # overload (single state, vector of states, and state matrix).
+    basis = CompoundBasis(polyorder = 2)
+    x₁, x₂ = [1.0, 2.0], [3.0, 4.0]
+    sv₁, sv₂ = StateVariable(x₁), StateVariable(x₂)
+    @test evaluate(sv₁, basis) == evaluate(x₁, basis)
+    @test evaluate([sv₁, sv₂], basis) == evaluate([x₁, x₂], basis)
+    @test evaluate(StateVariable(hcat(x₁, x₂)), basis) == evaluate(hcat(x₁, x₂), basis)
 end
 
 @testset "SINDyData from a GeometricSolution" begin

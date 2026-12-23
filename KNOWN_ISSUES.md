@@ -51,22 +51,17 @@ file when its fix merges, and the CHANGELOG entry of the fix names its ID.
 
 ### K6 · `SINDyVectorField` allocates 320 B per right-hand-side call
 
-- location: `test/`
-- evidence: — 160 B for the library row `evaluate` returns and 192 B for
+- location: `src/methods/sindy.jl` `function (vf::SINDyVectorField)(dy, y)`
+- evidence: — 160 B for the library row `evaluate` returns and 160 B for
   `yPool * coefficients` — against 0 B for `HamiltonianSINDyVectorField`. This is the
   `ODEProblem(result, …) → integrate` path, so it is the hot loop for anyone integrating an
-  identified system. `evaluate` is also not inferable, because `EVALUATOR_CACHE`'s value type is
+  identified system. The 320 B are for a `Vector` state of dimension 2 and a cubic library; an
+  integrator passes its own state type, which `evaluate` first copies into a `Vector`, so the same
+  call costs 400 B there. `evaluate` is also not inferable, because `EVALUATOR_CACHE`'s value type is
   `Any`; the function barrier in `_tabulate` keeps the batch path fast, so the cost falls on the
   single-state path alone. Nothing in `test/` pins either figure.
 - kind: defect
 - found: 2026-09-03
-
-### K7 · The scripts in `scripts/` have not been ported
-
-- location: `scripts/`
-- evidence: and still call the old API and `Plots`.
-- kind: defect
-- found: 2026-09-01
 
 ### K9 · Four of the eight docstring doctests draw random numbers without a seed.
 
