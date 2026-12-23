@@ -362,10 +362,15 @@ function evaluate(data::AbstractMatrix, basis::AbstractBasis)
     _tabulate(_evaluator(basis, size(data, 1)), eachcol(data))
 end
 
+# The generated evaluator allocates its output from the type of its argument, which works for an
+# `Array` or a view into one, but not for a general `AbstractVector` such as an integrator's state
+# variable. `Vector` and views into `Array` are returned without copying.
+_snapshot(x::Vector) = x
+_snapshot(x::SubArray{<:Any, 1, <:Array}) = x
+_snapshot(x::AbstractVector) = convert(Vector, x)
+
 function evaluate(data::AbstractVector{<:Number}, basis::AbstractBasis)
-    # The generated evaluator allocates its output from the type of its argument, which works for an
-    # `Array` but not for the state variable an integrator passes. A `Vector` is not copied here.
-    transpose(_evaluator(basis, length(data))(convert(Vector, data)))
+    transpose(_evaluator(basis, length(data))(_snapshot(data)))
 end
 
 function evaluate(data::AbstractVector{<:AbstractVector}, basis::AbstractBasis)
@@ -381,11 +386,11 @@ function _tabulate(f, snapshots)
 
     # The first evaluation fixes the element type and the number of candidate functions, which is
     # what the output is sized from.
-    φ = f(first(snapshots))
+    φ = f(_snapshot(first(snapshots)))
     Θ = similar(φ, length(snapshots), length(φ))
 
     for (i, snapshot) in enumerate(snapshots)
-        Θ[i, :] .= f(snapshot)
+        Θ[i, :] .= f(_snapshot(snapshot))
     end
 
     return Θ

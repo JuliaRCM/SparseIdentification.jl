@@ -45,12 +45,13 @@ const SYSTEMS = (
 states(solution) = reduce(hcat, SINDyData(solution).x)
 
 function run_system(name, results_dir)
+    Random.seed!(1234)
     s = SYSTEMS[name]
     d = length(s.x₀)
     println("\n", name)
 
     data = SINDyData(integrate(ODEProblem(s.v, (0.0, s.final_time), s.Δt, s.x₀), Gauss(2)))
-    ẋ = [v .+ s.noise .* randn(d) for v in data.ẋ]
+    ẋ = iszero(s.noise) ? data.ẋ : [v .+ s.noise .* randn(d) for v in data.ẋ]
 
     basis = CompoundBasis(polyorder = s.polyorder)
     result = identify(SINDyData(data.x, ẋ), SINDy(basis; λ = s.λ))
@@ -71,7 +72,6 @@ end
 
 function main(args)
     names, results_dir = parse_arguments(args, SYSTEMS)
-    Random.seed!(1234)
     foreach(name -> run_system(name, results_dir), names)
 end
 

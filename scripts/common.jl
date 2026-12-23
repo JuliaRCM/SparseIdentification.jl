@@ -7,29 +7,32 @@ using Printf
 """
     parse_arguments(args, systems) -> (names, results_dir)
 
-The names of the systems to run and the directory for the figures, from `--system <name>` (default:
-every key of `systems`) and `--results-dir <path>` (default: `results/` at the repository root).
-Any other argument, a missing value and an unknown system each throw an `ArgumentError`.
+The names of the systems to run and the directory for the figures, from `--system <name>`
+(repeatable; default: every key of `systems`) and `--results-dir <path>` (default: `results/` at
+the repository root). Any other argument, a missing value and an unknown system each throw an
+`ArgumentError`.
 """
 function parse_arguments(args, systems)
-    names = collect(keys(systems))
+    selected = Symbol[]
     results_dir = joinpath(@__DIR__, "..", "results")
 
     for pair in Iterators.partition(args, 2)
-        length(pair) == 2 || throw(ArgumentError("`$(pair[1])` needs a value"))
-        argument, value = pair
+        argument = pair[1]
+        argument in ("--system", "--results-dir") || throw(ArgumentError(
+            "unknown argument `$argument`; this script takes --system, --results-dir"))
+        length(pair) == 2 || throw(ArgumentError("`$argument` needs a value"))
+        value = pair[2]
         if argument == "--system"
-            Symbol(value) in keys(systems) || throw(ArgumentError(
+            name = Symbol(value)
+            name in keys(systems) || throw(ArgumentError(
                 "unknown system `$value`; this script takes $(join(keys(systems), ", "))"))
-            names = [Symbol(value)]
-        elseif argument == "--results-dir"
-            results_dir = value
+            name in selected || push!(selected, name)
         else
-            throw(ArgumentError(
-                "unknown argument `$argument`; this script takes --system, --results-dir"))
+            results_dir = value
         end
     end
 
+    names = isempty(selected) ? collect(keys(systems)) : selected
     return names, mkpath(results_dir)
 end
 

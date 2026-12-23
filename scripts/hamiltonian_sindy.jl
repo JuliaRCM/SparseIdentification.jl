@@ -71,6 +71,7 @@ function states(solution)
 end
 
 function run_system(name, results_dir)
+    Random.seed!(1234)
     s = SYSTEMS[name]
     println("\n", name)
 
@@ -105,7 +106,6 @@ end
 
 function main(args)
     names, results_dir = parse_arguments(args, SYSTEMS)
-    Random.seed!(1234)
     foreach(name -> run_system(name, results_dir), names)
 end
 

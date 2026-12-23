@@ -132,8 +132,10 @@ makes it worth keeping.
   because `GeometricEquations` accepts only a `Function` or a `Type` as a vector field;
   `VectorField` is now a subtype of `Function`. Integrating the problem would then have failed in
   `evaluate`, whose compiled evaluator could not allocate its output for the state variable that
-  `GeometricIntegrators` passes; `evaluate` now converts a single state that is not a `Vector`. A
-  test integrates an identified damped rotation and compares it with the exact flow.
+  `GeometricIntegrators` passes; `evaluate` now converts any state snapshot that is neither a
+  `Vector` nor a view into an `Array` across all overloads (single state, vector of states, and
+  state matrix). Tests integrate an identified damped rotation against the exact flow and check
+  `evaluate` on `StateVariable` across all three shapes.
 
 - **The package loads again.** The blocker was not what was recorded here previously: the
   `PreallocationTools`/`ForwardDiff` extension and `LinearSolve`'s `MKL_jll` reach are real
