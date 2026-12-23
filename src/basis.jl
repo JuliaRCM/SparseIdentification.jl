@@ -363,7 +363,9 @@ function evaluate(data::AbstractMatrix, basis::AbstractBasis)
 end
 
 function evaluate(data::AbstractVector{<:Number}, basis::AbstractBasis)
-    transpose(_evaluator(basis, length(data))(data))
+    # The generated evaluator allocates its output from the type of its argument, which works for an
+    # `Array` but not for the state variable an integrator passes. A `Vector` is not copied here.
+    transpose(_evaluator(basis, length(data))(convert(Vector, data)))
 end
 
 function evaluate(data::AbstractVector{<:AbstractVector}, basis::AbstractBasis)

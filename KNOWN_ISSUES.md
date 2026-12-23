@@ -61,13 +61,6 @@ file when its fix merges, and the CHANGELOG entry of the fix names its ID.
 - kind: defect
 - found: 2026-09-03
 
-### K7 · The scripts in `scripts/` have not been ported
-
-- location: `scripts/`
-- evidence: and still call the old API and `Plots`.
-- kind: defect
-- found: 2026-09-01
-
 ### K9 · Four of the eight docstring doctests draw random numbers without a seed.
 
 - location: `src/methods/method.jl:85`, `src/methods/sindy.jl:21`, `src/trainingdata.jl:35`,

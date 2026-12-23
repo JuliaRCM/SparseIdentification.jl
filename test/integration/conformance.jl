@@ -106,6 +106,16 @@ end
         eachindex(idsol.q))
 end
 
+@testset "Round trip of a SINDy result" begin
+    # A damped rotation, whose flow is known: x(t) = e^{-t/10} (2cos 2t, -2sin 2t) from (2, 0).
+    A = [-0.1 2.0; -2.0 -0.1]
+    x = randn(2, 100)
+    result = identify(SINDyData(x, A * x), SINDy(CompoundBasis(polyorder = 2)))
+
+    sol = integrate(ODEProblem(result, (0.0, 1.0), 0.01, [2.0, 0.0]), Gauss(2))
+    @test sol.q[end]≈2exp(-0.1) .* [cos(2.0), -sin(2.0)] atol=1e-8
+end
+
 @testset "SINDyData from a GeometricSolution" begin
     ref = odeproblem()
     sol = integrate(ref, ExplicitEuler())

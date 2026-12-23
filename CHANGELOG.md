@@ -99,6 +99,42 @@ makes it worth keeping.
 
 ### Bug Fixes
 
+- **The scripts in `scripts/` run against the current API (K7).** Ten of the eleven stopped at
+  `Package DifferentialEquations not found in current path`; `verify_thesis_examples.jl` ran and is
+  unchanged. `scripts/Project.toml` is new and holds their environment, with CairoMakie in place of
+  `Plots`. Seven of the ten were near-copies that differed in the system and the sampling, and are
+  now two drivers, each of which prints the identified coefficients beside the exact ones and saves
+  a figure per system in `results/`, or in the directory that `--results-dir` names:
+
+  | driver, `--system` | replaces |
+  |:--|:--|
+  | `sindy.jl`, `linear` | `non-hamil_examples/linear2d.jl` |
+  | `sindy.jl`, `lorenz` | `non-hamil_examples/ex2_lorenz.jl` |
+  | `hamiltonian_sindy.jl`, `pendulum` | `uniform_sample_ham_1d.jl` |
+  | `hamiltonian_sindy.jl`, `pendulums` | `uniSamHam2d_ver3.jl` |
+  | `hamiltonian_sindy.jl`, `oscillators` | `multi_traj_trig_2D.jl`, `multi_traj_trig_1D.jl` |
+  | `hamiltonian_sindy.jl`, `saddle_centre` | `uniSam_PCR3BP.jl` |
+
+  The Hamiltonian fits use exact state pairs; the old scripts asked for noise of `0.05` on them. The
+  second degree of freedom of `multi_traj_trig_1D.jl` was always zero, so its terms could not be
+  identified. The field of `uniSam_PCR3BP.jl` was a linear saddle and centre and not the three-body
+  problem, which the new name says. The other three are deleted, because none could identify its
+  system:
+
+  - `non-hamil_examples/ex3_Cylinder.jl` read four CSV files that are not in the repository.
+  - `3bodyProb_2dim.jl` had misplaced parentheses in its force, so its field was not Hamiltonian,
+    and the field was not finite on 2560 of the 4096 points of its grid, where two bodies coincide.
+    Its library was polynomial, which cannot represent the potential.
+  - `uniHam2d_doublependulum.jl` had a sign error in `ṗ₂`, so its field was not Hamiltonian, and its
+    library had no `p₁p₂cos(q₁ - q₂)`, the term that couples the two pendulums.
+
+- **`ODEProblem(result, timespan, timestep, x₀)` of a `SINDyResult` works.** It threw a `TypeError`,
+  because `GeometricEquations` accepts only a `Function` or a `Type` as a vector field;
+  `VectorField` is now a subtype of `Function`. Integrating the problem would then have failed in
+  `evaluate`, whose compiled evaluator could not allocate its output for the state variable that
+  `GeometricIntegrators` passes; `evaluate` now converts a single state that is not a `Vector`. A
+  test integrates an identified damped rotation and compares it with the exact flow.
+
 - **The package loads again.** The blocker was not what was recorded here previously: the
   `PreallocationTools`/`ForwardDiff` extension and `LinearSolve`'s `MKL_jll` reach are real
   upstream bugs, but the load actually aborted on `SimpleNonlinearSolve` 2.7.0 failing to
@@ -418,14 +454,6 @@ makes it worth keeping.
   package, so the resolver applies the root's bounds to every shared dependency; an entry there
   could only duplicate or narrow them, and the tests and docs would then run on narrower bounds
   than the package claims. Test-only and docs-only bounds are unchanged.
-
-- The ten scripts under `scripts/` are now Unicode NFC-normalised. They stored `ẋ` as a base letter
-  plus a combining mark, 74 times, inherited from macOS rather than chosen; it is the only glyph in
-  the diff that composes. Nothing they compute changes — Julia's parser normalises identifiers to
-  NFC either way — but a `grep` pattern or an editor search typed in NFC now matches them, where
-  before it silently matched nothing. Each file is exactly the NFC normalisation of its
-  predecessor, and no string literal was affected. Nothing under `src/` or `test/` was affected,
-  and nothing there needed it.
 
 - The test suite follows the JuliaGNI test convention. Each test file is named after the source
   file it tests: `test/basis.jl`, `test/trainingdata.jl`, `test/solvers.jl`,
