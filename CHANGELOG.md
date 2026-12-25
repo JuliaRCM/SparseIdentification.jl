@@ -97,6 +97,10 @@ makes it worth keeping.
   `order` at `missing`, so the check gives the same result on both. `test/Project.toml` gains
   `InteractiveUtils` for `subtypes`. The package's code does not change.
 
+- **The package allows GeometricSolutions 0.8**: `GeometricSolutions = "0.6.6, 0.7"` becomes
+  `"0.6.6, 0.7, 0.8"`. The one breaking change of 0.8 is that `TimeSeries` loses the type parameter
+  `N`, its number of steps. This package does not name `TimeSeries`, so its code does not change.
+
 ### Bug Fixes
 
 - **The scripts in `scripts/` run against the current API (K7).** Ten of the eleven stopped at
