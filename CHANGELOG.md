@@ -96,6 +96,7 @@ makes it worth keeping.
   0.15.5 changes only its rule for an `order` on the type of a method, and this package leaves
   `order` at `missing`, so the check gives the same result on both. `test/Project.toml` gains
   `InteractiveUtils` for `subtypes`. The package's code does not change.
+
 - **The package allows GeometricSolutions 0.8**: `GeometricSolutions = "0.6.6, 0.7"` becomes
   `"0.6.6, 0.7, 0.8"`. The one breaking change of 0.8 is that `TimeSeries` loses the type parameter
   `N`, its number of steps. This package does not name `TimeSeries`, so its code does not change.
