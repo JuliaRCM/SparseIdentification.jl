@@ -13,4 +13,4 @@ SparseIdentification = {path = ".."}
 CairoMakie = "0.15"
 Documenter = "1"
 GeometricIntegrators = "0.18.6, 0.19"
-GeometricProblems = "0.9.1, 0.10"
+GeometricProblems = "0.9.1, 0.10, 0.11"
