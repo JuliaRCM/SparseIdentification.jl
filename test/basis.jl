@@ -91,6 +91,9 @@ end
 
 @testset "Basis constructor validation" begin
     @test_throws r"^ArgumentError: polynomial degree p must be ≥ 0, got -1$" PolynomialBasis(-1)
+    @test_throws r"^ArgumentError: polynomial degree p must be ≥ 0, got -1$" PolynomialBasis(
+        Int32(-1))
+    @test PolynomialBasis(Int32(2)) == PolynomialBasis(2)
     @test nterms(PolynomialBasis(0), 2) == 1
 
     @test_throws r"^ArgumentError: trigonometric order n must be ≥ 0, got -1$" TrigonometricBasis(-1)

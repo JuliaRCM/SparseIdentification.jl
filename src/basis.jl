@@ -133,6 +133,8 @@ struct PolynomialBasis <: AbstractBasis
     end
 end
 
+PolynomialBasis(p) = PolynomialBasis(convert(Int, p))
+
 function basis_functions(basis::PolynomialBasis, z)
     Num.(hamiltonian_poly(collect(z), basis.p))
 end
