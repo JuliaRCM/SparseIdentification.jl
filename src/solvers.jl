@@ -9,18 +9,27 @@ every method in this package that fits a fixed library of candidate functions.
 """
 struct JuliaLeastSquare <: AbstractSolver end
 
-function _concretize(x::AbstractArray)
+function _concretize(x::AbstractArray, fallback)
     isconcretetype(eltype(x)) && return x
     T = _element_type(x)
+    if T === Union{}
+        return isconcretetype(fallback) ? convert(AbstractArray{fallback}, x) : x
+    end
     isconcretetype(T) || return x
     return convert(AbstractArray{T}, x)
 end
 
-_concretize(x) = x
+_concretize(x, fallback) = x
 
 function solve(Θ::AbstractMatrix, ẋ, ::JuliaLeastSquare)
-    Θc = _concretize(Θ)
-    ẋc = _concretize(ẋ)
+    isconcretetype(eltype(Θ)) &&
+        (!(ẋ isa AbstractArray) || isconcretetype(eltype(ẋ))) &&
+        return Θ \ ẋ
+    T_fb = promote_type(
+        _element_type(Θ), ẋ isa AbstractArray ? _element_type(ẋ) : eltype(ẋ))
+    fallback = isconcretetype(T_fb) ? float(T_fb) : (T_fb === Union{} ? Float64 : T_fb)
+    Θc = _concretize(Θ, fallback)
+    ẋc = _concretize(ẋ, fallback)
     return Θc \ ẋc
 end
 

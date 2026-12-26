@@ -249,5 +249,15 @@ end
         Ξ0 = parameters(result0)
         @test eltype(Ξ0) === T
         @test Ξ0[2:3, :]≈transpose(A) atol=(T === Float32 ? 1.0f-4 : 1e-10)
+
+        # All-thresholded `sparsify` exercises the `nsamples × 0` abstract slice `Θ[:, biginds]`.
+        Θ_small = Matrix{Real}(T[1 2; 3 4; 5 6])
+        ẋ_small = Matrix{Real}(T[0.001 0.002 0.003])
+        Ξ_zero = SparseIdentification.sparsify(
+            SINDy(CompoundBasis(polyorder = 1); λ = T(10), nloops = 2),
+            Θ_small, ẋ_small, JuliaLeastSquare())
+        @test Ξ_zero isa Matrix{T}
+        @test size(Ξ_zero) == (2, 1)
+        @test all(iszero, Ξ_zero)
     end
 end

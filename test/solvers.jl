@@ -1,4 +1,5 @@
 using GeometricBase
+using LinearAlgebra
 using Random
 using SparseIdentification
 using Test
@@ -198,10 +199,12 @@ end
         xm = zeros(T, 2, 2)
         xv = zeros(T, 2)
         xt = transpose(xm)
-        @test (@inferred SparseIdentification._concretize(xm)) === xm
-        @test (@inferred SparseIdentification._concretize(xv)) === xv
-        @test (@inferred SparseIdentification._concretize(xt)) === xt
-        @test (@inferred SparseIdentification._concretize(one(T))) === one(T)
+        @test (@inferred SparseIdentification._concretize(xm, Float64)) === xm
+        @test (@inferred SparseIdentification._concretize(xv, Float64)) === xv
+        @test (@inferred SparseIdentification._concretize(xt, Float64)) === xt
+        @test (@inferred SparseIdentification._concretize(one(T), Float64)) === one(T)
+        @test (@inferred solve(A, y, JuliaLeastSquare())) isa Vector{T}
+        @test (@inferred solve(A, transpose(Yt), JuliaLeastSquare())) isa Matrix{T}
     end
 
     # Mixed Float32 / Float64 in Real containers promotes to Float64 without narrowing RHS.
@@ -220,13 +223,183 @@ end
     @test r_mix_tr ≈ Float32.(A64) \ transpose(Yt64) rtol=(8 * eps(Float64))
     @test r_mix_tr ≈ A64 \ transpose(Yt64) rtol=√eps(Float32)
 
-    # Empty abstract operands and non-concretizable operands stay untouched.
+    # Empty abstract operands convert to a concrete fallback, and stay untouched when the
+    # fallback or a non-empty operand is non-concretizable.
     r_empty = Real[]
-    @test SparseIdentification._concretize(r_empty) === r_empty
+    @test SparseIdentification._concretize(r_empty, Float32) isa Vector{Float32}
+    @test SparseIdentification._concretize(r_empty, Any) === r_empty
     m_empty = Matrix{Real}(undef, 0, 2)
-    @test SparseIdentification._concretize(m_empty) === m_empty
+    @test SparseIdentification._concretize(m_empty, Float32) isa Matrix{Float32}
+    @test SparseIdentification._concretize(m_empty, Any) === m_empty
     x_any = Any["a", 1.0]
-    @test SparseIdentification._concretize(x_any) === x_any
+    @test SparseIdentification._concretize(x_any, Float64) === x_any
     x_union = Union{Float64, String}["a", 1.0]
-    @test SparseIdentification._concretize(x_union) === x_union
+    @test SparseIdentification._concretize(x_union, Float64) === x_union
+
+    # Structured wrapper preservation under `_concretize`.
+    for T in (Float32, Float64)
+        dc = SparseIdentification._concretize(Diagonal(Real[T(1), T(2)]), Float64)
+        @test dc isa Diagonal{T, Vector{T}}
+        @test dc == Diagonal(T[1, 2])
+
+        sc = SparseIdentification._concretize(
+            Symmetric(Matrix{Real}(T[1 2; 2 3])), Float64)
+        @test sc isa Symmetric{T, Matrix{T}}
+        @test sc == Symmetric(T[1 2; 2 3])
+
+        uc = SparseIdentification._concretize(
+            UpperTriangular(Matrix{Real}(T[1 2; 0 3])), Float64)
+        @test uc isa UpperTriangular{T, Matrix{T}}
+        @test uc == UpperTriangular(T[1 2; 0 3])
+
+        dc_empty = SparseIdentification._concretize(Diagonal(Real[]), T)
+        @test dc_empty isa Diagonal{T, Vector{T}}
+    end
+
+    # Empty abstract-eltype operands in `solve(..., JuliaLeastSquare())` inherit the partner's
+    # promoted floating-point precision across 0-row, 0-column, 0×0, and transposed shapes.
+    for T in (Float32, Float64)
+        r1 = solve(Matrix{Real}(undef, 0, 2), T[], JuliaLeastSquare())
+        @test eltype(r1) === T
+        @test size(r1) == (2,)
+
+        r2 = solve(Matrix{Real}(undef, 0, 4), transpose(Matrix{T}(undef, 3, 0)),
+            JuliaLeastSquare())
+        @test eltype(r2) === T
+        @test size(r2) == (4, 3)
+
+        r3 = solve(Matrix{T}(undef, 0, 0), Real[], JuliaLeastSquare())
+        @test eltype(r3) === T
+        @test size(r3) == (0,)
+
+        r4 = solve(Matrix{Real}(undef, 0, 0), T[], JuliaLeastSquare())
+        @test eltype(r4) === T
+        @test size(r4) == (0,)
+
+        r5 = solve(Matrix{Real}(undef, 12, 0), T.(1:12), JuliaLeastSquare())
+        @test eltype(r5) === T
+        @test size(r5) == (0,)
+
+        r6 = solve(Matrix{Real}(undef, 12, 0), Vector{Real}(T.(1:12)), JuliaLeastSquare())
+        @test eltype(r6) === T
+        @test size(r6) == (0,)
+
+        r7 = solve(T[1 2; 3 4], Matrix{Real}(undef, 2, 0), JuliaLeastSquare())
+        @test eltype(r7) === T
+        @test size(r7) == (2, 0)
+
+        r8 = solve(Matrix{T}(undef, 0, 2), Real[], JuliaLeastSquare())
+        @test eltype(r8) === T
+        @test size(r8) == (2,)
+
+        r_tr_empty = solve(Matrix{T}(undef, 0, 4), transpose(Matrix{Real}(undef, 3, 0)),
+            JuliaLeastSquare())
+        @test eltype(r_tr_empty) === T
+        @test size(r_tr_empty) == (4, 3)
+    end
+
+    # Both operands empty and abstract default to Float64.
+    r_both_02 = solve(Matrix{Real}(undef, 0, 2), Real[], JuliaLeastSquare())
+    @test r_both_02 isa Vector{Float64}
+    @test size(r_both_02) == (2,)
+
+    r_both_00 = solve(Matrix{Real}(undef, 0, 0), Real[], JuliaLeastSquare())
+    @test r_both_00 isa Vector{Float64}
+    @test size(r_both_00) == (0,)
+
+    # Integer and complex concrete partners with empty abstract operands.
+    r_int_rhs = solve(Int[1 2; 3 4], Matrix{Real}(undef, 2, 0), JuliaLeastSquare())
+    @test r_int_rhs isa Matrix{Float64}
+    @test size(r_int_rhs) == (2, 0)
+
+    r_int_lhs = solve(Matrix{Real}(undef, 0, 2), Int[], JuliaLeastSquare())
+    @test r_int_lhs isa Vector{Float64}
+    @test size(r_int_lhs) == (2,)
+
+    r_c32_rhs = solve(ComplexF32[1+im 2; 3 4-im], Matrix{Number}(undef, 2, 0),
+        JuliaLeastSquare())
+    @test r_c32_rhs isa Matrix{ComplexF32}
+    @test size(r_c32_rhs) == (2, 0)
+
+    r_c32_lhs = solve(Matrix{Number}(undef, 0, 2), ComplexF32[], JuliaLeastSquare())
+    @test r_c32_lhs isa Vector{ComplexF32}
+    @test size(r_c32_lhs) == (2,)
+
+    # Non-empty Rational{Int} operands stay Rational{Int}; an empty abstract partner uses float.
+    r_rat = solve(Matrix{Real}(Rational{Int}[1//1 2//1; 3//1 5//1]),
+        Vector{Real}(Rational{Int}[3 // 1, 8 // 1]), JuliaLeastSquare())
+    @test r_rat isa Vector{Rational{Int}}
+    @test r_rat == Rational{Int}[1 // 1, 1 // 1]
+
+    r_rat_empty = solve(Matrix{Real}(Rational{Int}[1//1 2//1; 3//1 5//1]),
+        Matrix{Real}(undef, 2, 0), JuliaLeastSquare())
+    @test r_rat_empty isa Matrix{Float64}
+    @test size(r_rat_empty) == (2, 0)
+
+    # Non-concretizable `Any` operands fail in `\` rather than calling `float(Any)`.
+    err_any_lhs = try
+        solve(Matrix{Any}(["a" 1.0; 2.0 3.0]), Matrix{Real}(undef, 2, 0), JuliaLeastSquare())
+        nothing
+    catch e
+        e
+    end
+    @test err_any_lhs isa Union{MethodError, DimensionMismatch}
+    @test !(err_any_lhs isa MethodError && err_any_lhs.f === float)
+
+    err_any_rhs = try
+        solve(Matrix{Real}(undef, 0, 2), Any["a", 1.0], JuliaLeastSquare())
+        nothing
+    catch e
+        e
+    end
+    @test err_any_rhs isa Union{MethodError, DimensionMismatch}
+    @test !(err_any_rhs isa MethodError && err_any_rhs.f === float)
+
+    # Non-AbstractArray RHS (`UniformScaling`) does not invoke `_element_type` on it.
+    r_us = solve(Matrix{Real}(Float32[1 2; 3 4]), 2.0f0 * I, JuliaLeastSquare())
+    @test r_us isa Matrix{Float32}
+    @test r_us ≈ Float32[1 2; 3 4] \ (2.0f0 * I) rtol=(8 * eps(Float32))
+    r_us_abs = solve(
+        Matrix{Real}(Float32[1 2; 3 4]), UniformScaling{Real}(2.0f0), JuliaLeastSquare())
+    @test r_us_abs ≈ Float32[1 2; 3 4] \ (2.0f0 * I) rtol=(8 * eps(Float32))
+
+    # Extremes on empty abstract LHS (`1×0` and `12×0`) and generic float partners.
+    for T in (Float32, Float64)
+        for k in (-8, 8)
+            s = T(3.7) * T(10)^k
+            for nrows in (1, 12)
+                r_ext = solve(Matrix{Real}(undef, nrows, 0), fill(s, nrows),
+                    JuliaLeastSquare())
+                @test eltype(r_ext) === T
+                @test size(r_ext) == (0,)
+            end
+        end
+
+        for val in (floatmax(T), floatmin(T), zero(T), T(NaN), T(Inf), -T(Inf))
+            for nrows in (1, 12)
+                r_ext = solve(Matrix{Real}(undef, nrows, 0), fill(val, nrows),
+                    JuliaLeastSquare())
+                @test eltype(r_ext) === T
+                @test size(r_ext) == (0,)
+            end
+        end
+    end
+
+    for T in (Float16, BigFloat)
+        r_g1 = solve(Matrix{Real}(undef, 0, 2), T[], JuliaLeastSquare())
+        @test eltype(r_g1) === T
+        @test size(r_g1) == (2,)
+
+        r_g2 = solve(Matrix{Real}(undef, 12, 0), T.(1:12), JuliaLeastSquare())
+        @test eltype(r_g2) === T
+        @test size(r_g2) == (0,)
+
+        r_g3 = solve(T[1 2; 3 4], Matrix{Real}(undef, 2, 0), JuliaLeastSquare())
+        @test eltype(r_g3) === T
+        @test size(r_g3) == (2, 0)
+
+        r_g4 = solve(Matrix{T}(undef, 0, 2), Real[], JuliaLeastSquare())
+        @test eltype(r_g4) === T
+        @test size(r_g4) == (2,)
+    end
 end
