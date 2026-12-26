@@ -35,6 +35,10 @@ struct SINDy{T, BT <: AbstractBasis} <: SparsificationMethod
 
     function SINDy(basis::BT; λ::T = DEFAULT_LAMBDA,
             nloops::Int = DEFAULT_NLOOPS) where {T, BT <: AbstractBasis}
+        (isfinite(λ) && λ ≥ 0) ||
+            throw(ArgumentError("sparsity threshold λ must be finite and ≥ 0, got $λ"))
+        nloops ≥ 0 ||
+            throw(ArgumentError("nloops must be ≥ 0, got $nloops"))
         new{T, BT}(basis, λ, nloops)
     end
 end
@@ -98,7 +102,7 @@ Returns the coefficient matrix `Ξ` with `size(Ξ) == (size(Θ, 2), size(ẋ, 1)
 """
 function sparsify(method::SINDy, Θ, ẋ, solver)
     # initial guess: least squares over the full library
-    Ξ = solve(Θ, ẋ', solver)
+    Ξ = solve(Θ, transpose(ẋ), solver)
 
     for _ in 1:nloops(method)
         # find coefficients below the λ threshold
@@ -135,7 +139,8 @@ end
 """
     SINDyVectorField(result)
 
-The identified vector field, callable as `f(dy, y, params, t)`.
+The identified vector field, callable as `vf(dy, y)` and in the `GeometricEquations`
+convention `vf(dy, t, y, params)`.
 """
 struct SINDyVectorField{DT, BT, CT} <: VectorField
     basis::BT

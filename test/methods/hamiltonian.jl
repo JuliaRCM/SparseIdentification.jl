@@ -98,3 +98,91 @@ end
     method = HamiltonianSINDy(polyorder = 2)
     @test_throws ArgumentError identify(TrajectoryData(x, y, 0.01), method)
 end
+
+@testset "Precision preservation (Float32 and Float64)" begin
+    x64 = [randn(2) for _ in 1:60]
+
+    for T in (Float32, Float64)
+        Δt = T(0.01)
+        R = T[cos(Δt) sin(Δt); -sin(Δt) cos(Δt)]
+        hx = [T.(xⱼ) for xⱼ in x64]
+        hy = [R * xⱼ for xⱼ in hx]
+
+        method = HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2)
+        result = identify(TrajectoryData(hx, hy, Δt), method)
+        a = parameters(result)
+
+        @test eltype(a) === T
+        atol = T === Float32 ? 1.0f-2 : 1e-4
+        @test a[3]≈T(0.5) atol=atol
+        @test a[5]≈T(0.5) atol=atol
+        @test all(iszero, a[[1, 2, 4]])
+        @test nterms(result) == 2
+
+        # Both 2-argument and 4-argument GeometricEquations call forms work.
+        vf = HamiltonianSINDyVectorField(result)
+        dz2 = zeros(T, 2)
+        dz4 = zeros(T, 2)
+        z = T[0.7, -0.3]
+        vf(dz2, z)
+        vf(dz4, zero(T), z, nothing)
+        @test dz2 == dz4
+    end
+end
+
+@testset "HamiltonianSINDy constructor validation" begin
+    basis = hamiltonian_basis(polyorder = 2)
+
+    for T in (Float32, Float64)
+        for bad_λ in (-T(0.1), T(NaN), T(Inf), -T(Inf))
+            @test_throws r"^ArgumentError: sparsity threshold λ must be finite and ≥ 0, got " HamiltonianSINDy(
+                basis; λ = bad_λ, integrator_timestep = T(0.01))
+            @test_throws r"^ArgumentError: sparsity threshold λ must be finite and ≥ 0, got " HamiltonianSINDy(
+                λ = bad_λ, integrator_timestep = T(0.01), polyorder = 2)
+        end
+
+        for good_λ in (zero(T), -zero(T), nextfloat(zero(T)), one(T), floatmax(T))
+            @test HamiltonianSINDy(
+                basis; λ = good_λ, integrator_timestep = T(0.01)).λ === good_λ
+        end
+
+        for bad_dt in (zero(T), -zero(T), -T(0.01), T(NaN), T(Inf), -T(Inf))
+            @test_throws r"^ArgumentError: integrator_timestep must be finite and > 0, got " HamiltonianSINDy(
+                basis; λ = T(0.05), integrator_timestep = bad_dt)
+            @test_throws r"^ArgumentError: integrator_timestep must be finite and > 0, got " HamiltonianSINDy(
+                λ = T(0.05), integrator_timestep = bad_dt, polyorder = 2)
+        end
+
+        for good_dt in (nextfloat(zero(T)), floatmin(T), eps(T), one(T), floatmax(T))
+            @test HamiltonianSINDy(
+                basis; λ = T(0.05), integrator_timestep = good_dt).integrator_timestep ===
+                  good_dt
+        end
+    end
+
+    @test_throws r"^ArgumentError: nloops must be ≥ 0, got -1$" HamiltonianSINDy(
+        basis; nloops = -1)
+    @test_throws r"^ArgumentError: picard_iterations must be ≥ 0, got -1$" HamiltonianSINDy(
+        basis; picard_iterations = -1)
+    @test HamiltonianSINDy(basis; nloops = 0, picard_iterations = 0).nloops == 0
+    @test HamiltonianSINDy(basis; nloops = 0, picard_iterations = 0).picard_iterations == 0
+
+    @test_throws r"^ArgumentError: polyorder must be ≥ 0, got -1$" HamiltonianSINDy(
+        polyorder = -1)
+    @test_throws r"^ArgumentError: trigonometric must be ≥ 0, got -1$" HamiltonianSINDy(
+        trigonometric = -1)
+end
+
+@testset "Non-concrete Vector{Real} snapshots in HamiltonianSINDy" begin
+    x64 = [randn(2) for _ in 1:15]
+    for T in (Float32, Float64)
+        Δt = T(0.01)
+        R = T[cos(Δt) sin(Δt); -sin(Δt) cos(Δt)]
+        xr = [Vector{Real}(T.(v)) for v in x64]
+        yr = [Vector{Real}(R * T.(v)) for v in x64]
+        result = identify(TrajectoryData(xr, yr, Δt),
+            HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2))
+        @test eltype(parameters(result)) === T
+        @test all(isfinite, parameters(result))
+    end
+end

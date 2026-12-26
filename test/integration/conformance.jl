@@ -139,3 +139,29 @@ end
     @test nsamples(data) == length(eachindex(sol.t))
     @test statedimension(data) == 2
 end
+
+@testset "TrajectoryData(solution) rejects non-uniform time steps" begin
+    ref = hodeproblem()
+    sol = integrate(ref, ImplicitMidpoint())
+    Δt = sol.t[1] - sol.t[0]
+
+    # Uniformly spaced solution succeeds.
+    @test TrajectoryData(sol) isa TrajectoryData
+
+    # An interior irregular interval is refused.
+    sol_nonunif = deepcopy(sol)
+    sol_nonunif.t[2] += 0.5 * Δt
+    @test_throws r"^ArgumentError: solution times must be uniformly spaced, " TrajectoryData(
+        sol_nonunif)
+
+    # Tolerance is `√eps(T)`, not a loose bound: 1e-4 relative perturbation is refused.
+    sol_close = deepcopy(sol)
+    sol_close.t[2] += 1e-4 * Δt
+    @test_throws r"^ArgumentError: solution times must be uniformly spaced, " TrajectoryData(
+        sol_close)
+
+    # Round-off inside `√eps(T)` is accepted.
+    sol_roundoff = deepcopy(sol)
+    sol_roundoff.t[2] += 1e-10 * Δt
+    @test TrajectoryData(sol_roundoff) isa TrajectoryData
+end

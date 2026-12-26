@@ -46,11 +46,23 @@ struct HamiltonianSINDy{T, BT <: AbstractBasis} <: SparsificationMethod
             nloops::Int = DEFAULT_NLOOPS,
             picard_iterations::Int = DEFAULT_PICARD_ITERATIONS) where {
             T, BT <: AbstractBasis}
+        (isfinite(λ) && λ ≥ 0) ||
+            throw(ArgumentError("sparsity threshold λ must be finite and ≥ 0, got $λ"))
+        (isfinite(integrator_timestep) && integrator_timestep > 0) ||
+            throw(ArgumentError(
+                "integrator_timestep must be finite and > 0, got $integrator_timestep"))
+        nloops ≥ 0 ||
+            throw(ArgumentError("nloops must be ≥ 0, got $nloops"))
+        picard_iterations ≥ 0 ||
+            throw(ArgumentError("picard_iterations must be ≥ 0, got $picard_iterations"))
         new{T, BT}(basis, λ, integrator_timestep, nloops, picard_iterations)
     end
 end
 
 function HamiltonianSINDy(; polyorder::Int = 3, trigonometric::Int = 0, kwargs...)
+    polyorder ≥ 0 || throw(ArgumentError("polyorder must be ≥ 0, got $polyorder"))
+    trigonometric ≥ 0 ||
+        throw(ArgumentError("trigonometric must be ≥ 0, got $trigonometric"))
     HamiltonianSINDy(hamiltonian_basis(; polyorder, trigonometric); kwargs...)
 end
 
@@ -117,6 +129,14 @@ function Base.show(io::IO, result::HamiltonianSINDyResult)
         degreesoffreedom(result), " degrees of freedom")
 end
 
+function _states_eltype(xs)
+    T = eltype(eltype(xs))
+    isconcretetype(T) && return T
+    return mapreduce(
+        x -> isconcretetype(eltype(x)) ? eltype(x) : mapreduce(typeof, promote_type, x),
+        promote_type, xs)
+end
+
 """
     sparsify(method::HamiltonianSINDy, hfuns, problem::TrajectoryData, solver; verbose = false)
 
@@ -128,7 +148,10 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
     # exactly the coefficients the vector field reads. A second, independent count of the same
     # quantity is what lets the two disagree.
     fθ = hfuns.ż
-    coeffs = zeros(hfuns.nparam)
+    xs, ys = _as_vector_of_states(problem.x), _as_vector_of_states(problem.y)
+    T = float(promote_type(_states_eltype(xs), _states_eltype(ys),
+        typeof(method.integrator_timestep), typeof(method.λ)))
+    coeffs = zeros(T, hfuns.nparam)
 
     function loss_kernel(x₀, x₁, a, Δt)
         x̄ = zeros(eltype(a), axes(x₁))
@@ -148,8 +171,6 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
 
         sum(abs2, x₁ .- x̃)
     end
-
-    xs, ys = _as_vector_of_states(problem.x), _as_vector_of_states(problem.y)
 
     function loss(a::AbstractVector)
         mapreduce(z -> loss_kernel(z..., a, method.integrator_timestep), +, zip(xs, ys))
@@ -210,14 +231,15 @@ end
 """
     HamiltonianSINDyVectorField(result)
 
-The identified Hamiltonian vector field `J∇H`, callable as `f(dz, z)`.
+The identified Hamiltonian vector field `J∇H`, callable as `vf(dz, z)` and in the
+`GeometricEquations` convention `vf(dz, t, z, params)`.
 """
 struct HamiltonianSINDyVectorField{DT, CT, GHT} <: VectorField
     coefficients::CT
     fθ::GHT
 
     function HamiltonianSINDyVectorField(coefficients::CT,
-            fθ::GHT) where {DT, CT <: AbstractVector{DT}, GHT <: Base.Callable}
+            fθ::GHT) where {DT, CT <: AbstractVector{DT}, GHT}
         new{DT, CT, GHT}(coefficients, fθ)
     end
 end
@@ -226,8 +248,8 @@ function HamiltonianSINDyVectorField(result::HamiltonianSINDyResult)
     HamiltonianSINDyVectorField(result.coefficients, result.hamiltonian.ż)
 end
 
-function (vectorfield::HamiltonianSINDyVectorField)(dz, z)
-    vectorfield.fθ(dz, z, vectorfield.coefficients)
+function (vf::HamiltonianSINDyVectorField)(dz, z)
+    vf.fθ(dz, z, vf.coefficients)
     return dz
 end
 

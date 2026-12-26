@@ -1,12 +1,13 @@
 module SparseIdentification
 
-using LinearAlgebra
-using RuntimeGeneratedFunctions
-using Symbolics
+import LinearAlgebra
+using RuntimeGeneratedFunctions: RuntimeGeneratedFunctions, @RuntimeGeneratedFunction
+using Symbolics: Symbolics, @variables, Differential, Num, build_function,
+                 expand_derivatives
 
-using GeometricBase
-using GeometricEquations
-using GeometricSolutions
+import GeometricBase
+import GeometricEquations
+import GeometricSolutions
 
 using GeometricOptimizers: Optimizer, OptimizerState, BFGS, Backtracking
 

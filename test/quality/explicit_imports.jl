@@ -10,12 +10,10 @@ const NON_PUBLIC_IMPORTS = (
     :issymplectic         # GeometricBase
 )
 const NON_PUBLIC_QUALIFIED = (
-    :Callable,   # Base
-    :variables   # Symbolics
+    :variables,  # Symbolics
 )
 
 test_explicit_imports(SparseIdentification;
-    # `src/` uses bare `using` for dependencies such as LinearAlgebra, Symbolics and GeometricBase
-    no_implicit_imports = false,
+    no_implicit_imports = true,
     all_explicit_imports_are_public = (; ignore = NON_PUBLIC_IMPORTS),
     all_qualified_accesses_are_public = (; ignore = NON_PUBLIC_QUALIFIED))

@@ -1,8 +1,3 @@
-# Elementwise product of any number of arrays, used to form a monomial from its chosen factors.
-_prod(a, b, c, arrs...) = a .* _prod(b, c, arrs...)
-_prod(a, b) = a .* b
-_prod(a) = a
-
 """
     calculate_nparams(d, polyorder, trig_wave_num)
 
@@ -20,8 +15,8 @@ function calculate_nparams(d, polyorder, trig_wave_num)
     nparam = binomial(2d + polyorder, polyorder) - 1
 
     if trig_wave_num > 0
-        # first 2 in the product formula b/c the trig basis are sin and cos i.e. two basis functions
-        # 2d: b/c the phase space is two variables p,q each with 2 dims
+        # Two trigonometric functions (`sin` and `cos`) per wavenumber and phase-space variable:
+        # `q` and `p` each have `d` dimensions, giving `2d` phase-space variables in total.
         nparam += 2 * trig_wave_num * 2d
     end
 
@@ -39,6 +34,7 @@ Shared by `PolynomialBasis` and by the symbolic Hamiltonian construction, so tha
 disagree about which terms exist or in what order.
 """
 function hamiltonian_poly(z, order, inds...)
+    order ≥ 0 || throw(ArgumentError("polynomial order must be ≥ 0, got $order"))
     ham = Num[]
 
     if order == 0
@@ -47,7 +43,7 @@ function hamiltonian_poly(z, order, inds...)
         # keeps `PolynomialBasis` from needing a second definition of the same thing.
         push!(ham, Num(1))
     elseif order == length(inds)
-        push!(ham, _prod([z[i] for i in inds]...))
+        push!(ham, prod(z[i] for i in inds))
     else
         # Starting at `inds[end]` rather than at `inds[end] + 1` is what admits a repeated
         # variable while still generating each monomial only once.

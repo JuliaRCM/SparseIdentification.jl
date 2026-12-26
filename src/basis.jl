@@ -126,6 +126,11 @@ is the constant. For a state of dimension `d` there are `binomial(d + p - 1, p)`
 """
 struct PolynomialBasis <: AbstractBasis
     p::Int
+
+    function PolynomialBasis(p::Int)
+        p ≥ 0 || throw(ArgumentError("polynomial degree p must be ≥ 0, got $p"))
+        new(p)
+    end
 end
 
 function basis_functions(basis::PolynomialBasis, z)
@@ -143,6 +148,7 @@ struct TrigonometricBasis{A <: BasisArguments} <: AbstractBasis
 
     function TrigonometricBasis(n::Int, args::A = StateComponents()) where {A <:
                                                                             BasisArguments}
+        n ≥ 0 || throw(ArgumentError("trigonometric order n must be ≥ 0, got $n"))
         new{A}(n, args)
     end
 end
@@ -259,6 +265,9 @@ struct CompoundBasis{BT <: Tuple} <: AbstractBasis
 end
 
 function CompoundBasis(; polyorder::Int = 5, trigonometric::Int = 0)
+    polyorder ≥ 0 || throw(ArgumentError("polyorder must be ≥ 0, got $polyorder"))
+    trigonometric ≥ 0 ||
+        throw(ArgumentError("trigonometric must be ≥ 0, got $trigonometric"))
     bases = Tuple([PolynomialBasis(i) for i in 0:polyorder])
 
     if trigonometric > 0

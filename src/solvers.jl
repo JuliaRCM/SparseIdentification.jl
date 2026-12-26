@@ -42,9 +42,20 @@ function minimize(loss, x₀::AbstractVector, solver::OptimizerSolver)
     return x
 end
 
+function _promoted_float_type(a, b)
+    T = promote_type(eltype(a), eltype(b))
+    if !isconcretetype(T)
+        T = promote_type(
+            isempty(a) ? Float64 : mapreduce(typeof, promote_type, a),
+            isempty(b) ? Float64 : mapreduce(typeof, promote_type, b))
+    end
+    return float(T)
+end
+
 function solve(Θ::AbstractMatrix, ẋ::AbstractVector, solver::OptimizerSolver)
+    T = _promoted_float_type(Θ, ẋ)
     loss(x) = sum(abs2, ẋ .- Θ * x)
-    minimize(loss, zeros(size(Θ, 2)), solver)
+    minimize(loss, zeros(T, size(Θ, 2)), solver)
 end
 
 # The optimizer works on a vector, so a matrix right-hand side is solved column by column. Each

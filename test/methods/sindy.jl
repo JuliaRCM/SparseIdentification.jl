@@ -149,3 +149,83 @@ end
     vf(dz, 0.0, z, nothing)
     @test dz≈A * z atol=1e-10
 end
+
+@testset "Complex linear system" begin
+    # Purely imaginary system: `ẋ = Ac * x` must recover `transpose(Ac)` without conjugating `ẋ`.
+    Ac_imag = [0.1im 0.0im
+               0.0im 0.1im]
+    xc = randn(2, 300) .+ im .* randn(2, 300)
+    basis = CompoundBasis(polyorder = 2, trigonometric = 0)
+
+    result_imag = identify(SINDyData(xc, Ac_imag * xc), SINDy(basis; λ = 0.05, nloops = 5))
+    Ξ_imag = parameters(result_imag)
+    @test eltype(Ξ_imag) === ComplexF64
+    @test Ξ_imag[2:3, :]≈transpose(Ac_imag) atol=1e-10
+    @test all(iszero, Ξ_imag[1, :])
+    @test all(iszero, Ξ_imag[4:end, :])
+    @test nterms(result_imag) == 2
+
+    # General complex system with `nloops = 0` directly exercises the initial least-squares solve.
+    Ac_gen = [-0.1+1.5im 0.8-0.4im
+              -0.6+0.3im -0.2-1.2im]
+    result_gen = identify(SINDyData(xc, Ac_gen * xc), SINDy(basis; λ = 0.05, nloops = 0))
+    Ξ_gen = parameters(result_gen)
+    @test eltype(Ξ_gen) === ComplexF64
+    @test Ξ_gen[2:3, :]≈transpose(Ac_gen) atol=1e-10
+
+    # ComplexF32 precision is preserved.
+    xc32 = ComplexF32.(xc)
+    Ac32 = ComplexF32.(Ac_imag)
+    result32 = identify(SINDyData(xc32, Ac32 * xc32), SINDy(basis; λ = 0.05f0, nloops = 5))
+    @test eltype(parameters(result32)) === ComplexF32
+    @test parameters(result32)[2:3, :]≈transpose(Ac32) atol=1.0f-4
+    @test nterms(result32) == 2
+end
+
+@testset "Precision preservation (Float32 and Float64)" begin
+    A64 = [-0.1 2.0
+           -2.0 -0.1]
+    x64 = randn(2, 500)
+    basis = CompoundBasis(polyorder = 3, trigonometric = 0)
+
+    for T in (Float32, Float64)
+        A = T.(A64)
+        x = T.(x64)
+        result = identify(SINDyData(x, A * x), SINDy(basis; λ = T(0.05)))
+        Ξ = parameters(result)
+
+        @test eltype(Ξ) === T
+        @test Ξ[2:3, :]≈transpose(A) atol=(T === Float32 ? 1.0f-5 : 1e-12)
+        @test nterms(result) == 4
+    end
+end
+
+@testset "SINDy constructor validation" begin
+    basis = CompoundBasis(polyorder = 2)
+
+    for T in (Float32, Float64)
+        for bad_λ in (-T(0.1), T(NaN), T(Inf), -T(Inf))
+            @test_throws r"^ArgumentError: sparsity threshold λ must be finite and ≥ 0, got " SINDy(
+                basis; λ = bad_λ)
+        end
+
+        for good_λ in (zero(T), -zero(T), nextfloat(zero(T)), floatmin(T), eps(T), one(T),
+            floatmax(T))
+            @test SINDy(basis; λ = good_λ).λ === good_λ
+        end
+    end
+
+    @test_throws r"^ArgumentError: nloops must be ≥ 0, got -1$" SINDy(basis; nloops = -1)
+    @test SINDy(basis; nloops = 0).nloops == 0
+end
+
+@testset "Non-concrete Vector{Real} snapshots" begin
+    A = [-0.1 2.0
+         -2.0 -0.1]
+    x64 = randn(2, 200)
+    xr = [Vector{Real}(x64[:, j]) for j in axes(x64, 2)]
+    dxr = [Vector{Real}((A * x64)[:, j]) for j in axes(x64, 2)]
+
+    result = identify(SINDyData(xr, dxr), SINDy(CompoundBasis(polyorder = 2); λ = 0.05))
+    @test parameters(result)[2:3, :]≈transpose(A) atol=1e-10
+end
