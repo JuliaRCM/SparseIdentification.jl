@@ -78,8 +78,12 @@ end
     end
 
     # Mixed Float32 and Float64 promote to Float64 in either argument order.
-    @test eltype(solve(Float32.(A64), y64, OptimizerSolver())) === Float64
-    @test eltype(solve(A64, Float32.(y64), OptimizerSolver())) === Float64
+    for (A_mix, y_mix) in ((Float32.(A64), y64), (A64, Float32.(y64)))
+        x_mix = solve(A_mix, y_mix, OptimizerSolver())
+        @test eltype(x_mix) === Float64
+        @test all(isfinite, x_mix)
+        @test x_mix≈A_mix \ y_mix atol=OPTIMIZER_ATOL
+    end
 
     # Integer inputs promote via `float(...)` to Float64.
     A_int = Int[1 2; 3 5; 2 7; 4 1; 6 3]
@@ -100,4 +104,22 @@ end
     x_real32 = solve(A_real32, y_real32, OptimizerSolver())
     @test eltype(x_real32) === Float32
     @test x_real32≈Float32.(A64) \ Float32.(y64) atol=1.0f-4
+
+    # Empty abstract-eltype operands do not discard a concrete `Float32` partner.
+    @test SparseIdentification._promoted_float_type(
+        Matrix{Float32}(undef, 0, 2), Vector{Real}(Float32[])) === Float32
+    @test SparseIdentification._promoted_float_type(
+        Matrix{Real}(undef, 0, 2), Float32[]) === Float32
+    @test SparseIdentification._promoted_float_type(
+        Float32[1 2; 3 4], Real[]) === Float32
+    @test SparseIdentification._promoted_float_type(
+        Matrix{Real}(Float32[1 2; 3 4]), Real[]) === Float32
+    @test SparseIdentification._promoted_float_type(
+        Matrix{Real}(undef, 0, 2), Real[]) === Float64
+    @test SparseIdentification._promoted_float_type(
+        Matrix{Float32}(undef, 0, 2), Float32[]) === Float32
+    @test (@inferred SparseIdentification._promoted_float_type(
+        zeros(Float32, 2, 2), zeros(Float32, 2))) === Float32
+    @test (@inferred SparseIdentification._promoted_float_type(
+        zeros(Float64, 2, 2), zeros(Float64, 2))) === Float64
 end

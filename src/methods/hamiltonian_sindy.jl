@@ -132,9 +132,7 @@ end
 function _states_eltype(xs)
     T = eltype(eltype(xs))
     isconcretetype(T) && return T
-    return mapreduce(
-        x -> isconcretetype(eltype(x)) ? eltype(x) : mapreduce(typeof, promote_type, x),
-        promote_type, xs)
+    return mapreduce(_element_type, promote_type, xs; init = Union{})
 end
 
 """

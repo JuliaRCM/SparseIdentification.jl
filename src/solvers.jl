@@ -43,13 +43,8 @@ function minimize(loss, x₀::AbstractVector, solver::OptimizerSolver)
 end
 
 function _promoted_float_type(a, b)
-    T = promote_type(eltype(a), eltype(b))
-    if !isconcretetype(T)
-        T = promote_type(
-            isempty(a) ? Float64 : mapreduce(typeof, promote_type, a),
-            isempty(b) ? Float64 : mapreduce(typeof, promote_type, b))
-    end
-    return float(T)
+    T = promote_type(_element_type(a), _element_type(b))
+    return T === Union{} ? Float64 : float(T)
 end
 
 function solve(Θ::AbstractMatrix, ẋ::AbstractVector, solver::OptimizerSolver)

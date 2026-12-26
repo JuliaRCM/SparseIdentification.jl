@@ -56,6 +56,14 @@ end
         [Float64[]], [Float64[]])
     @test_throws r"^DimensionMismatch: x\[2\] has length 1, expected 2 to match x\[1\]$" SINDyData(
         [[1.0, 2.0], [1.0]], [[1.0, 2.0], [1.0]])
+    @test_throws r"^DimensionMismatch: x\[2\] has length 2 but ẋ\[2\] has length 1$" SINDyData(
+        [[1.0, 2.0], [1.0, 2.0]], [[1.0, 2.0], [1.0]])
+    @test_throws r"^DimensionMismatch: x\[2\] has length 0, expected 2 to match x\[1\]$" SINDyData(
+        [[1.0, 2.0], Float64[]], [[1.0, 2.0], Float64[]])
+    @test_throws r"^DimensionMismatch: x has size \(2, 0\) but ẋ has size \(2, 1\)$" SINDyData(
+        zeros(2, 0), zeros(2, 1))
+    @test_throws r"^DimensionMismatch: x has 0 snapshots but ẋ has 1$" SINDyData(
+        Vector{Float64}[], [[1.0, 2.0]])
 
     @test_throws r"^ArgumentError: x and y must contain at least one snapshot, got 0 columns$" TrajectoryData(
         zeros(2, 0), zeros(2, 0), 0.01)
@@ -67,6 +75,14 @@ end
         [Float64[]], [Float64[]], 0.01)
     @test_throws r"^DimensionMismatch: x\[2\] has length 1, expected 2 to match x\[1\]$" TrajectoryData(
         [[1.0, 2.0], [1.0]], [[1.0, 2.0], [1.0]], 0.01)
+    @test_throws r"^DimensionMismatch: x\[2\] has length 2 but y\[2\] has length 1$" TrajectoryData(
+        [[1.0, 2.0], [1.0, 2.0]], [[1.0, 2.0], [1.0]], 0.01)
+    @test_throws r"^DimensionMismatch: x\[2\] has length 0, expected 2 to match x\[1\]$" TrajectoryData(
+        [[1.0, 2.0], Float64[]], [[1.0, 2.0], Float64[]], 0.01)
+    @test_throws r"^DimensionMismatch: x has size \(2, 0\) but y has size \(2, 1\)$" TrajectoryData(
+        zeros(2, 0), zeros(2, 1), 0.01)
+    @test_throws r"^DimensionMismatch: x has 0 snapshots but y has 1$" TrajectoryData(
+        Vector{Float64}[], [[1.0, 2.0]], 0.01)
 end
 
 @testset "TrajectoryData time step validation" begin

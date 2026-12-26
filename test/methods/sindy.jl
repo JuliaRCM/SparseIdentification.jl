@@ -165,6 +165,11 @@ end
     @test all(iszero, Ξ_imag[4:end, :])
     @test nterms(result_imag) == 2
 
+    # `nloops = 0` directly exercises the initial least-squares solve for `Ac_imag`.
+    result_imag0 = identify(SINDyData(xc, Ac_imag * xc), SINDy(basis; λ = 0.05, nloops = 0))
+    @test eltype(parameters(result_imag0)) === ComplexF64
+    @test parameters(result_imag0)[2:3, :]≈transpose(Ac_imag) atol=1e-10
+
     # General complex system with `nloops = 0` directly exercises the initial least-squares solve.
     Ac_gen = [-0.1+1.5im 0.8-0.4im
               -0.6+0.3im -0.2-1.2im]
@@ -173,9 +178,13 @@ end
     @test eltype(Ξ_gen) === ComplexF64
     @test Ξ_gen[2:3, :]≈transpose(Ac_gen) atol=1e-10
 
-    # ComplexF32 precision is preserved.
+    # ComplexF32 precision is preserved on both the initial solve and thresholded loops.
     xc32 = ComplexF32.(xc)
     Ac32 = ComplexF32.(Ac_imag)
+    result32_0 = identify(SINDyData(xc32, Ac32 * xc32), SINDy(basis; λ = 0.05f0, nloops = 0))
+    @test eltype(parameters(result32_0)) === ComplexF32
+    @test parameters(result32_0)[2:3, :]≈transpose(Ac32) atol=1.0f-4
+
     result32 = identify(SINDyData(xc32, Ac32 * xc32), SINDy(basis; λ = 0.05f0, nloops = 5))
     @test eltype(parameters(result32)) === ComplexF32
     @test parameters(result32)[2:3, :]≈transpose(Ac32) atol=1.0f-4
@@ -220,12 +229,18 @@ end
 end
 
 @testset "Non-concrete Vector{Real} snapshots" begin
-    A = [-0.1 2.0
-         -2.0 -0.1]
+    A64 = [-0.1 2.0
+           -2.0 -0.1]
     x64 = randn(2, 200)
-    xr = [Vector{Real}(x64[:, j]) for j in axes(x64, 2)]
-    dxr = [Vector{Real}((A * x64)[:, j]) for j in axes(x64, 2)]
+    for T in (Float32, Float64)
+        A = T.(A64)
+        x = T.(x64)
+        xr = [Vector{Real}(x[:, j]) for j in axes(x, 2)]
+        dxr = [Vector{Real}((A * x)[:, j]) for j in axes(x, 2)]
 
-    result = identify(SINDyData(xr, dxr), SINDy(CompoundBasis(polyorder = 2); λ = 0.05))
-    @test parameters(result)[2:3, :]≈transpose(A) atol=1e-10
+        result = identify(SINDyData(xr, dxr), SINDy(CompoundBasis(polyorder = 2); λ = T(0.05)))
+        Ξ = parameters(result)
+        @test eltype(Ξ) === T
+        @test Ξ[2:3, :]≈transpose(A) atol=(T === Float32 ? 1.0f-4 : 1e-10)
+    end
 end

@@ -174,7 +174,7 @@ end
 end
 
 @testset "Non-concrete Vector{Real} snapshots in HamiltonianSINDy" begin
-    x64 = [randn(2) for _ in 1:15]
+    x64 = [randn(2) for _ in 1:30]
     for T in (Float32, Float64)
         Δt = T(0.01)
         R = T[cos(Δt) sin(Δt); -sin(Δt) cos(Δt)]
@@ -182,7 +182,19 @@ end
         yr = [Vector{Real}(R * T.(v)) for v in x64]
         result = identify(TrajectoryData(xr, yr, Δt),
             HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2))
-        @test eltype(parameters(result)) === T
-        @test all(isfinite, parameters(result))
+        a = parameters(result)
+        @test eltype(a) === T
+        @test all(isfinite, a)
+        atol = T === Float32 ? 1.0f-2 : 1e-4
+        @test a[3]≈T(0.5) atol=atol
+        @test a[5]≈T(0.5) atol=atol
+        @test all(iszero, a[[1, 2, 4]])
+        @test nterms(result) == 2
     end
+
+    @test SparseIdentification._states_eltype(
+        AbstractVector[Float32[1, 2], Vector{Real}(Float32[])]) === Float32
+    @test SparseIdentification._states_eltype(Vector{Real}[]) === Union{}
+    @test (@inferred SparseIdentification._states_eltype([Float32[1, 2]])) === Float32
+    @test (@inferred SparseIdentification._states_eltype([Float64[1, 2]])) === Float64
 end
