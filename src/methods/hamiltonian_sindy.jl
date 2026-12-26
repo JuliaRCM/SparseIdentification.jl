@@ -142,40 +142,48 @@ Sequentially thresholded regression of the Hamiltonian coefficients against the 
 """
 function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
         problem::TrajectoryData, solver; verbose = false)
-    # The coefficient count comes from the compiled basis itself, so the optimiser searches
+    # The coefficient count comes from the compiled basis itself, so the solver searches
     # exactly the coefficients the vector field reads. A second, independent count of the same
     # quantity is what lets the two disagree.
     fθ = hfuns.ż
     xs, ys = _as_vector_of_states(problem.x), _as_vector_of_states(problem.y)
     T = float(promote_type(_states_eltype(xs), _states_eltype(ys),
         typeof(method.integrator_timestep), typeof(method.λ)))
+    nd = statedimension(problem)
+    xs_T = [Vector{T}(x) for x in xs]
+    ys_T = [Vector{T}(y) for y in ys]
+    Δt = T(method.integrator_timestep)
+    m = length(xs_T) * nd
     coeffs = zeros(T, hfuns.nparam)
 
-    function loss_kernel(x₀, x₁, a, Δt)
-        x̄ = zeros(eltype(a), axes(x₁))
-        x̃ = zeros(eltype(a), axes(x₁))
-        f = zeros(eltype(a), axes(x₁))
-
-        # gradient at the current state; explicit Euler for the first guess
-        fθ(f, x₀, a)
-        x̃ .= x₀ .+ Δt .* f
-
-        # fixed-point iteration for the implicit midpoint step
-        for _ in 1:(method.picard_iterations)
-            x̄ .= (x₀ .+ x̃) ./ 2
-            fθ(f, x̄, a)
+    function residual!(r, a, _)
+        ET = eltype(a)
+        x̄ = Vector{ET}(undef, nd)
+        x̃ = Vector{ET}(undef, nd)
+        f = Vector{ET}(undef, nd)
+        offset = 0
+        for (x₀, x₁) in zip(xs_T, ys_T)
+            # gradient at the current state; explicit Euler for the first guess
+            fθ(f, x₀, a)
             x̃ .= x₀ .+ Δt .* f
+
+            # fixed-point iteration for the implicit midpoint step
+            for _ in 1:(method.picard_iterations)
+                x̄ .= (x₀ .+ x̃) ./ 2
+                fθ(f, x̄, a)
+                x̃ .= x₀ .+ Δt .* f
+            end
+
+            for k in 1:nd
+                r[offset + k] = x̃[k] - x₁[k]
+            end
+            offset += nd
         end
-
-        sum(abs2, x₁ .- x̃)
-    end
-
-    function loss(a::AbstractVector)
-        mapreduce(z -> loss_kernel(z..., a, method.integrator_timestep), +, zip(xs, ys))
+        return r
     end
 
     verbose && println("Initial guess...")
-    coeffs .= minimize(loss, coeffs, solver)
+    coeffs .= solve(LeastSquaresProblem(residual!, m), coeffs, solver)
 
     for n in 1:nloops(method)
         verbose && println("Iteration #$n...")
@@ -189,26 +197,29 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
         coeffs[smallinds] .= 0
 
         # Nothing survived the threshold, so there is no reduced problem left to regress — and
-        # handing the optimiser an empty parameter vector is not a well-posed call.
+        # handing the solver an empty parameter vector is not a well-posed call.
         any(biginds) || break
 
         # regress onto the surviving terms only
-        function sparseloss(b::AbstractVector)
+        function sparse_residual!(r, b, _)
             c = zeros(eltype(b), axes(coeffs))
             c[biginds] .= b
-            loss(c)
+            residual!(r, c, nothing)
         end
 
-        # `coeffs[biginds]` is a copy, so the result has to be written back through `biginds`.
-        # Assigning into the copy instead would discard every refit silently.
-        coeffs[biginds] .= minimize(sparseloss, coeffs[biginds], solver)
+        # Start the refit from zero rather than the previous pass's iterate so the relative
+        # residual test scales against the full flow-map displacement rather than a round-off
+        # floor. `coeffs[biginds]` is a copy, so the result has to be written back through
+        # `biginds`; assigning into the copy instead would discard every refit silently.
+        coeffs[biginds] .= solve(
+            LeastSquaresProblem(sparse_residual!, m), zeros(T, count(biginds)), solver)
     end
 
     return coeffs
 end
 
 function identify(problem::TrajectoryData, method::HamiltonianSINDy;
-        solver = OptimizerSolver(), verbose = false)
+        solver = NonlinearLeastSquaresSolver(), verbose = false)
     nd = statedimension(problem)
     iseven(nd) ||
         throw(ArgumentError("a Hamiltonian system needs an even state dimension, got $nd"))

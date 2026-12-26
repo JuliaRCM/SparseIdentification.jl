@@ -9,12 +9,14 @@ import GeometricBase
 import GeometricEquations
 import GeometricSolutions
 
-using GeometricOptimizers: Optimizer, OptimizerState, BFGS, Backtracking
+# `solve` belongs to CommonSolve and is re-exported by GeometricSolvers. Importing `init`,
+# `solve`, and `solve!` directly from their owner keeps one generic function and satisfies
+# ExplicitImports' owner check.
+import CommonSolve: init, solve, solve!
 
-# `solve` belongs to SimpleSolvers and is re-exported by GeometricOptimizers. Importing it and
-# adding methods keeps one generic function; defining a fresh `solve` here would either be a
-# method-definition error or shadow theirs.
-import SimpleSolvers: solve, solve!
+using GeometricSolvers: GaussNewton, LeastSquaresProblem, LevenbergMarquardt,
+                        LinearProblem, NonlinearMethod, Options, QRFactorization,
+                        SUCCESS, SVDFactorization
 
 # The verbs this package answers. GeometricBase declares most of these as bare stubs and exports
 # only a handful, so they have to be imported by name before methods can be added, and re-exported
@@ -40,8 +42,8 @@ export name, description, reference
 # of those names rather than extending GeometricBase's stubs, and exports them; a session with both
 # `using SparseIdentification` and `using GeometricIntegrators` would then see two different
 # bindings under one name and resolve it to neither. Reach them qualified —
-# `SparseIdentification.issymplectic(method)` — as SimpleSolvers has callers do with `status` and
-# `isconverged`, and for the same reason.
+# `SparseIdentification.issymplectic(method)` — as GeometricSolvers has callers do with
+# `isconverged` and `isstalled`, and for the same reason.
 #
 # `issymmetric`, `isstifflyaccurate` and `order` describe a Runge–Kutta tableau and are left at
 # GeometricBase's `missing`.
@@ -57,10 +59,11 @@ export basis_functions, evaluate, ⊕
 
 include("basis.jl")
 
-export AbstractSolver, JuliaLeastSquare, OptimizerSolver
-# `solve` is re-exported rather than redefined: it is SimpleSolvers' generic, and this package
-# only adds methods to it. GeometricOptimizers re-exports it the same way.
-export solve, minimize
+export AbstractSolver, JuliaLeastSquare, LinearLeastSquaresSolver,
+       NonlinearLeastSquaresSolver
+# `solve` is re-exported rather than redefined: it is CommonSolve's generic, and this package
+# only adds methods to it. GeometricSolvers re-exports it the same way.
+export solve
 
 include("solvers.jl")
 
