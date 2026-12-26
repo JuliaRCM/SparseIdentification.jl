@@ -9,7 +9,20 @@ every method in this package that fits a fixed library of candidate functions.
 """
 struct JuliaLeastSquare <: AbstractSolver end
 
-solve(Θ::AbstractMatrix, ẋ, ::JuliaLeastSquare) = Θ \ ẋ
+function _concretize(x::AbstractArray)
+    isconcretetype(eltype(x)) && return x
+    T = _element_type(x)
+    isconcretetype(T) || return x
+    return convert(AbstractArray{T}, x)
+end
+
+_concretize(x) = x
+
+function solve(Θ::AbstractMatrix, ẋ, ::JuliaLeastSquare)
+    Θc = _concretize(Θ)
+    ẋc = _concretize(ẋ)
+    return Θc \ ẋc
+end
 
 """
     OptimizerSolver(; algorithm = BFGS(), linesearch = Backtracking())

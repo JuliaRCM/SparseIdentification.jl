@@ -2,10 +2,12 @@
   now passes `transpose(ẋ)` rather than `ẋ'` to the initial least-squares solve, so complex
   systems recover `transpose(A)` without flipping the sign of imaginary parts.
 
-- **`OptimizerSolver` and `HamiltonianSINDy` preserve input floating-point precision.** Both now
-  initialise coefficient vectors with the promoted floating-point type of their inputs (`Float32`
-  stays `Float32`, `Float64` stays `Float64`, and integer or non-concrete `Real` containers
-  promote via `float(...)`) rather than hardcoding `Float64`.
+- **`JuliaLeastSquare`, `OptimizerSolver`, and `HamiltonianSINDy` preserve input floating-point
+  precision.** `OptimizerSolver` and `HamiltonianSINDy` now initialise coefficient vectors with
+  the promoted floating-point type of their inputs (`Float32` stays `Float32`, `Float64` stays
+  `Float64`, and integer or non-concrete `Real` containers promote via `float(...)`) rather than
+  hardcoding `Float64`, and `JuliaLeastSquare` concretizes non-concrete array operands before
+  calling `\`.
 
 - **Basis, method, and training-data constructors validate their inputs at construction.**
   Negative orders or iteration counts in `PolynomialBasis`, `TrigonometricBasis`, `CompoundBasis`,

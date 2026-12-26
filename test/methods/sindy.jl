@@ -242,5 +242,12 @@ end
         Ξ = parameters(result)
         @test eltype(Ξ) === T
         @test Ξ[2:3, :]≈transpose(A) atol=(T === Float32 ? 1.0f-4 : 1e-10)
+
+        # `nloops = 0` directly exercises the initial `Transpose{Real, Matrix{Real}}` solve.
+        result0 = identify(SINDyData(xr, dxr),
+            SINDy(CompoundBasis(polyorder = 2); λ = T(0.05), nloops = 0))
+        Ξ0 = parameters(result0)
+        @test eltype(Ξ0) === T
+        @test Ξ0[2:3, :]≈transpose(A) atol=(T === Float32 ? 1.0f-4 : 1e-10)
     end
 end
