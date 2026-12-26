@@ -80,6 +80,8 @@ than a `MethodError` from several layers down.
 # Examples
 
 ```jldoctest
+julia> using Random; Random.seed!(1234);
+
 julia> A = [-0.1 2.0; -2.0 -0.1];
 
 julia> x = randn(2, 400);

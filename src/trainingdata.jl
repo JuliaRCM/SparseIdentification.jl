@@ -32,6 +32,8 @@ because the alternative is a shape error surfacing much later as a wrong answer.
 # Examples
 
 ```jldoctest
+julia> using Random; Random.seed!(1234);
+
 julia> data = SINDyData(randn(2, 20), randn(2, 20));
 
 julia> nsamples(data), statedimension(data)
@@ -65,6 +67,8 @@ Hamiltonian without an error.
 # Examples
 
 ```jldoctest
+julia> using Random; Random.seed!(1234);
+
 julia> data = TrajectoryData([randn(2) for _ in 1:8], [randn(2) for _ in 1:8], 0.01);
 
 julia> nsamples(data), statedimension(data), timestep(data)
