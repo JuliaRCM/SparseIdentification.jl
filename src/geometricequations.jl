@@ -134,7 +134,8 @@ function TrajectoryData(solution::GeometricSolutions.GeometricSolution)
     ts = [solution.t[n] for n in idx]
     steps = diff(ts)
     Δt = first(steps)
-    all(s -> isapprox(s, Δt; rtol = √eps(float(typeof(s)))), steps) ||
+    atol = 4 * eps(float(maximum(abs, ts)))
+    all(s -> isapprox(s, Δt; atol = atol, rtol = √eps(float(typeof(s)))), steps) ||
         throw(ArgumentError(
             "solution times must be uniformly spaced, but `diff(t)` runs from " *
             "$(minimum(steps)) to $(maximum(steps))"))

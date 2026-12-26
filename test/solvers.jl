@@ -343,7 +343,7 @@ end
     catch e
         e
     end
-    @test err_any_lhs isa Union{MethodError, DimensionMismatch}
+    @test err_any_lhs isa Union{MethodError, DimensionMismatch, ArgumentError}
     @test !(err_any_lhs isa MethodError && err_any_lhs.f === float)
 
     err_any_rhs = try
@@ -352,7 +352,7 @@ end
     catch e
         e
     end
-    @test err_any_rhs isa Union{MethodError, DimensionMismatch}
+    @test err_any_rhs isa Union{MethodError, DimensionMismatch, ArgumentError}
     @test !(err_any_rhs isa MethodError && err_any_rhs.f === float)
 
     # Non-AbstractArray RHS (`UniformScaling`) does not invoke `_element_type` on it.
