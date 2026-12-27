@@ -19,6 +19,11 @@ subdomains `[t_{i₁}, t_{i₂}]`, for weak-form identification with [`WeakData`
   - `nsubdomains::Int = 0`: number of subdomains (`0` selects `min(100, N - K + 1)` automatically)
   - `points_per_subdomain::Int = 0`: grid nodes `K` per subdomain (`0` selects
     `N ≥ 5 ? clamp(N ÷ 4, 5, 41) : N`; explicit values must satisfy `K ≥ 4`)
+
+Weak-form regression assembles `M` normalised subdomain rows rather than `N` snapshot rows, so
+regularisation parameters (`λ`, `γ`) may need retuning relative to [`SINDyData`](@ref)
+(especially when `normalize_columns = false`). Quadrature and regression run in the promoted
+floating type of `problem.t` and `problem.x`.
 """
 struct WeakTestBasis
     order::Int
@@ -38,34 +43,52 @@ struct WeakTestBasis
 end
 
 # Evaluate `ψ_m(τ) = (1 - τ²)^p` and `ψ_m'(t) = -(2p / h_m) τ (1 - τ²)^(p - 1)` on a local
-# subdomain grid `t_sub`. Endpoints vanish identically and `τ` is clamped to `[-1, 1]` so large
-# time offsets in `Float32` never produce `1 - τ² < 0`.
-function _weak_test_values(p::Int, t_sub::AbstractVector{R}) where {R <: AbstractFloat}
+# subdomain grid `t_sub`. Endpoints vanish identically, finite spans compute `τ` from local
+# differences `(t_sub[l] - ta) - h_m` so large time offsets preserve midpoint symmetry, and `τ`
+# is clamped to `[-1, 1]` so rounding never produces `1 - τ² < 0`.
+function _weak_test_values!(
+        ψ::Vector{R}, dψ::Vector{R}, p::Int, t_sub::AbstractVector{R}) where {
+        R <: AbstractFloat}
     K = length(t_sub)
     ta = t_sub[1]
     tb = t_sub[K]
     span = tb - ta
-    h_m = isfinite(span) ? span / R(2) : (tb / R(2) - ta / R(2))
+    finite_span = isfinite(span)
+    h_m = finite_span ? span / R(2) : (tb / R(2) - ta / R(2))
     (isfinite(h_m) && h_m > zero(R)) || throw(ArgumentError(
         "weak subdomain has non-positive or non-finite half-width h_m = $h_m in $R"))
-    c_m = isfinite(span) ? (ta + h_m) : (ta / R(2) + tb / R(2))
+    c_m = finite_span ? zero(R) : (ta / R(2) + tb / R(2))
 
-    ψ = zeros(R, K)
-    dψ = zeros(R, K)
-    @inbounds for l in 2:(K - 1)
-        τ = clamp((t_sub[l] - c_m) / h_m, -one(R), one(R))
-        u = max(zero(R), (one(R) - τ) * (one(R) + τ))
-        u_pm1 = u^(p - 1)
-        ψ[l] = u_pm1 * u
-        dψ[l] = -(R(2) * R(p) / h_m) * τ * u_pm1
+    @inbounds begin
+        ψ[1] = zero(R)
+        ψ[K] = zero(R)
+        dψ[1] = zero(R)
+        dψ[K] = zero(R)
+        for l in 2:(K - 1)
+            τ = clamp(
+                finite_span ? (((t_sub[l] - ta) - h_m) / h_m) : ((t_sub[l] - c_m) / h_m),
+                -one(R), one(R))
+            u = max(zero(R), (one(R) - τ) * (one(R) + τ))
+            u_pm1 = u^(p - 1)
+            ψ[l] = u_pm1 * u
+            dψ[l] = -(R(2) * R(p) / h_m) * τ * u_pm1
+        end
     end
+    return h_m
+end
+
+function _weak_test_values(p::Int, t_sub::AbstractVector{R}) where {R <: AbstractFloat}
+    K = length(t_sub)
+    ψ = Vector{R}(undef, K)
+    dψ = Vector{R}(undef, K)
+    h_m = _weak_test_values!(ψ, dψ, p, t_sub)
     return (ψ, dψ, h_m)
 end
 
 # Composite trapezoidal weights over the actual local panel widths `t_sub[l + 1] - t_sub[l]`.
-function _trapezoidal_weights(t_sub::AbstractVector{R}) where {R <: AbstractFloat}
+function _trapezoidal_weights!(w::Vector{R}, t_sub::AbstractVector{R}) where {
+        R <: AbstractFloat}
     K = length(t_sub)
-    w = Vector{R}(undef, K)
     @inbounds begin
         dt_first = t_sub[2] - t_sub[1]
         (isfinite(dt_first) && dt_first > zero(R)) || throw(ArgumentError(
@@ -141,13 +164,16 @@ function _weak_quadrature(
     t_R = _weak_time_grid(t, R)
     w_ψ = Matrix{R}(undef, K, M)
     w_dψ = Matrix{R}(undef, K, M)
+    ψ = Vector{R}(undef, K)
+    dψ = Vector{R}(undef, K)
+    w = Vector{R}(undef, K)
     tol_dψ = sqrt(eps(R))
 
     for m in 1:M
         i1 = starts[m]
         t_sub = view(t_R, i1:(i1 + K - 1))
-        ψ, dψ, h_m = _weak_test_values(basis.order, t_sub)
-        w = _trapezoidal_weights(t_sub)
+        h_m = _weak_test_values!(ψ, dψ, basis.order, t_sub)
+        _trapezoidal_weights!(w, t_sub)
         L_m = zero(R)
         @inbounds for l in 1:K
             L_m += w[l] * ψ[l]

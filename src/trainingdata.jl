@@ -101,6 +101,11 @@ at times `t`, or a 1-based vector of `N` state vectors of uniform dimension `d â
 stores `t` and `x` without copying; mutating either after construction invalidates the checked
 grid invariants.
 
+Nothing here records which coordinates the states are in: [`HamiltonianSINDy`](@ref) takes
+untagged states to be canonical `(q, p)`, `q` first, so fitting non-canonical states returns a
+wrong Hamiltonian without an error. Weak-form [`identify`](@ref) runs quadrature and regression
+in the promoted floating type of `t` and `x`.
+
 # Examples
 
 ```jldoctest

@@ -843,4 +843,35 @@ end
         @test eltype(parameters(res_nc)) === T
         @test all(iszero, parameters(res_nc)[[1, 4, 5, 6], :])
     end
+
+    # Multi-scale coupled constraints in normalised SINDy (C couples two large-scale columns
+    # to a unit-scale column): no O(s * eps) contamination of ã_p_perp.
+    for (T, s_hi) in ((Float32, 1.0f9), (Float64, 1.0e20))
+        rng_c = MersenneTwister(3017)
+        Θ_c = hcat(s_hi .* T.(randn(rng_c, 40)), s_hi .* T.(randn(rng_c, 40)),
+            T.(randn(rng_c, 40)))
+        a_true = T[inv(s_hi), inv(s_hi), one(T) + inv(s_hi)]
+        b_c = Θ_c * a_true
+        Ξ_c = SparseIdentification.sparsify(
+            SINDy(CompoundBasis(polyorder = 1); λ = T(0.05), nloops = 0,
+                normalize_columns = true),
+            Θ_c, reshape(b_c, 1, 40), JuliaLeastSquare();
+            constraints = LinearConstraints(T[1 -1 0; 0 1 -1], T[0, -1]))
+        @test eltype(Ξ_c) === T
+        @test isapprox(Ξ_c[:, 1], a_true; rtol = T === Float32 ? 1.0f-4 : 1e-12)
+        @test norm(Θ_c * Ξ_c[:, 1] - b_c) / norm(b_c) ≤ (T === Float32 ? 1.0f-4 : 1e-12)
+    end
+
+    # Contradictory small-magnitude rows cannot be masked by a 1e16 row, and extreme RHS
+    # exponent spans in `fixed` preserve representable small values without underflow.
+    @test_throws r"^ArgumentError: .*inconsistent" SparseIdentification.sparsify(
+        SINDy(CompoundBasis(polyorder = 1); λ = 0.05, nloops = 0),
+        Float64[1 2; 3 4; 5 6], Float64[1 2 3], JuliaLeastSquare();
+        constraints = LinearConstraints(Float64[1 0; 0 1; 0 1], Float64[1e16, 1.0, 2.0]))
+
+    Ξ_span = SparseIdentification.sparsify(
+        SINDy(CompoundBasis(polyorder = 1); λ = 0.05, nloops = 0),
+        Float64[1 2; 3 4; 5 6], Float64[1 2 3], JuliaLeastSquare();
+        constraints = fixed(2, 1 => 2.0^600, 2 => 2.0^-600))
+    @test Ξ_span[:, 1] == Float64[2.0 ^ 600, 2.0 ^ -600]
 end

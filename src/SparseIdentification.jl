@@ -16,7 +16,7 @@ import CommonSolve: init, solve, solve!
 
 using GeometricSolvers: GaussNewton, LeastSquaresProblem, LevenbergMarquardt,
                         LinearProblem, NonlinearMethod, Options, QRFactorization,
-                        SUCCESS, SVDFactorization
+                        STALLED, SUCCESS, SVDFactorization
 
 # The verbs this package answers. GeometricBase declares most of these as bare stubs and exports
 # only a handful, so they have to be imported by name before methods can be added, and re-exported

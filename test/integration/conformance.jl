@@ -172,4 +172,34 @@ end
     sol_roundoff = deepcopy(sol)
     sol_roundoff.t[2] += 1e-10 * Δt
     @test TrajectoryData(sol_roundoff) isa TrajectoryData
+
+    # Regularly stepped grids whose timestamp rounding exceeds `rtol * Δt` are accepted.
+    funs = GeometricEquations.functions(ref)
+    params = GeometricEquations.parameters(ref)
+    params_f32 = NamedTuple{keys(params)}(map(Float32, values(params)))
+
+    prob_f32 = HODEProblem(funs.v, funs.f, funs.h, (100.0f0, 100.02f0), 0.01f0,
+        Float32[0.5], Float32[0.0]; parameters = params_f32)
+    sol_f32 = integrate(prob_f32, SymplecticEulerA())
+    traj_f32 = TrajectoryData(sol_f32)
+    @test traj_f32 isa TrajectoryData
+    @test nsamples(traj_f32) == 2
+    @test datatype(traj_f32) == Float32
+
+    # Genuine irregularity on the nonzero-origin Float32 grid is still refused.
+    sol_f32_nonunif = deepcopy(sol_f32)
+    sol_f32_nonunif.t[1] += 0.05f0 * 0.01f0
+    @test_throws r"^ArgumentError: solution times must be uniformly spaced, " TrajectoryData(
+        sol_f32_nonunif)
+
+    # Zero-origin Float32 grid spanning large times and shifted Float64 grid are accepted.
+    prob_f32_long = HODEProblem(funs.v, funs.f, funs.h, (0.0f0, 70.0f0), 0.01f0,
+        Float32[0.5], Float32[0.0]; parameters = params_f32)
+    @test TrajectoryData(GeometricSolutions.GeometricSolution(prob_f32_long)) isa
+          TrajectoryData
+
+    prob_f64_shifted = HODEProblem(funs.v, funs.f, funs.h, (1.0e6, 1.0e6 + 0.005), 0.001,
+        [0.5], [0.0]; parameters = params)
+    sol_f64_shifted = integrate(prob_f64_shifted, ImplicitMidpoint())
+    @test TrajectoryData(sol_f64_shifted) isa TrajectoryData
 end

@@ -113,9 +113,11 @@ end
 Solve a nonlinear least-squares problem via `GeometricSolvers.LeastSquaresProblem`.
 
 When `options === nothing`, `GeometricSolvers.solve` selects `Options(eltype(x₀))` automatically,
-preserving `Float32` and `Float64` precision. When `check_convergence == true`, any return status
-other than `GeometricSolvers.SUCCESS` throws an `ErrorException` naming the status code,
-iteration count, and final residual norm.
+preserving `Float32` and `Float64` precision; for linear `solve(Θ, ẋ, solver)` calls, `Θ` and
+`ẋ` are also rescaled by exact powers of two before solving and rescaled back afterwards when
+the scaling is lossless, whereas explicit `options` leave them unscaled. When
+`check_convergence == true`, any return status other than `GeometricSolvers.SUCCESS` throws an
+`ErrorException` naming the status code, iteration count, and final residual norm.
 
 Prefer [`JuliaLeastSquare`](@ref) or [`LinearLeastSquaresSolver`](@ref) wherever the model is
 linear in its coefficients.
@@ -145,6 +147,7 @@ Solve `prob` starting from `x₀` with `solver`, returning the solution vector. 
 """
 function solve(prob::LeastSquaresProblem, x₀::AbstractVector,
         solver::NonlinearLeastSquaresSolver; p = nothing)
+    Base.require_one_based_indexing(x₀)
     x, status = solve(prob, x₀, solver.method, p; options = solver.options)
     if solver.check_convergence && status.code != SUCCESS
         error("NonlinearLeastSquaresSolver did not converge: " *
@@ -169,14 +172,28 @@ function _ldexp(z::Complex{<:AbstractFloat}, k::Integer)
     Complex(ldexp(real(z), k), ldexp(imag(z), k))
 end
 
-# Scale linear least-squares data by exact powers of two when default options are active so
-# unscaled tolerances and Levenberg-Marquardt damping operate at O(1) magnitude without
-# introducing rounding error or intermediate overflow.
+# Return `(e, true)` when scaling every entry of `arr` by `2^(-e)` is finite, nonzero, and
+# lossless (no entry underflows to zero or loses mantissa bits into subnormals); otherwise
+# return `(0, false)` so callers leave `arr` unscaled.
+function _safe_scale_exponent(arr::AbstractArray)
+    maxval = maximum(_abs_max, arr)
+    (isfinite(maxval) && !iszero(maxval)) || return (0, false)
+    e = exponent(maxval)
+    if e > 0
+        for x in arr
+            _ldexp(_ldexp(x, -e), e) == x || return (0, false)
+        end
+    end
+    return (e, true)
+end
+
+# Scale linear least-squares data by exact powers of two when default options are active and
+# scaling is lossless so unscaled tolerances and Levenberg-Marquardt damping operate at O(1)
+# magnitude without introducing rounding error, underflow erasure, or intermediate overflow.
 function _scale_nls_matrix(A::Matrix{T}, options) where {T}
     options === nothing || return (A, 0, false)
-    maxA = maximum(_abs_max, A)
-    (isfinite(maxA) && !iszero(maxA)) || return (A, 0, false)
-    eA = exponent(maxA)
+    eA, scale_A = _safe_scale_exponent(A)
+    scale_A || return (A, 0, false)
     A_s = eA == 0 ? A : _ldexp.(A, -eA)
     return (A_s, eA, true)
 end
@@ -208,14 +225,12 @@ function solve(Θ::AbstractMatrix, ẋ::AbstractVector, solver::NonlinearLeastSq
     A = Θ isa Matrix{T} ? Θ : Matrix{T}(Θ)
     b = ẋ isa Vector{T} ? ẋ : Vector{T}(ẋ)
     A_s, eA, scale_A = _scale_nls_matrix(A, solver.options)
-    maxb = scale_A ? maximum(_abs_max, b) : zero(real(T))
-    scale_b = scale_A && isfinite(maxb) && !iszero(maxb)
-    eb = scale_b ? exponent(maxb) : 0
+    eb, scale_b = scale_A ? _safe_scale_exponent(b) : (0, false)
     b_s = (scale_b && eb != 0) ? _ldexp.(b, -eb) : b
     prob = _linear_nls_problem(A_s, b_s)
     z = solve(prob, zeros(T, n), solver)
     shift = eb - eA
-    return (scale_b && shift != 0) ? _ldexp.(z, shift) : z
+    return shift != 0 ? _ldexp.(z, shift) : z
 end
 
 # The nonlinear solver operates on a vector, so a matrix right-hand side is solved column by
@@ -243,23 +258,14 @@ function solve(Θ::AbstractMatrix, ẋ::AbstractMatrix, solver::NonlinearLeastSq
         for i in 1:m
             b[i] = T(ẋ[i, j])
         end
-        if scale_A
-            maxb = maximum(_abs_max, b)
-            if isfinite(maxb) && !iszero(maxb)
-                eb = exponent(maxb)
-                eb != 0 && (b .= _ldexp.(b, -eb))
-                z = solve(prob, x₀, solver)
-                shift = eb - eA
-                if shift != 0
-                    X[:, j] .= _ldexp.(z, shift)
-                else
-                    X[:, j] .= z
-                end
-            else
-                X[:, j] .= solve(prob, x₀, solver)
-            end
+        eb, scale_b = scale_A ? _safe_scale_exponent(b) : (0, false)
+        (scale_b && eb != 0) && (b .= _ldexp.(b, -eb))
+        z = solve(prob, x₀, solver)
+        shift = eb - eA
+        if shift != 0
+            X[:, j] .= _ldexp.(z, shift)
         else
-            X[:, j] .= solve(prob, x₀, solver)
+            X[:, j] .= z
         end
     end
     return X
@@ -485,66 +491,192 @@ function _nullspace_parametrization(
     end
     n_nz = length(nonzero_cols)
 
-    C_eq = Matrix{T}(undef, r_eq, n_nz)
-    d_eq = Vector{T}(undef, r_eq)
-    @inbounds for (j, i) in enumerate(nonzero_rows)
-        ei = row_exps[j]
-        for (c_idx, col) in enumerate(nonzero_cols)
-            C_eq[j, c_idx] = _ldexp(T(C[i, col]), -ei)
-        end
-        rn = LinearAlgebra.norm(view(C_eq, j, :))
-        for c_idx in 1:n_nz
-            C_eq[j, c_idx] /= rn
-        end
-        d_eq[j] = _ldexp(T(d[i]), -ei) / rn
-    end
-
-    if !(all(isfinite, C_eq) && all(isfinite, d_eq))
-        throw_on_inconsistent && throw(ArgumentError(
-            "linear constraints C a = d cannot be equilibrated finitely in $T"))
-        return nothing
-    end
-
-    F = LinearAlgebra.svd(C_eq; full = true)
-    σmax = F.S[1]
-    rank_tol = max(r_eq, n_nz) * eps(R) * σmax
-    k = count(>(rank_tol), F.S)
-
-    d_max = maximum(_abs_max, d_eq)
-    ed = iszero(d_max) ? 0 : exponent(d_max)
-    d_s = ed == 0 ? d_eq : _ldexp.(d_eq, -ed)
-
-    u_d = F.U' * d_s
-    a_p_nz_s = F.V[:, 1:k] * (u_d[1:k] ./ F.S[1:k])
-
-    res = LinearAlgebra.norm(C_eq * a_p_nz_s - d_s)
-    scale = LinearAlgebra.norm(d_s) + σmax * LinearAlgebra.norm(a_p_nz_s)
-    cons_tol = 64 * max(r_eq, n_nz) * eps(R)
-    if !(isfinite(res) && isfinite(scale)) || res > cons_tol * scale
-        throw_on_inconsistent && throw(ArgumentError(
-            "linear constraints C a = d are inconsistent: residual norm $res exceeds tolerance $(cons_tol * scale)"))
-        return nothing
-    end
-
-    a_p_nz = ed == 0 ? a_p_nz_s : _ldexp.(a_p_nz_s, ed)
-    if !all(isfinite, a_p_nz)
-        throw_on_inconsistent && throw(ArgumentError(
-            "linear constraints C a = d have no finite particular solution in $T"))
-        return nothing
-    end
-
+    # Partition `(nonzero_rows, nonzero_cols)` into connected components of the bipartite
+    # incidence graph so decoupled blocks never share exponent scaling, SVD cross-talk, or
+    # consistency tolerances.
+    visited_row = falses(r_eq)
+    visited_col = falses(n_nz)
     a_p = zeros(T, n)
-    @inbounds for (c_idx, col) in enumerate(nonzero_cols)
-        a_p[col] = a_p_nz[c_idx]
+    null_cols = Vector{Vector{T}}()
+
+    for start_r in 1:r_eq
+        visited_row[start_r] && continue
+        comp_rows = Int[start_r]
+        comp_cols = Int[]
+        visited_row[start_r] = true
+        qr_idx = 1
+        qc_idx = 1
+        while qr_idx ≤ length(comp_rows) || qc_idx ≤ length(comp_cols)
+            while qr_idx ≤ length(comp_rows)
+                rj = comp_rows[qr_idx]
+                qr_idx += 1
+                orig_r = nonzero_rows[rj]
+                for cj in 1:n_nz
+                    visited_col[cj] && continue
+                    if !iszero(C[orig_r, nonzero_cols[cj]])
+                        visited_col[cj] = true
+                        push!(comp_cols, cj)
+                    end
+                end
+            end
+            while qc_idx ≤ length(comp_cols)
+                cj = comp_cols[qc_idx]
+                qc_idx += 1
+                orig_c = nonzero_cols[cj]
+                for rj in 1:r_eq
+                    visited_row[rj] && continue
+                    if !iszero(C[nonzero_rows[rj], orig_c])
+                        visited_row[rj] = true
+                        push!(comp_rows, rj)
+                    end
+                end
+            end
+        end
+
+        rc = length(comp_rows)
+        nc = length(comp_cols)
+        C_eq = Matrix{T}(undef, rc, nc)
+        d_eq = Vector{T}(undef, rc)
+        @inbounds for (j, rj) in enumerate(comp_rows)
+            orig_r = nonzero_rows[rj]
+            ei = row_exps[rj]
+            for (c_idx, cj) in enumerate(comp_cols)
+                C_eq[j, c_idx] = _ldexp(T(C[orig_r, nonzero_cols[cj]]), -ei)
+            end
+            rn = LinearAlgebra.norm(view(C_eq, j, :))
+            for c_idx in 1:nc
+                C_eq[j, c_idx] /= rn
+            end
+            d_eq[j] = _ldexp(T(d[orig_r]), -ei) / rn
+        end
+
+        if !(all(isfinite, C_eq) && all(isfinite, d_eq))
+            throw_on_inconsistent && throw(ArgumentError(
+                "linear constraints C a = d cannot be equilibrated finitely in $T"))
+            return nothing
+        end
+
+        F = LinearAlgebra.svd(C_eq; full = true)
+        σmax = F.S[1]
+        rank_tol = max(rc, nc) * eps(R) * σmax
+        k = count(>(rank_tol), F.S)
+
+        # Solve with exponent-scaled RHS plus up to two steps of exponent-scaled iterative
+        # refinement so coupled constraints spanning wide RHS scales stay accurate.
+        a_c = zeros(T, nc)
+        res_vec = copy(d_eq)
+        for iter in 1:3
+            r_max = maximum(_abs_max, res_vec)
+            (iszero(r_max) || !isfinite(r_max)) && break
+            er = exponent(r_max)
+            r_s = er == 0 ? res_vec : _ldexp.(res_vec, -er)
+            u_r = F.U[:, 1:k]' * r_s
+            da_s = F.V[:, 1:k] * (u_r ./ F.S[1:k])
+            da = er == 0 ? da_s : _ldexp.(da_s, er)
+            if iter == 1
+                a_c = da
+                all(isfinite, a_c) || break
+            else
+                all(isfinite, da) || break
+                a_next = a_c .+ da
+                all(isfinite, a_next) || break
+                a_c = a_next
+            end
+            iter == 3 && break
+            @inbounds for i in 1:rc
+                e_row = iszero(d_eq[i]) ? typemin(Int) : exponent(_abs_max(d_eq[i]))
+                for c_idx in 1:nc
+                    if !iszero(C_eq[i, c_idx]) && !iszero(a_c[c_idx])
+                        ec = exponent(_abs_max(a_c[c_idx]))
+                        ec > e_row && (e_row = ec)
+                    end
+                end
+                if e_row == typemin(Int)
+                    res_vec[i] = zero(T)
+                else
+                    s_dot = zero(T)
+                    for c_idx in 1:nc
+                        if !iszero(C_eq[i, c_idx]) && !iszero(a_c[c_idx])
+                            s_dot += C_eq[i, c_idx] * _ldexp(a_c[c_idx], -e_row)
+                        end
+                    end
+                    res_vec[i] = _ldexp(_ldexp(d_eq[i], -e_row) - s_dot, e_row)
+                end
+            end
+        end
+
+        if !all(isfinite, a_c)
+            throw_on_inconsistent && throw(ArgumentError(
+                "linear constraints C a = d have no finite particular solution in $T"))
+            return nothing
+        end
+
+        cons_tol = 64 * max(rc, nc) * eps(R)
+        if k < rc
+            e_glob = typemin(Int)
+            for v in d_eq
+                !iszero(v) && (e_glob = max(e_glob, exponent(_abs_max(v))))
+            end
+            for v in a_c
+                !iszero(v) && (e_glob = max(e_glob, exponent(_abs_max(v))))
+            end
+            if e_glob != typemin(Int)
+                d_g = _ldexp.(d_eq, -e_glob)
+                a_g = _ldexp.(a_c, -e_glob)
+                res_g = LinearAlgebra.norm(C_eq * a_g - d_g)
+                scale_g = LinearAlgebra.norm(d_g) + σmax * LinearAlgebra.norm(a_g)
+                if !(isfinite(res_g) && isfinite(scale_g)) || res_g > cons_tol * scale_g
+                    throw_on_inconsistent && throw(ArgumentError(
+                        "linear constraints C a = d are inconsistent: residual norm $res_g exceeds tolerance $(cons_tol * scale_g)"))
+                    return nothing
+                end
+            end
+            # Check each nonzero-RHS row independently so a large row in the same component
+            # cannot borrow tolerance into contradicting smaller-magnitude rows.
+            @inbounds for i in 1:rc
+                iszero(d_eq[i]) && continue
+                e_row = exponent(_abs_max(d_eq[i]))
+                for c_idx in 1:nc
+                    if !iszero(C_eq[i, c_idx]) && !iszero(a_c[c_idx])
+                        ec = exponent(_abs_max(a_c[c_idx]))
+                        ec > e_row && (e_row = ec)
+                    end
+                end
+                s_dot = zero(T)
+                row_scale = abs(_ldexp(d_eq[i], -e_row))
+                for c_idx in 1:nc
+                    if !iszero(C_eq[i, c_idx]) && !iszero(a_c[c_idx])
+                        ac = _ldexp(a_c[c_idx], -e_row)
+                        s_dot += C_eq[i, c_idx] * ac
+                        row_scale += abs(C_eq[i, c_idx]) * abs(ac)
+                    end
+                end
+                ri = abs(s_dot - _ldexp(d_eq[i], -e_row))
+                if !(isfinite(ri) && isfinite(row_scale)) || ri > cons_tol * row_scale
+                    throw_on_inconsistent && throw(ArgumentError(
+                        "linear constraints C a = d are inconsistent: row residual $ri exceeds tolerance $(cons_tol * row_scale)"))
+                    return nothing
+                end
+            end
+        end
+
+        @inbounds for (c_idx, cj) in enumerate(comp_cols)
+            a_p[nonzero_cols[cj]] = a_c[c_idx]
+        end
+        for j in 1:(nc - k)
+            z_col = zeros(T, n)
+            @inbounds for (c_idx, cj) in enumerate(comp_cols)
+                z_col[nonzero_cols[cj]] = F.V[c_idx, k + j]
+            end
+            push!(null_cols, z_col)
+        end
     end
 
-    n_null_nz = n_nz - k
+    n_null_nz = length(null_cols)
     n_null_z = length(zero_cols)
     Z = zeros(T, n, n_null_nz + n_null_z)
     @inbounds for j in 1:n_null_nz
-        for (c_idx, col) in enumerate(nonzero_cols)
-            Z[col, j] = F.V[c_idx, k + j]
-        end
+        Z[:, j] .= null_cols[j]
     end
     @inbounds for (j, col) in enumerate(zero_cols)
         Z[col, n_null_nz + j] = one(T)
@@ -598,6 +730,81 @@ function _prune_constrained_support(
     return (new_active, true)
 end
 
+# Overflow-safe `(exponent, significand)` Euclidean norm of `s .* a`.
+function _scaled_norm_em(s::AbstractVector, a::AbstractVector{T}) where {T}
+    R = real(T)
+    e_max = typemin(Int)
+    @inbounds for i in eachindex(s, a)
+        si = R(s[i])
+        ai = _abs_max(a[i])
+        if !iszero(si) && !iszero(ai)
+            ei = exponent(si) + exponent(ai)
+            ei > e_max && (e_max = ei)
+        end
+    end
+    e_max == typemin(Int) && return (typemin(Int), zero(R))
+    acc = zero(R)
+    @inbounds for i in eachindex(s, a)
+        si = R(s[i])
+        ai = _abs_max(a[i])
+        if !iszero(si) && !iszero(ai)
+            es = exponent(si)
+            ea = exponent(ai)
+            v = _ldexp(ldexp(si, -es) * _ldexp(a[i], -ea), (es + ea) - e_max)
+            acc += abs2(v)
+        end
+    end
+    m = sqrt(acc)
+    iszero(m) && return (typemin(Int), zero(R))
+    em = exponent(m)
+    return (e_max + em, ldexp(m, -em))
+end
+
+@inline function _norm_em_le(a::Tuple{Int, R}, b::Tuple{Int, R}) where {R}
+    return a[1] < b[1] || (a[1] == b[1] && a[2] ≤ b[2])
+end
+
+# Find a feasible particular solution `a_p_s` (`C_sub * a_p_s = d`) with minimal overflow-safe
+# `‖diag(s_sub) * a_p_s‖₂` by greedily zeroing the largest-scale coordinates while `C * a = d`
+# remains feasible. Eliminates both `O(s * eps)` rounding amplification in `D * a_p` when
+# multiple large-scale coordinates couple to a smaller-scale coordinate and spurious overflow.
+function _min_scaled_particular_solution(
+        C_sub::AbstractMatrix{T}, d::AbstractVector{T},
+        s_sub::AbstractVector, a_p::Vector{T}) where {T}
+    all(iszero, d) && return zeros(T, length(a_p))
+    R = real(T)
+    n = length(a_p)
+    a_best = copy(a_p)
+    best_em = _scaled_norm_em(s_sub, a_best)
+
+    order = sortperm(1:n; by = i -> R(s_sub[i]), rev = true)
+    keep = trues(n)
+    a_cur = copy(a_p)
+    for col in order
+        if iszero(a_cur[col])
+            keep[col] = false
+            continue
+        end
+        keep[col] = false
+        res = _nullspace_parametrization(
+            view(C_sub, :, keep), d; throw_on_inconsistent = false)
+        if res === nothing
+            keep[col] = true
+        else
+            a_sub, _ = res
+            a_cand = zeros(T, n)
+            a_cand[keep] .= a_sub
+            a_cur = a_cand
+            cand_em = _scaled_norm_em(s_sub, a_cand)
+            if _norm_em_le(cand_em, best_em)
+                a_best = a_cand
+                best_em = cand_em
+            end
+        end
+    end
+    return a_best
+end
+
 # Build a well-conditioned nullspace parameterisation for `C * a = d` with optional column
 # normalisation `ã = diag(s_sub) * a`. Working from the physical nullspace `(a_p, Z)` and
 # rotating `Z` with dynamic row-norm pivoting on `s_sub[i] * ‖Z_rot[i, col:p]‖₂` avoids both
@@ -617,7 +824,6 @@ function _constrained_parametrization(
 
     Z_rot = copy(Z)
     used = falses(n)
-    pivots = Int[]
     col = 1
     while col ≤ p
         best_row = 0
@@ -663,7 +869,6 @@ function _constrained_parametrization(
         @inbounds for c in (col + 1):p
             Z_rot[best_row, c] = zero(T)
         end
-        push!(pivots, best_row)
         col += 1
     end
 
@@ -702,19 +907,7 @@ function _constrained_parametrization(
         end
     end
 
-    # Shift `a_p` along dominant nullspace pivots so large-scale components cancel in physical
-    # coordinates before multiplying by `s_sub`.
-    a_p_s = copy(a_p)
-    for (j, row) in enumerate(pivots)
-        if abs(B[row, j]) ≥ R(0.5) && !iszero(Z_rot[row, j])
-            α = a_p_s[row] / Z_rot[row, j]
-            if isfinite(α)
-                cand = a_p_s .- α .* view(Z_rot, :, j)
-                cand[row] = zero(T)
-                all(isfinite, cand) && (a_p_s = cand)
-            end
-        end
-    end
+    a_p_s = _min_scaled_particular_solution(C_sub, d, s_sub, a_p)
 
     F_B = LinearAlgebra.qr(B)
     Q_B = Matrix(F_B.Q)

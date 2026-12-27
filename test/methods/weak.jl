@@ -332,7 +332,7 @@ end
         # Endpoint values vanish identically and interior weights are strictly positive.
         for m in 1:25
             t_sub = view(t_u, starts[m]:(starts[m] + K - 1))
-            ψ, dψ, h_m = SparseIdentification._weak_test_values(tb.order, t_sub)
+            ψ, dψ, _ = SparseIdentification._weak_test_values(tb.order, t_sub)
             @test ψ[1] === zero(T)
             @test ψ[end] === zero(T)
             @test dψ[1] === zero(T)
@@ -341,11 +341,13 @@ end
             @test all(>(zero(T)), w_ψ[2:(end - 1), m])
             @test isapprox(sum(view(w_ψ, :, m)), one(T); atol = 16 * eps(T))
 
-            # Verify analytic derivative formula at interior node with h_m != 1.
+            # Verify analytic derivative formula at interior node with h_m != 1 in wider precision.
             l_mid = 11
-            c_m = t_sub[1] + h_m
-            τ = (t_sub[l_mid] - c_m) / h_m
-            expected_dψ = -(T(2 * tb.order) / h_m) * τ * (one(T) - τ^2)^(tb.order - 1)
+            ta_b, tb_b, tl_b = BigFloat(t_sub[1]), BigFloat(t_sub[end]),
+            BigFloat(t_sub[l_mid])
+            h_b = (tb_b - ta_b) / 2
+            τ_b = (tl_b - (ta_b + tb_b) / 2) / h_b
+            expected_dψ = T(-(2 * tb.order / h_b) * τ_b * (1 - τ_b^2)^(tb.order - 1))
             @test isapprox(dψ[l_mid], expected_dψ; rtol = 16 * eps(T))
         end
 
@@ -409,6 +411,33 @@ end
             abs(lhs - rhs)
         end
         @test ibp_off < 1.0f-3
+    end
+
+    # Translated grids at the ULP boundary (where `ta + h_m` would round away the half-step):
+    # local-difference midpoint evaluation keeps `∑ w_l ψ'_m(t_l) = 0` and matches `0:3`.
+    for (T, offset) in ((Float64, Float64(2^52)), (Float32, Float32(2^23)))
+        t_zero = T.(0:3)
+        t_shift = offset .+ t_zero
+        X_const = ones(T, 1, 4)
+        method_const = SINDy(PolynomialBasis(0); λ = T(0.05))
+        res_zero = identify(WeakData(t_zero, X_const), method_const)
+        res_shift = identify(WeakData(t_shift, X_const), method_const)
+        @test iszero(parameters(res_zero))
+        @test iszero(parameters(res_shift))
+
+        _, _, wψ_z, wdψ_z = SparseIdentification._weak_quadrature(
+            WeakTestBasis(; order = 4, points_per_subdomain = 4), t_zero, T)
+        _, _, wψ_s, wdψ_s = SparseIdentification._weak_quadrature(
+            WeakTestBasis(; order = 4, points_per_subdomain = 4), t_shift, T)
+        @test wψ_s == wψ_z
+        @test wdψ_s == wdψ_z
+        @test isapprox(sum(view(wdψ_s, :, 1)), zero(T); atol = 8 * eps(T))
+
+        X_lin = reshape(one(T) .+ T(2) .* t_zero, 1, :)
+        res_lin_z = identify(WeakData(t_zero, X_lin), method_const)
+        res_lin_s = identify(WeakData(t_shift, X_lin), method_const)
+        @test isapprox(parameters(res_lin_s), parameters(res_lin_z); rtol = 8 * eps(T))
+        @test isapprox(parameters(res_lin_s)[1, 1], T(2); rtol = 8 * eps(T))
     end
 
     # Extreme time-span scales (t scaled by 10^±6) in Float32 and Float64.
