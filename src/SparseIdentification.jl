@@ -1,6 +1,7 @@
 module SparseIdentification
 
 import LinearAlgebra
+import Random
 using RuntimeGeneratedFunctions: RuntimeGeneratedFunctions, @RuntimeGeneratedFunction
 using Symbolics: Symbolics, @variables, Differential, Num, build_function,
                  expand_derivatives
@@ -95,6 +96,11 @@ export WeakTestBasis
 include("methods/weak.jl")
 
 include("geometricequations.jl")
+
+export EnsembleResult, ensemble_identify
+export ParetoSweepResult, pareto_sweep
+
+include("methods/ensemble.jl")
 
 include("reducedcomplexitymodeling.jl")
 
