@@ -50,7 +50,7 @@ struct HamiltonianSINDy{T, BT <: AbstractBasis} <: SparsificationMethod
 
     function HamiltonianSINDy(basis::BT;
             λ = DEFAULT_LAMBDA,
-            integrator_timestep = oftype(float(λ), DEFAULT_INTEGRATOR_TIMESTEP),
+            integrator_timestep = DEFAULT_INTEGRATOR_TIMESTEP,
             nloops::Int = DEFAULT_NLOOPS,
             picard_iterations::Int = DEFAULT_PICARD_ITERATIONS,
             normalize_columns::Bool = false,
@@ -143,9 +143,17 @@ function Base.show(io::IO, result::HamiltonianSINDyResult)
 end
 
 function _states_eltype(xs)
-    T = eltype(eltype(xs))
-    isconcretetype(T) && return T
-    return mapreduce(_element_type, promote_type, xs; init = Union{})
+    return _data_eltype(xs)
+end
+
+function _linear_hamiltonian_ridge(
+        method::HamiltonianSINDy, ::Type{T}, constraints) where {T}
+    γ_raw = ridge_penalty(method)
+    iszero(γ_raw) && return zero(real(T))
+    T_work = constraints isa LinearConstraints ?
+             float(promote_type(T, eltype(constraints.C))) : T
+    γ_cast = real(T_work)(γ_raw)
+    return (isfinite(γ_cast) && !iszero(γ_cast)) ? γ_cast : γ_raw
 end
 
 function _validate_hamiltonian_constraints(constraints, nparam::Int)
@@ -450,6 +458,10 @@ and structural linear constraints.
 """
 function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
         problem::SINDyData, solver; constraints = nothing)
+    nd = statedimension(problem)
+    nd == 2 * hfuns.d || throw(DimensionMismatch(
+        "SINDyData has state dimension $nd, expected $(2 * hfuns.d) for " *
+        "HamiltonianFunctions with $(hfuns.d) degrees of freedom"))
     _validate_hamiltonian_constraints(constraints, hfuns.nparam)
 
     T = _concrete_numeric_float_type(
@@ -466,9 +478,12 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
         "symplectic-gradient design matrix Θ_H contains non-finite values"))
 
     b_H = vec(dX_mat)
+    γ_eff = _linear_hamiltonian_ridge(method, T, constraints)
     coeffs = vec(_linear_sparsify(
         Θ_H, reshape(b_H, 1, :), sparsity_threshold(method), nloops(method),
-        normalize_columns(method), ridge_penalty(method), solver, constraints))
+        normalize_columns(method), γ_eff, solver, constraints))
+    all(isfinite, coeffs) || throw(ArgumentError(
+        "linear Hamiltonian SINDy regression produced non-finite coefficients"))
     return coeffs
 end
 

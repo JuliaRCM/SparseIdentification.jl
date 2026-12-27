@@ -117,6 +117,15 @@ compile time rather than by probing the object.
 """
 _ispartitioned(solution) = hasproperty(solution, :p)
 
+# For a partitioned (Hamiltonian) solution the state is `z = (q, p)`, not `q` alone — taking only
+# the positions would hand a Hamiltonian method half a phase space.
+function _extract_solution_states(solution, idx)
+    if _ispartitioned(solution)
+        return [vcat(collect(solution.q[n]), collect(solution.p[n])) for n in idx]
+    end
+    return [collect(solution.q[n]) for n in idx]
+end
+
 """
     TrajectoryData(solution::GeometricSolution)
 
@@ -139,14 +148,7 @@ function TrajectoryData(solution::GeometricSolutions.GeometricSolution)
             "solution times must be uniformly spaced, but `diff(t)` runs from " *
             "$(minimum(steps)) to $(maximum(steps))"))
 
-    # For a partitioned (Hamiltonian) solution the state is z = (q, p), not q alone — taking only
-    # the positions would hand a Hamiltonian method half a phase space.
-    zs = if _ispartitioned(solution)
-        [vcat(collect(solution.q[n]), collect(solution.p[n])) for n in idx]
-    else
-        [collect(solution.q[n]) for n in idx]
-    end
-
+    zs = _extract_solution_states(solution, idx)
     TrajectoryData(zs[1:(end - 1)], zs[2:end], Δt)
 end
 
@@ -164,11 +166,6 @@ function WeakData(solution::GeometricSolutions.GeometricSolution)
         throw(ArgumentError("need at least two stored states to form a WeakData problem"))
 
     ts = [solution.t[n] for n in idx]
-    zs = if _ispartitioned(solution)
-        [vcat(collect(solution.q[n]), collect(solution.p[n])) for n in idx]
-    else
-        [collect(solution.q[n]) for n in idx]
-    end
-
+    zs = _extract_solution_states(solution, idx)
     WeakData(ts, zs)
 end

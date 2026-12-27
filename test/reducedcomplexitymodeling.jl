@@ -306,6 +306,13 @@ end
         canonical_data(zs), SINDy(CompoundBasis(polyorder = 2); λ = 0.05))
 end
 
+struct ZeroBasedRCM3D{T, A <: AbstractArray{T, 3}} <: AbstractArray{T, 3}
+    parent::A
+end
+Base.size(a::ZeroBasedRCM3D) = size(a.parent)
+Base.axes(a::ZeroBasedRCM3D) = map(n -> 0:(n - 1), size(a.parent))
+Base.getindex(a::ZeroBasedRCM3D, i::Int, j::Int, k::Int) = a.parent[i + 1, j + 1, k + 1]
+
 @testset "WeakData from ReducedComplexityModeling.TrainingData" begin
     # 2D (d × N) and single-member 3D (d × 1 × N) layouts succeed on both uniform and non-uniform
     # grids in Float32 and Float64; multi-member 3D and other ranks are refused.
@@ -361,4 +368,9 @@ end
     @test_throws r"^ArgumentError: WeakData time grid t must be strictly increasing" WeakData(
         TrainingData{IntrinsicSpace, StateData, CanonicalHamiltonianSystem}(
         [0.0, 0.5, 0.5, 1.0], zeros(2, 4)))
+
+    # 0-based 3D (d × 1 × N) offset array is refused by require_one_based_indexing.
+    td_off = TrainingData{IntrinsicSpace, StateData, CanonicalHamiltonianSystem}(
+        [0.0, 0.5, 1.0, 1.5], ZeroBasedRCM3D(zeros(2, 1, 4)))
+    @test_throws r"^ArgumentError: offset arrays are not supported" WeakData(td_off)
 end

@@ -80,14 +80,17 @@ This mirrors `GeometricIntegrators`' `integrate(problem, method)`: the problem c
 the method carries the basis and the sparsification parameters, and the result carries the
 identified coefficients.
 
-Which methods accept which problems is not interchangeable, because the two formulations need
+Which methods accept which problems is not interchangeable, because the formulations need
 different data:
 
 | problem | method | fits |
 |:--|:--|:--|
 | [`SINDyData`](@ref) | [`SINDy`](@ref) | a vector field, against measured derivatives |
+| [`SINDyData`](@ref) | [`HamiltonianSINDy`](@ref) | a Hamiltonian, linearly against measured derivatives |
 | [`TrajectoryData`](@ref) | [`HamiltonianSINDy`](@ref) | a Hamiltonian, against the flow map |
-| `ReducedComplexityModeling.TrainingData` | [`HamiltonianSINDy`](@ref) | the same fit, on `(q, p)` states tagged `IntrinsicSpace` |
+| [`WeakData`](@ref) | [`SINDy`](@ref) | a vector field, via Galerkin weak integration |
+| [`WeakData`](@ref) | [`HamiltonianSINDy`](@ref) | a Hamiltonian, via Galerkin weak integration |
+| `ReducedComplexityModeling.TrainingData` | [`HamiltonianSINDy`](@ref) | a Hamiltonian against the flow map, on `(q, p)` states tagged `IntrinsicSpace` |
 
 Applying a method to a problem it does not accept raises an `ArgumentError` naming both, rather
 than a `MethodError` from several layers down.

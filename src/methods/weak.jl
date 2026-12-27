@@ -18,7 +18,7 @@ subdomains `[t_{i₁}, t_{i₂}]`, for weak-form identification with [`WeakData`
   - `order::Int = 4`: polynomial exponent `p ≥ 2` (so both `ψ_m` and `ψ_m'` vanish at endpoints)
   - `nsubdomains::Int = 0`: number of subdomains (`0` selects `min(100, N - K + 1)` automatically)
   - `points_per_subdomain::Int = 0`: grid nodes `K` per subdomain (`0` selects
-    `N ≥ 5 ? clamp(N ÷ 4, 5, 41) : N`; explicit values must satisfy `K ≥ 3`)
+    `N ≥ 5 ? clamp(N ÷ 4, 5, 41) : N`; explicit values must satisfy `K ≥ 4`)
 """
 struct WeakTestBasis
     order::Int
@@ -31,8 +31,8 @@ struct WeakTestBasis
             throw(ArgumentError("test function order must be ≥ 2, got $order"))
         nsubdomains ≥ 0 ||
             throw(ArgumentError("nsubdomains must be ≥ 0, got $nsubdomains"))
-        (points_per_subdomain == 0 || points_per_subdomain ≥ 3) || throw(ArgumentError(
-            "points_per_subdomain must be 0 (auto) or ≥ 3, got $points_per_subdomain"))
+        (points_per_subdomain == 0 || points_per_subdomain ≥ 4) || throw(ArgumentError(
+            "points_per_subdomain must be 0 (auto) or ≥ 4, got $points_per_subdomain"))
         return new(order, nsubdomains, points_per_subdomain)
     end
 end
@@ -44,10 +44,11 @@ function _weak_test_values(p::Int, t_sub::AbstractVector{R}) where {R <: Abstrac
     K = length(t_sub)
     ta = t_sub[1]
     tb = t_sub[K]
-    h_m = (tb - ta) / R(2)
+    span = tb - ta
+    h_m = isfinite(span) ? span / R(2) : (tb / R(2) - ta / R(2))
     (isfinite(h_m) && h_m > zero(R)) || throw(ArgumentError(
         "weak subdomain has non-positive or non-finite half-width h_m = $h_m in $R"))
-    c_m = ta + h_m
+    c_m = isfinite(span) ? (ta + h_m) : (ta / R(2) + tb / R(2))
 
     ψ = zeros(R, K)
     dψ = zeros(R, K)
@@ -56,7 +57,7 @@ function _weak_test_values(p::Int, t_sub::AbstractVector{R}) where {R <: Abstrac
         u = max(zero(R), (one(R) - τ) * (one(R) + τ))
         u_pm1 = u^(p - 1)
         ψ[l] = u_pm1 * u
-        dψ[l] = -(R(2 * p) / h_m) * τ * u_pm1
+        dψ[l] = -(R(2) * R(p) / h_m) * τ * u_pm1
     end
     return (ψ, dψ, h_m)
 end
@@ -75,7 +76,8 @@ function _trapezoidal_weights(t_sub::AbstractVector{R}) where {R <: AbstractFloa
             next_dt = t_sub[l + 1] - t_sub[l]
             (isfinite(next_dt) && next_dt > zero(R)) || throw(ArgumentError(
                 "weak subdomain panel width must be finite and positive in $R, got $next_dt"))
-            w[l] = (prev_dt + next_dt) / R(2)
+            dt_sum = prev_dt + next_dt
+            w[l] = isfinite(dt_sum) ? dt_sum / R(2) : (prev_dt / R(2) + next_dt / R(2))
             prev_dt = next_dt
         end
         w[K] = prev_dt / R(2)
@@ -83,13 +85,30 @@ function _trapezoidal_weights(t_sub::AbstractVector{R}) where {R <: AbstractFloa
     return w
 end
 
+# Convert time grid `t` to `Vector{R}`, shifting by `t[1]` in the input element type before
+# narrowing so large integer offsets (e.g. `Int > 2^24` with `Float32` states) keep exact local
+# panel widths.
+function _weak_time_grid(t::AbstractVector, ::Type{R}) where {R <: AbstractFloat}
+    t isa Vector{R} && return t
+    eltype(t) === R && return Vector{R}(t)
+    t0 = first(t)
+    if t0 isa Integer && all(tk -> tk isa Integer, t)
+        return R[R(Int128(tk) - Int128(t0)) for tk in t]
+    end
+    span = last(t) - t0
+    if isfinite(span) && isfinite(R(span))
+        return R[R(tk - t0) for tk in t]
+    end
+    return R[R(tk) for tk in t]
+end
+
 # Build `M` distinct grid-aligned subdomains of `K` nodes and normalised composite trapezoidal
 # quadrature weights `w_ψ[l, m] = w_l ψ_m(t_l) / L_m` and `w_dψ[l, m] = w_l ψ_m'(t_l) / L_m`.
 function _weak_quadrature(
         basis::WeakTestBasis, t::AbstractVector, ::Type{R}) where {R <: AbstractFloat}
     N = length(t)
-    N ≥ 3 ||
-        throw(ArgumentError("weak formulation requires at least 3 time points, got $N"))
+    N ≥ 4 ||
+        throw(ArgumentError("weak formulation requires at least 4 time points, got $N"))
 
     K = if basis.points_per_subdomain == 0
         N ≥ 5 ? clamp(N ÷ 4, 5, 41) : N
@@ -111,14 +130,15 @@ function _weak_quadrature(
         [1 + Int((Int128(m - 1) * Int128(max_sub - 1)) ÷ Int128(M - 1)) for m in 1:M]
     end
 
-    t_R = t isa Vector{R} ? t : R[R(tk) for tk in t]
+    t_R = _weak_time_grid(t, R)
     w_ψ = Matrix{R}(undef, K, M)
     w_dψ = Matrix{R}(undef, K, M)
+    tol_dψ = sqrt(eps(R))
 
     for m in 1:M
         i1 = starts[m]
         t_sub = view(t_R, i1:(i1 + K - 1))
-        ψ, dψ, _ = _weak_test_values(basis.order, t_sub)
+        ψ, dψ, h_m = _weak_test_values(basis.order, t_sub)
         w = _trapezoidal_weights(t_sub)
         L_m = zero(R)
         @inbounds for l in 1:K
@@ -132,6 +152,11 @@ function _weak_quadrature(
         end
         (all(isfinite, view(w_ψ, :, m)) && all(isfinite, view(w_dψ, :, m))) ||
             throw(ArgumentError("weak quadrature weights overflowed $R on subdomain $m"))
+        s_dψ = sum(x -> abs(x) * h_m, view(w_dψ, :, m))
+        (isfinite(s_dψ) && s_dψ > tol_dψ) || throw(ArgumentError(
+            "weak subdomain $m has degenerate derivative weights " *
+            "(scaled L1 norm $s_dψ must be finite and > $tol_dψ in $R); " *
+            "increase points_per_subdomain or reduce order"))
     end
 
     return (starts, K, w_ψ, w_dψ)
@@ -186,10 +211,10 @@ function _weak_sindy_solve(
         Θ::AbstractMatrix, X_mat::Matrix{T}, starts::Vector{Int}, K::Int,
         w_ψ::Matrix{R}, w_dψ::Matrix{R}, method::SINDy, solver, constraints) where {
         T, R <: AbstractFloat}
+    T_eff = _concrete_numeric_float_type(promote_type(T, _element_type(Θ)))
     all(isfinite, Θ) ||
         throw(ArgumentError("basis evaluation on WeakData produced non-finite values"))
 
-    T_eff = float(promote_type(T, _element_type(Θ)))
     n_cols = size(Θ, 2)
     d = size(X_mat, 1)
     _validate_sindy_constraints(constraints, n_cols, d)
@@ -202,6 +227,8 @@ function _weak_sindy_solve(
 
     Ξ = _linear_sparsify(G, B, sparsity_threshold(method), nloops(method),
         normalize_columns(method), ridge_penalty(method), solver, constraints)
+    all(isfinite, Ξ) || throw(ArgumentError(
+        "weak SINDy regression produced non-finite coefficients"))
     return SINDyResult(method, Ξ)
 end
 
@@ -268,8 +295,11 @@ function identify(problem::WeakData, method::HamiltonianSINDy;
     (all(isfinite, G_H) && all(isfinite, b_H)) ||
         throw(ArgumentError("weak Hamiltonian quadrature produced non-finite values"))
 
+    γ_eff = _linear_hamiltonian_ridge(method, T, constraints)
     coeffs = vec(_linear_sparsify(
         G_H, reshape(b_H, 1, :), sparsity_threshold(method), nloops(method),
-        normalize_columns(method), ridge_penalty(method), solver, constraints))
+        normalize_columns(method), γ_eff, solver, constraints))
+    all(isfinite, coeffs) || throw(ArgumentError(
+        "weak Hamiltonian SINDy regression produced non-finite coefficients"))
     return HamiltonianSINDyResult(method, coeffs, hfuns)
 end

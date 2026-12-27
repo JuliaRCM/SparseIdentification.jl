@@ -97,7 +97,9 @@ Time grid `t` and state trajectory `x`, for weak-form identification methods.
 
 `t` is a 1-based vector of at least two strictly increasing finite real times, supporting both
 uniform and non-uniform grids. `x` is either a 1-based `d × N` matrix whose columns are snapshots
-at times `t`, or a 1-based vector of `N` state vectors of uniform dimension `d ≥ 1`.
+at times `t`, or a 1-based vector of `N` state vectors of uniform dimension `d ≥ 1`. `WeakData`
+stores `t` and `x` without copying; mutating either after construction invalidates the checked
+grid invariants.
 
 # Examples
 

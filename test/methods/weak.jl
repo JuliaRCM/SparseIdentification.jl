@@ -1,11 +1,17 @@
-using GeometricEquations: HODEProblem
-using GeometricIntegrators: Gauss, ImplicitMidpoint, integrate
+using GeometricEquations: HODEProblem, ODEProblem
+using GeometricIntegrators: ExplicitMidpoint, ImplicitMidpoint, integrate
 using GeometricProblems.HarmonicOscillator: hodeproblem, odeproblem
 using GeometricSolvers: QRFactorization, SVDFactorization
 using LinearAlgebra
 using Random
 using SparseIdentification
 using Test
+
+struct NonNumericWeakBasis <: SparseIdentification.AbstractBasis end
+function SparseIdentification.evaluate(x::AbstractMatrix, ::NonNumericWeakBasis)
+    fill(
+        "bad", size(x, 2), 1)
+end
 
 # ── helper integrators for clean test trajectories ───────────────────────────────────────────
 
@@ -65,7 +71,7 @@ end
     @test tb_custom.nsubdomains == 12
     @test tb_custom.points_per_subdomain == 15
 
-    tb_min = WeakTestBasis(; order = 2, nsubdomains = 1, points_per_subdomain = 3)
+    tb_min = WeakTestBasis(; order = 2, nsubdomains = 1, points_per_subdomain = 4)
     @test tb_min.order == 2
 
     # Test function order < 2 is rejected.
@@ -74,24 +80,158 @@ end
             order = bad_order)
     end
 
-    # Negative nsubdomains and invalid points_per_subdomain are rejected.
+    # Negative nsubdomains and invalid points_per_subdomain (including 3) are rejected.
     @test_throws r"^ArgumentError: nsubdomains must be ≥ 0, got -1$" WeakTestBasis(;
         nsubdomains = -1)
-    for bad_pts in (-3, -1, 1, 2)
-        @test_throws r"^ArgumentError: points_per_subdomain must be 0 \(auto\) or ≥ 3, got " WeakTestBasis(;
+    for bad_pts in (-3, -1, 1, 2, 3)
+        @test_throws r"^ArgumentError: points_per_subdomain must be 0 \(auto\) or ≥ 4, got " WeakTestBasis(;
             points_per_subdomain = bad_pts)
     end
 
-    # Short grids (N < 3), points_per_subdomain > N, and nsubdomains > N - K + 1 are rejected.
+    # Short grids (N < 4), points_per_subdomain > N, and nsubdomains > N - K + 1 are rejected.
     method_s = SINDy(CompoundBasis(polyorder = 1); λ = 0.05)
-    @test_throws r"^ArgumentError: weak formulation requires at least 3 time points, got 2$" identify(
+    @test_throws r"^ArgumentError: weak formulation requires at least 4 time points, got 2$" identify(
         WeakData([0.0, 1.0], [1.0 2.0; 3.0 4.0]), method_s)
+    @test_throws r"^ArgumentError: weak formulation requires at least 4 time points, got 3$" identify(
+        WeakData(collect(range(0.0, 1.0; length = 3)), ones(2, 3)), method_s)
     @test_throws r"^ArgumentError: points_per_subdomain \(10\) exceeds number of time points \(6\)$" identify(
         WeakData(collect(range(0.0, 1.0; length = 6)), ones(2, 6)), method_s;
         test_basis = WeakTestBasis(; points_per_subdomain = 10))
     @test_throws r"^ArgumentError: nsubdomains \(5\) exceeds maximum distinct subdomains \(3\)" identify(
         WeakData(collect(range(0.0, 1.0; length = 6)), ones(2, 6)), method_s;
         test_basis = WeakTestBasis(; points_per_subdomain = 4, nsubdomains = 5))
+
+    # Minimum grid N = 4, K = 4, M = 1 (order = 2 and order = 4) and K = 4 on uniform grids
+    # succeed in Float32 and Float64; order = 2 converges accurately on finer subdomains.
+    for T in (Float32, Float64)
+        t_min4 = T.(collect(range(0.0, 0.3; length = 4)))
+        X_min4 = reshape(exp.(T(2.0) .* t_min4), 1, :)
+        res_min4_p2 = identify(WeakData(t_min4, X_min4),
+            SINDy(PolynomialBasis(1); λ = T(0.05)); test_basis = tb_min)
+        @test eltype(parameters(res_min4_p2)) === T
+        @test all(isfinite, parameters(res_min4_p2))
+
+        res_min4 = identify(WeakData(t_min4, X_min4),
+            SINDy(PolynomialBasis(1); λ = T(0.05));
+            test_basis = WeakTestBasis(; order = 4, nsubdomains = 1,
+                points_per_subdomain = 4))
+        @test eltype(parameters(res_min4)) === T
+        @test isapprox(parameters(res_min4)[1, 1], T(2.0); rtol = T(0.01))
+
+        t_k4 = T.(collect(range(0.0, 2.0; length = 81)))
+        X_k4 = reduce(hcat, [T[exp(2.0 * Float64(tk)), exp(-1.0 * Float64(tk))]
+                             for tk in t_k4])
+        res_k4 = identify(WeakData(t_k4, X_k4),
+            SINDy(CompoundBasis(polyorder = 1); λ = T(0.05));
+            test_basis = WeakTestBasis(; order = 4, points_per_subdomain = 4))
+        Ξ_k4 = parameters(res_k4)
+        @test eltype(Ξ_k4) === T
+        @test isapprox(Ξ_k4[2, 1], T(2.0); rtol = T === Float32 ? 5.0f-3 : 2e-3)
+        @test isapprox(Ξ_k4[3, 2], T(-1.0); rtol = T === Float32 ? 5.0f-3 : 2e-3)
+
+        # order = 2 with K = 41 has Δt / h_m = 0.05 => O((Δt / h_m)^2) ≈ 2.5e-3 truncation error.
+        res_o2 = identify(WeakData(t_k4, X_k4),
+            SINDy(CompoundBasis(polyorder = 1); λ = T(0.05));
+            test_basis = WeakTestBasis(; order = 2, nsubdomains = 10,
+                points_per_subdomain = 41))
+        Ξ_o2 = parameters(res_o2)
+        @test eltype(Ξ_o2) === T
+        @test isapprox(Ξ_o2[2, 1], T(2.0); rtol = T(1e-2))
+        @test isapprox(Ξ_o2[3, 2], T(-1.0); rtol = T(1e-2))
+    end
+
+    # Scaled-L1 derivative weight guard catches underflow and clustered interior nodes,
+    # while admitting valid fine grids (order = 2, K = 10_000) and extreme scales.
+    for T in (Float32, Float64)
+        t5 = T.(collect(range(0.0, 1.0; length = 5)))
+        @test_throws r"^ArgumentError: weak subdomain 1 has degenerate derivative weights" SparseIdentification._weak_quadrature(
+            WeakTestBasis(; order = 1000, points_per_subdomain = 5), t5, T)
+
+        t10k = T.(collect(range(0.0, 1.0; length = 10_000)))
+        _, _, wψ_10k, wdψ_10k = SparseIdentification._weak_quadrature(
+            WeakTestBasis(; order = 2, points_per_subdomain = 10_000), t10k, T)
+        s_10k = sum(x -> abs(x) * T(0.5), view(wdψ_10k, :, 1))
+        @test all(isfinite, wψ_10k) && all(isfinite, wdψ_10k)
+        @test isapprox(s_10k, T(1.875); atol = T(1e-3))
+
+        for sc in (T(3.7e-8), T(3.7e8))
+            t_sc = sc .* t5
+            _, _, _, wd_sc = SparseIdentification._weak_quadrature(
+                WeakTestBasis(; order = 4, points_per_subdomain = 5), t_sc, T)
+            h_sc = (t_sc[end] - t_sc[1]) / T(2)
+            @test isapprox(sum(x -> abs(x) * h_sc, view(wd_sc, :, 1)), T(2.067);
+                atol = T(5e-3))
+        end
+
+        # Wide symmetric grid near ±0.6 * floatmax(T) where tb - ta overflows but h_m is finite.
+        fm = floatmax(T)
+        t_wide = T[-T(0.6) * fm, -T(0.2) * fm, T(0.2) * fm, T(0.6) * fm]
+        _, _, wψ_w, wdψ_w = SparseIdentification._weak_quadrature(
+            WeakTestBasis(; order = 4, points_per_subdomain = 4), t_wide, T)
+        @test all(isfinite, wψ_w) && all(isfinite, wdψ_w)
+        @test isapprox(sum(view(wψ_w, :, 1)), one(T); atol = 16 * eps(T))
+    end
+
+    # Precision-sensitive order = 50, K = 5 throws in Float32 (s_dψ ≈ 7.55e-5 < √eps(Float32))
+    # and succeeds in Float64; clustered interior nodes throw in Float64.
+    @test_throws r"^ArgumentError: weak subdomain 1 has degenerate derivative weights" SparseIdentification._weak_quadrature(
+        WeakTestBasis(; order = 50, points_per_subdomain = 5),
+        Float32.(collect(range(0.0, 1.0; length = 5))), Float32)
+    let (_, _, wψ50, wdψ50) = SparseIdentification._weak_quadrature(
+            WeakTestBasis(; order = 50, points_per_subdomain = 5),
+            collect(range(0.0, 1.0; length = 5)), Float64)
+        @test all(isfinite, wψ50) && all(isfinite, wdψ50)
+    end
+    @test_throws r"^ArgumentError: weak subdomain 1 has degenerate derivative weights" SparseIdentification._weak_quadrature(
+        WeakTestBasis(; order = 4, points_per_subdomain = 4),
+        [0.0, 1.0, 1.0 + 1e-15, 2.0], Float64)
+
+    # Extreme finite scales (1e±305 in Float64, 1f±37 in Float32) succeed with s_dψ ≈ 3.0;
+    # order = 1000 at 3.7e-8 and subnormal 1e-308 in Float64 are rejected.
+    for sc in (1e-305, 1e305)
+        t_ex = sc .* Float64.(0:3)
+        _, _, _, wd_ex = SparseIdentification._weak_quadrature(
+            WeakTestBasis(; order = 4, points_per_subdomain = 4), t_ex, Float64)
+        @test isapprox(sum(x -> abs(x) * (t_ex[end] - t_ex[1]) / 2.0, view(wd_ex, :, 1)),
+            3.0; rtol = 1e-12)
+    end
+    for sc in (1.0f-37, 1.0f37)
+        t_ex = sc .* Float32.(0:3)
+        _, _, _, wd_ex = SparseIdentification._weak_quadrature(
+            WeakTestBasis(; order = 4, points_per_subdomain = 4), t_ex, Float32)
+        @test isapprox(sum(x -> abs(x) * (t_ex[end] - t_ex[1]) / 2.0f0, view(wd_ex, :, 1)),
+            3.0f0; rtol = 1.0f-5)
+    end
+    @test_throws r"^ArgumentError: weak subdomain 1 has degenerate derivative weights" SparseIdentification._weak_quadrature(
+        WeakTestBasis(; order = 1000, points_per_subdomain = 5),
+        3.7e-8 .* collect(range(0.0, 1.0; length = 5)), Float64)
+    @test_throws r"^ArgumentError: weak quadrature weights overflowed Float64 on subdomain 1$" SparseIdentification._weak_quadrature(
+        WeakTestBasis(; order = 4, points_per_subdomain = 4),
+        1e-308 .* Float64.(0:3), Float64)
+
+    # Very large order p > typemax(Int) ÷ 2 does not overflow `2 * p` in Int.
+    let
+        t_ovp = [0.0, 1.0 - 1e-9, 1.0, 2.0]
+        p_ov = typemax(Int) ÷ 2 + 1
+        _, dψ_ov, h_ov = SparseIdentification._weak_test_values(p_ov, t_ovp)
+        τ_ov = (t_ovp[2] - (t_ovp[1] + h_ov)) / h_ov
+        u_ov = (1.0 - τ_ov) * (1.0 + τ_ov)
+        expected_ov = -(2.0 * Float64(p_ov) / h_ov) * τ_ov * u_ov^(p_ov - 1)
+        @test sign(dψ_ov[2]) == sign(expected_ov)
+        @test isapprox(dψ_ov[2], expected_ov; rtol = 16 * eps(Float64))
+    end
+
+    # Integer time grids exceeding 2^24 with Float32 states preserve exact local panel widths.
+    let
+        t_big_int = [2^25, 2^25 + 2, 2^25 + 5, 2^25 + 10, 2^25 + 14]
+        t_zero_int = t_big_int .- first(t_big_int)
+        _, _, wψ_bi, wdψ_bi = SparseIdentification._weak_quadrature(
+            WeakTestBasis(; order = 4, points_per_subdomain = 5), t_big_int, Float32)
+        _, _, wψ_zi, wdψ_zi = SparseIdentification._weak_quadrature(
+            WeakTestBasis(; order = 4, points_per_subdomain = 5), t_zero_int, Float32)
+        @test wψ_bi == wψ_zi
+        @test wdψ_bi == wdψ_zi
+    end
 
     # Test function endpoint vanishing, analytic derivative, integration by parts,
     # unit constant integral, and O(h_max^2) convergence on non-uniform grids.
@@ -167,13 +307,27 @@ end
         @test errs[2] / errs[3] > 3.2
     end
 
-    # Large time offset in Float32: clamping prevents 1 - τ² < 0 or NaN.
+    # Large time offset in Float32: clamping prevents 1 - τ² < 0 or NaN, preserves unit
+    # normalisation, and retains integration-by-parts accuracy.
     t_off32 = Float32(1000) .+ Float32.(0:100) .* 0.01f0
-    _, _, wψ_off, wdψ_off = SparseIdentification._weak_quadrature(
+    st_off, K_off, wψ_off, wdψ_off = SparseIdentification._weak_quadrature(
         WeakTestBasis(), t_off32, Float32)
     @test all(isfinite, wψ_off)
     @test all(isfinite, wdψ_off)
     @test all(>=(0.0f0), wψ_off)
+    @test all(m -> isapprox(sum(view(wψ_off, :, m)), 1.0f0; atol = 32 * eps(Float32)),
+        axes(wψ_off, 2))
+    let
+        f_off = sin.(t_off32 .- 1000.0f0)
+        df_off = cos.(t_off32 .- 1000.0f0)
+        ibp_off = maximum(axes(wψ_off, 2)) do m
+            sl = st_off[m]:(st_off[m] + K_off - 1)
+            lhs = sum(wψ_off[l, m] * df_off[sl[l]] for l in 1:K_off)
+            rhs = -sum(wdψ_off[l, m] * f_off[sl[l]] for l in 1:K_off)
+            abs(lhs - rhs)
+        end
+        @test ibp_off < 1.0f-3
+    end
 
     # Extreme time-span scales (t scaled by 10^±6) in Float32 and Float64.
     A_base = [-0.1 2.0; -2.0 -0.1]
@@ -276,11 +430,17 @@ end
         @test isapprox(Ξ_lor_nu, Ξ_lor_true; rtol = T === Float32 ? 1.0f-2 : 5e-3,
             atol = T === Float32 ? 1.0f-2 : 5e-3)
 
-        # Non-concrete Matrix{Real} / Vector{Real} WeakData.
+        # Non-concrete Matrix{Real} and Vector{Vector{Real}} WeakData.
         res_real = identify(
             WeakData(Vector{Real}(t_u), Matrix{Real}(X_u)), method)
         @test eltype(parameters(res_real)) === T
         @test isapprox(parameters(res_real)[2:3, :], T.(A64'); rtol = rtol_u)
+
+        res_real_v = identify(
+            WeakData(Vector{Real}(t_u), [Vector{Real}(X_u[:, j]) for j in axes(X_u, 2)]),
+            method)
+        @test eltype(parameters(res_real_v)) === T
+        @test isapprox(parameters(res_real_v)[2:3, :], T.(A64'); rtol = rtol_u)
 
         # Column normalisation, STRidge γ > 0, and LinearConstraints (single and per-component).
         # Multi-scale linear system: x1 ~ 1e4, x2 ~ 1, A = [0 1e4; -1e-4 0] so the unnormalised
@@ -299,15 +459,21 @@ end
         @test isapprox(Ξ_ms[3, 1], T(1.0e4); rtol = T === Float32 ? 2.0f-3 : 1e-5)
         @test isapprox(Ξ_ms[2, 2], T(-1.0e-4); rtol = T === Float32 ? 2.0f-3 : 1e-5)
 
-        # STRidge γ > 0 shrinks norm strictly on nloops = 0.
-        res_g0 = identify(wd_mat,
-            SINDy(CompoundBasis(polyorder = 2); λ = T(0.05), nloops = 0, γ = zero(T)))
+        # STRidge γ > 0 matches exact ridge solution (G' G + γ I) \ (G' B') on nloops = 0.
+        tb_def = WeakTestBasis()
+        st_r, K_r, wψ_r, wdψ_r = SparseIdentification._weak_quadrature(tb_def, t_u, T)
+        G_r = SparseIdentification._weak_integrate_basis(
+            evaluate(X_u, CompoundBasis(polyorder = 2)), st_r, K_r, wψ_r, T)
+        B_r = SparseIdentification._weak_integrate_rhs(X_u, st_r, K_r, wdψ_r)
+        γ_r = T(4.0)
+        Ξ_ridge_exact = (G_r' * G_r + γ_r * I) \ (G_r' * transpose(B_r))
         res_g4 = identify(wd_mat,
-            SINDy(CompoundBasis(polyorder = 2); λ = T(0.05), nloops = 0, γ = T(4.0)))
-        @test eltype(parameters(res_g4)) === T
-        @test norm(parameters(res_g4)) < norm(parameters(res_g0))
+            SINDy(CompoundBasis(polyorder = 2); λ = T(0.05), nloops = 0, γ = γ_r))
+        Ξ_g4 = parameters(res_g4)
+        @test eltype(Ξ_g4) === T
+        @test isapprox(Ξ_g4, Ξ_ridge_exact; atol = 64 * eps(T) * (1 + cond(G_r)))
 
-        # Single LinearConstraints and per-component constraints.
+        # Single LinearConstraints (coupled & fixed) and per-component constraints.
         c_fix = fixed(6, 1 => T(0.01))
         res_cfix = identify(wd_mat, SINDy(CompoundBasis(polyorder = 2); λ = T(0.05));
             constraints = c_fix)
@@ -315,6 +481,18 @@ end
         @test eltype(Ξ_cfix) === T
         @test isapprox(Ξ_cfix[1, 1], T(0.01); atol = 64 * eps(T))
         @test isapprox(Ξ_cfix[1, 2], T(0.01); atol = 64 * eps(T))
+        @test isapprox(Ξ_cfix[2:3, :], T.(A64'); atol = T === Float32 ? 2.0f-2 : 2e-2)
+
+        C_cpl = T[0 1 1 0 0 0]
+        d_cpl = T[T(1.9)]
+        res_ccpl = identify(wd_mat, SINDy(CompoundBasis(polyorder = 2); λ = T(0.05));
+            constraints = LinearConstraints(C_cpl, d_cpl))
+        Ξ_ccpl = parameters(res_ccpl)
+        @test eltype(Ξ_ccpl) === T
+        for j in 1:2
+            @test norm(C_cpl * Ξ_ccpl[:, j] - d_cpl) ≤ 64 * eps(T) * (1 + norm(d_cpl))
+        end
+        @test isapprox(Ξ_ccpl[2:3, 1], T.(A64[1, :]); rtol = rtol_u)
 
         c_vec = Union{Nothing, LinearConstraints}[fixed(6, 2 => T(-0.1)), exclude(6, 1, 4)]
         res_cvec = identify(wd_mat, SINDy(CompoundBasis(polyorder = 2); λ = T(0.05));
@@ -323,9 +501,10 @@ end
         @test eltype(Ξ_cvec) === T
         @test isapprox(Ξ_cvec[2, 1], T(-0.1); atol = 64 * eps(T))
         @test Ξ_cvec[1, 2] == zero(T) && Ξ_cvec[4, 2] == zero(T)
+        @test isapprox(Ξ_cvec[2:3, :], T.(A64'); rtol = rtol_u)
     end
 
-    # ComplexF32 and ComplexF64 weak SINDy.
+    # ComplexF32 and ComplexF64 weak SINDy (unconstrained and constrained).
     for CT in (ComplexF32, ComplexF64)
         RT = real(CT)
         α = CT(-0.2 + 1.5im)
@@ -336,9 +515,20 @@ end
         @test eltype(Ξ_c) === CT
         @test nterms(res_c) == 1
         @test isapprox(Ξ_c[2, 1], α; rtol = RT === Float32 ? 1.0f-3 : 1e-5)
+
+        C_cmplx = CT[1 1 0]
+        d_cmplx = CT[α + CT(0.01 - 0.02im)]
+        res_cc = identify(WeakData(t_c, x_c),
+            SINDy(CompoundBasis(polyorder = 2); λ = RT(0.05));
+            constraints = LinearConstraints(C_cmplx, d_cmplx))
+        Ξ_cc = parameters(res_cc)
+        @test eltype(Ξ_cc) === CT
+        @test norm(C_cmplx * Ξ_cc[:, 1] - d_cmplx) ≤ 64 * eps(RT) * (1 + norm(d_cmplx))
+        @test isapprox(Ξ_cc[2, 1], α; atol = RT(0.05))
     end
 
-    # Error handling: non-finite states, bad test_basis, wrong constraint shape.
+    # Error handling: non-finite states, non-finite basis outputs, non-finite quadrature,
+    # non-finite regression output, non-numeric basis output, and invalid test_basis.
     t_e = collect(range(0.0, 2.0; length = 21))
     X_nan = ones(2, 21)
     X_nan[1, 5] = NaN
@@ -353,6 +543,28 @@ end
     @test_throws r"^ArgumentError: test_basis must be a WeakTestBasis" identify(
         WeakData(t_e, ones(2, 21)), SINDy(CompoundBasis(polyorder = 1));
         test_basis = :invalid)
+
+    # Finite X producing non-finite Θ (LogarithmicBasis at 0.0).
+    X_log0 = [0.0 1.0 2.0 3.0 4.0; 1.0 2.0 3.0 4.0 5.0]
+    @test_throws r"^ArgumentError: basis evaluation on WeakData produced non-finite values$" identify(
+        WeakData([0.0, 0.25, 0.5, 0.75, 1.0], X_log0), SINDy(LogarithmicBasis(); λ = 0.05))
+
+    # Finite X and Θ overflowing inside weak quadrature (G / B).
+    t_tiny = [0.0, 1e-20, 2e-20, 3e-20, 4e-20]
+    X_huge = [isodd(j) ? 1e300 : -1e300 for i in 1:2, j in 1:5]
+    @test_throws r"^ArgumentError: weak quadrature produced non-finite values$" identify(
+        WeakData(t_tiny, X_huge), SINDy(CompoundBasis(polyorder = 1); λ = 0.05))
+
+    # Finite G and B overflowing inside least-squares are rejected rather than returning NaN.
+    t_ov = [0.0, 0.1, 0.2, 1.0, 2.0]
+    X_ov = [isodd(j) ? 1e308 : -1e308 for i in 1:2, j in 1:5]
+    @test_throws r"^ArgumentError: weak SINDy regression produced non-finite coefficients$" identify(
+        WeakData(t_ov, X_ov), SINDy(CompoundBasis(polyorder = 1); λ = 0.05))
+
+    # Non-numeric Matrix{Any} returned by a custom AbstractBasis throws ArgumentError.
+    @test_throws r"^ArgumentError: cannot determine a concrete numeric element type" identify(
+        WeakData([0.0, 0.25, 0.5, 0.75, 1.0], ones(2, 5)),
+        SINDy(NonNumericWeakBasis(); λ = 0.05))
 end
 
 # ── High-noise (5%–10%) Weak SINDy vs finite-difference SINDy ────────────────────────────────
@@ -473,8 +685,11 @@ end
         atol_u = T === Float32 ? 1.0f-3 : 1e-5
         atol_nu = T === Float32 ? 1.0f-2 : 5e-3
 
-        # Clean uniform harmonic oscillator across solvers.
-        wd_ho = WeakData(T.(t_ho64), T.(X_ho64))
+        # Clean uniform harmonic oscillator across solvers, matrix and vector-of-vector inputs.
+        t_ho_T = T.(t_ho64)
+        X_ho_T = T.(X_ho64)
+        wd_ho = WeakData(t_ho_T, X_ho_T)
+        wd_ho_vec = WeakData(t_ho_T, [X_ho_T[:, j] for j in axes(X_ho_T, 2)])
         for solver in solvers
             res = identify(wd_ho, HamiltonianSINDy(λ = T(0.05), polyorder = 2); solver)
             @test res isa HamiltonianSINDyResult
@@ -483,6 +698,25 @@ end
             @test nterms(res) == 2
             @test all(iszero, a[[1, 2, 4]])
             @test isapprox(a, T[0, 0, 0.5, 0, 0.5]; atol = atol_u)
+        end
+        res_hvec = identify(wd_ho_vec, HamiltonianSINDy(λ = T(0.05), polyorder = 2))
+        @test eltype(parameters(res_hvec)) === T
+        @test isapprox(parameters(res_hvec), T[0, 0, 0.5, 0, 0.5]; atol = atol_u)
+
+        # Extreme time-span scales (10^±6) for Weak HamiltonianSINDy.
+        for scale in (1.0e-6, 1.0e6)
+            t_hs = T.(collect(range(0.0, 6.0 * scale; length = 301)))
+            ω_hs = 1.0 / scale
+            X_hs = reduce(hcat,
+                [T[1.2 * cos(ω_hs * Float64(tk)), -1.2 * sin(ω_hs * Float64(tk))]
+                 for tk in t_hs])
+            res_hs = identify(WeakData(t_hs, X_hs),
+                HamiltonianSINDy(λ = T(0.05 * ω_hs), polyorder = 2))
+            a_hs = parameters(res_hs)
+            @test eltype(a_hs) === T
+            @test nterms(res_hs) == 2
+            @test isapprox(a_hs, T[0, 0, 0.5 * ω_hs, 0, 0.5 * ω_hs];
+                rtol = T === Float32 ? 2.0f-3 : 1e-5)
         end
 
         # Clean non-uniform harmonic oscillator.
@@ -548,25 +782,41 @@ end
         @test isapprox(a_hm[3], T(5.0e-5); rtol = T === Float32 ? 2.0f-3 : 1e-5)
         @test isapprox(a_hm[5], T(5.0e3); rtol = T === Float32 ? 2.0f-3 : 1e-5)
 
-        # STRidge γ > 0 shrinks norm strictly.
-        a_hg0 = parameters(identify(wd_ho,
-            HamiltonianSINDy(λ = T(0.05), polyorder = 2, nloops = 0, γ = zero(T))))
+        # STRidge γ > 0 matches exact ridge solution (G_H' G_H + γ I) \ (G_H' b_H) on nloops = 0.
+        hf_ho = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 1)
+        st_h, K_h, wψ_h, wdψ_h = SparseIdentification._weak_quadrature(
+            WeakTestBasis(), t_ho_T, T)
+        Θ_H_ho = SparseIdentification._hamiltonian_design_matrix(hf_ho, eachcol(X_ho_T), T)
+        M_h = length(st_h)
+        G_H_ho = Matrix{T}(undef, 2 * M_h, hf_ho.nparam)
+        for k in 1:hf_ho.nparam, m in 1:M_h, i in 1:2
+            G_H_ho[(m - 1) * 2 + i, k] = sum(
+                wψ_h[l, m] * Θ_H_ho[(st_h[m] + l - 2) * 2 + i, k] for l in 1:K_h)
+        end
+        b_H_ho = vec(SparseIdentification._weak_integrate_rhs(X_ho_T, st_h, K_h, wdψ_h))
+        γ_h = T(4.0)
+        a_hridge_exact = (G_H_ho' * G_H_ho + γ_h * I) \ (G_H_ho' * b_H_ho)
         a_hg4 = parameters(identify(wd_ho,
-            HamiltonianSINDy(λ = T(0.05), polyorder = 2, nloops = 0, γ = T(4.0))))
+            HamiltonianSINDy(λ = T(0.05), polyorder = 2, nloops = 0, γ = γ_h)))
         @test eltype(a_hg4) === T
-        @test norm(a_hg4) < norm(a_hg0)
+        @test isapprox(a_hg4, a_hridge_exact; atol = 64 * eps(T) * (1 + cond(G_H_ho)))
 
-        # LinearConstraints: fixed, exclude, exchange symmetry, below-threshold protection.
+        # LinearConstraints: fixed, exclude, exchange symmetry, below-threshold protection,
+        # combined normalize_columns + γ + LinearConstraints KKT identity, and inconsistent error.
         tol_c = 64 * eps(T)
         res_hfix = identify(wd_ho, HamiltonianSINDy(λ = T(0.05), polyorder = 2);
             constraints = fixed(5, 5 => T(0.5)))
-        @test eltype(parameters(res_hfix)) === T
-        @test isapprox(parameters(res_hfix)[5], T(0.5); atol = tol_c)
+        a_hfix = parameters(res_hfix)
+        @test eltype(a_hfix) === T
+        @test isapprox(a_hfix[5], T(0.5); atol = tol_c)
+        @test isapprox(a_hfix, T[0, 0, 0.5, 0, 0.5]; atol = atol_u)
 
         res_hexc = identify(wd_ho, HamiltonianSINDy(λ = T(0.05), polyorder = 2);
             constraints = exclude(5, 1, 2))
-        @test eltype(parameters(res_hexc)) === T
-        @test parameters(res_hexc)[1] == zero(T) && parameters(res_hexc)[2] == zero(T)
+        a_hexc = parameters(res_hexc)
+        @test eltype(a_hexc) === T
+        @test a_hexc[1] == zero(T) && a_hexc[2] == zero(T)
+        @test isapprox(a_hexc, T[0, 0, 0.5, 0, 0.5]; atol = atol_u)
 
         C_sym = T[0 0 1 0 -1]
         d_sym = T[0]
@@ -575,16 +825,51 @@ end
         a_hsym = parameters(res_hsym)
         @test eltype(a_hsym) === T
         @test norm(C_sym * a_hsym - d_sym) ≤ tol_c * (1 + norm(d_sym))
+        @test nterms(res_hsym) == 2
+        @test isapprox(a_hsym, T[0, 0, 0.5, 0, 0.5]; atol = atol_u)
 
         res_hprot = identify(wd_ho, HamiltonianSINDy(λ = T(0.05), polyorder = 2);
             constraints = fixed(5, 1 => T(0.01)))
-        @test isapprox(parameters(res_hprot)[1], T(0.01); atol = tol_c)
+        a_hprot = parameters(res_hprot)
+        @test isapprox(a_hprot[1], T(0.01); atol = tol_c)
+        @test isapprox(a_hprot[[3, 5]], T[0.5, 0.5]; atol = T === Float32 ? 2.0f-2 : 2e-2)
+        @test a_hprot[2] == zero(T) && a_hprot[4] == zero(T)
 
-        # Non-concrete Matrix{Real} / Vector{Real} WeakData.
-        res_hr = identify(WeakData(Vector{Real}(T.(t_ho64)), Matrix{Real}(T.(X_ho64))),
+        # Combined normalize_columns = true + γ = 4.0 + LinearConstraints exact KKT identity.
+        s_h = [norm(view(G_H_ho, :, k)) for k in axes(G_H_ho, 2)]
+        G_H_n = G_H_ho ./ transpose(s_h)
+        C_hsum = T[0 0 1 0 1]
+        d_hsum = T[T(1.0)]
+        ã_hp, Z_hn = SparseIdentification._nullspace_parametrization(
+            C_hsum ./ transpose(s_h), d_hsum)
+        w_hkkt = ((G_H_n * Z_hn)' * (G_H_n * Z_hn) + γ_h * I) \
+                 ((G_H_n * Z_hn)' * (b_H_ho .- G_H_n * ã_hp))
+        a_hkkt_exact = (ã_hp .+ Z_hn * w_hkkt) ./ s_h
+        res_hkkt = identify(wd_ho,
+            HamiltonianSINDy(λ = T(0.05), polyorder = 2, nloops = 0,
+                normalize_columns = true, γ = γ_h);
+            constraints = LinearConstraints(C_hsum, d_hsum))
+        a_hkkt = parameters(res_hkkt)
+        @test eltype(a_hkkt) === T
+        @test norm(C_hsum * a_hkkt - d_hsum) ≤ tol_c * (1 + norm(d_hsum))
+        @test isapprox(a_hkkt, a_hkkt_exact; atol = 64 * eps(T) * (1 + cond(G_H_n)))
+
+        @test_throws r"^ArgumentError: .*inconsistent" identify(
+            wd_ho, HamiltonianSINDy(λ = T(0.05), polyorder = 2);
+            constraints = LinearConstraints(T[1 0 0 0 0; 1 0 0 0 0], T[1, 2]))
+
+        # Non-concrete Matrix{Real} and Vector{Vector{Real}} WeakData.
+        res_hr = identify(WeakData(Vector{Real}(t_ho_T), Matrix{Real}(X_ho_T)),
             HamiltonianSINDy(λ = T(0.05), polyorder = 2))
         @test eltype(parameters(res_hr)) === T
         @test isapprox(parameters(res_hr), T[0, 0, 0.5, 0, 0.5]; atol = atol_u)
+
+        res_hrv = identify(
+            WeakData(Vector{Real}(t_ho_T), [Vector{Real}(X_ho_T[:, j])
+                                            for j in axes(X_ho_T, 2)]),
+            HamiltonianSINDy(λ = T(0.05), polyorder = 2))
+        @test eltype(parameters(res_hrv)) === T
+        @test isapprox(parameters(res_hrv), T[0, 0, 0.5, 0, 0.5]; atol = atol_u)
 
         # HODEProblem round-trip from Weak HamiltonianSINDy result.
         prob_rt = HODEProblem(res_nl, (zero(T), T(1.0)), T(0.01), T[0.8], T[0.0])
@@ -615,29 +900,90 @@ end
         WeakData(t_ho64, X_ho64), HamiltonianSINDy(polyorder = 2);
         test_basis = :bad)
 
-    # WeakData(::GeometricSolution) for both ODE and partitioned HODE solutions
-    # (including non-uniformly perturbed times, unlike TrajectoryData).
-    sol_ode = integrate(odeproblem(), Gauss(2))
+    # Finite X producing non-finite Θ_H (singular RationalBasis at q1 == q2).
+    rb_wsing = hamiltonian_basis(polyorder = 1) ⊕
+               RationalBasis(Differences(1:2; consecutive = true); powers = (1,))
+    z_weq = [1.0 1.0 1.0 1.0 1.0; 1.0 1.0 1.0 1.0 1.0; 0.5 0.6 0.7 0.8 0.9;
+             -0.5 -0.6 -0.7 -0.8 -0.9]
+    @test_throws r"^ArgumentError: symplectic-gradient design matrix Θ_H contains non-finite values$" identify(
+        WeakData([0.0, 0.25, 0.5, 0.75, 1.0], z_weq), HamiltonianSINDy(rb_wsing; λ = 0.05))
+
+    # Finite X and Θ_H overflowing inside weak Hamiltonian quadrature (G_H / b_H).
+    @test_throws r"^ArgumentError: weak Hamiltonian quadrature produced non-finite values$" identify(
+        WeakData([0.0, 1e-20, 2e-20, 3e-20, 4e-20],
+            [isodd(j) ? 1e300 : -1e300 for i in 1:2, j in 1:5]),
+        HamiltonianSINDy(λ = 0.05, polyorder = 2))
+
+    # Finite G_H and b_H overflowing inside least-squares are rejected rather than returning NaN.
+    @test_throws r"^ArgumentError: weak Hamiltonian SINDy regression produced non-finite coefficients$" identify(
+        WeakData([0.0, 0.1, 0.2, 1.0, 2.0],
+            Float64[8e307 -8e307 8e307 -8e307 8e307; -8e307 8e307 -8e307 8e307 -8e307]),
+        HamiltonianSINDy(λ = 0.05, polyorder = 2, nloops = 0))
+
+    # WeakData(::GeometricSolution) for both ODE and partitioned HODE solutions in Float32 and
+    # Float64 (including non-uniformly perturbed times and length(idx) < 2 rejection).
+    prob_ode64 = odeproblem(; timespan = (0.0, 10.0), timestep = 0.02)
+    sol_ode = integrate(prob_ode64, ExplicitMidpoint())
     wd_ode = WeakData(sol_ode)
     @test wd_ode isa WeakData
+    @test datatype(wd_ode) === Float64
     @test nsamples(wd_ode) == length(eachindex(sol_ode.t))
     @test statedimension(wd_ode) == 2
     res_ode = identify(wd_ode, SINDy(CompoundBasis(polyorder = 2); λ = 0.05))
     @test res_ode isa SINDyResult
-    @test all(isfinite, parameters(res_ode))
+    Ξ_ode = parameters(res_ode)
+    k_ode = parameters(prob_ode64).k
+    @test eltype(Ξ_ode) === Float64
+    @test nterms(res_ode) == 2
+    @test isapprox(Ξ_ode[3, 1], 1.0; atol = 1e-3)
+    @test isapprox(Ξ_ode[2, 2], -k_ode; atol = 1e-3)
 
     prob_hode = hodeproblem(; timespan = (0.0, 10.0), timestep = 0.02)
     sol_hode = integrate(prob_hode, ImplicitMidpoint())
     wd_hode = WeakData(sol_hode)
     @test wd_hode isa WeakData
+    @test datatype(wd_hode) === Float64
     @test nsamples(wd_hode) == length(eachindex(sol_hode.t))
     @test statedimension(wd_hode) == 2   # z = (q, p)
     res_hode = identify(wd_hode, HamiltonianSINDy(λ = 0.05, polyorder = 2))
     a_hode = parameters(res_hode)
     k_ref = parameters(prob_hode).k
+    @test eltype(a_hode) === Float64
     @test nterms(res_hode) == 2
     @test isapprox(a_hode[3], k_ref / 2; atol = 1e-3)
     @test isapprox(a_hode[5], 0.5; atol = 1e-3)
+
+    # Float32 WeakData(::GeometricSolution) for ODE and partitioned HODE solutions.
+    let
+        v_o32!(v, t, q, params) = (v[1] = q[2]; v[2] = -params.k * q[1]; v)
+        prob_o32 = ODEProblem(v_o32!, (0.0f0, 6.0f0), 0.02f0, Float32[1.2, 0.0];
+            parameters = (k = 1.5f0,))
+        sol_o32 = integrate(prob_o32, ExplicitMidpoint())
+        wd_o32 = WeakData(sol_o32)
+        @test datatype(wd_o32) === Float32
+        res_o32 = identify(wd_o32, SINDy(CompoundBasis(polyorder = 2); λ = 0.05f0))
+        Ξ_o32 = parameters(res_o32)
+        @test eltype(Ξ_o32) === Float32
+        @test nterms(res_o32) == 2
+        @test isapprox(Ξ_o32[3, 1], 1.0f0; atol = 5.0f-3)
+        @test isapprox(Ξ_o32[2, 2], -1.5f0; atol = 5.0f-3)
+
+        v_h32!(v, t, q, p, params) = (v[1] = p[1]; v)
+        f_h32!(f, t, q, p, params) = (f[1] = -params.k * q[1]; f)
+        H_h32(t, q, p, params) = (p[1]^2 + params.k * q[1]^2) / 2.0f0
+        prob_h32 = HODEProblem(v_h32!, f_h32!, H_h32, (0.0f0, 6.0f0), 0.02f0,
+            Float32[1.2], Float32[0.0]; parameters = (k = 1.5f0,))
+        sol_h32 = integrate(prob_h32, ImplicitMidpoint())
+        wd_h32 = WeakData(sol_h32)
+        @test datatype(wd_h32) === Float32
+        @test statedimension(wd_h32) == 2
+        res_h32 = identify(wd_h32, HamiltonianSINDy(λ = 0.05f0, polyorder = 2))
+        a_h32 = parameters(res_h32)
+        @test eltype(a_h32) === Float32
+        @test nterms(res_h32) == 2
+        @test isapprox(a_h32[3], 0.75f0; atol = 5.0f-3)
+        @test isapprox(a_h32[5], 0.5f0; atol = 5.0f-3)
+    end
 
     # Non-uniform GeometricSolution grid is accepted by WeakData(::GeometricSolution).
     sol_nu = deepcopy(sol_hode)
@@ -647,4 +993,11 @@ end
     @test wd_nu_sol isa WeakData
     @test nsamples(wd_nu_sol) == length(eachindex(sol_nu.t))
     @test statedimension(wd_nu_sol) == 2
+    @test wd_nu_sol.t[3] == sol_nu.t[2]
+
+    # Single-state GeometricSolution (length(idx) < 2) is rejected.
+    sol_1pt = SparseIdentification.GeometricSolutions.GeometricSolution(
+        odeproblem(; timespan = (0.0, 0.0), timestep = 0.1))
+    @test_throws r"^ArgumentError: need at least two stored states to form a WeakData problem$" WeakData(
+        sol_1pt)
 end

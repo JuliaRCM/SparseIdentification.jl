@@ -1083,10 +1083,33 @@ end
         @test isapprox(a_rv, T[0, 0, 0.5, 0, 0.5]; atol = T === Float32 ? 1.0f-4 : 1e-10)
     end
 
-    # (f) Odd state dimension and non-finite inputs are rejected cleanly.
+    # (f) Odd state dimension, sparsify dimension mismatch, default integrator_timestep,
+    #     and non-finite inputs / basis outputs / regression outputs are rejected cleanly.
     @test_throws r"^ArgumentError: a Hamiltonian system needs an even state dimension, got 3$" identify(
         SINDyData(randn(rng, 3, 10), randn(rng, 3, 10)),
         HamiltonianSINDy(polyorder = 2))
+
+    # Default integrator_timestep stays Float64 even when λ is Float32 (no TrajectoryData break).
+    m_f32_def = HamiltonianSINDy(λ = 0.05f0, polyorder = 2)
+    @test m_f32_def.integrator_timestep === 0.01
+    let
+        Δt_def = 0.01
+        R_def = [cos(Δt_def) sin(Δt_def); -sin(Δt_def) cos(Δt_def)]
+        xs_def = [Float64[cos(0.3 * k), sin(0.3 * k)] for k in 1:20]
+        ys_def = [R_def * v for v in xs_def]
+        res_def_td = identify(TrajectoryData(xs_def, ys_def, Δt_def), m_f32_def)
+        @test res_def_td isa HamiltonianSINDyResult
+    end
+
+    # Direct sparsify(::HamiltonianSINDy, hfuns, ::SINDyData, ...) validates state dimension.
+    hf_d2 = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 2)
+    @test_throws r"^DimensionMismatch: SINDyData has state dimension 2, expected 4 for HamiltonianFunctions with 2 degrees of freedom$" SparseIdentification.sparsify(
+        HamiltonianSINDy(polyorder = 2), hf_d2, SINDyData(ones(2, 10), ones(2, 10)),
+        JuliaLeastSquare())
+    hf_d1 = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 1)
+    @test_throws r"^DimensionMismatch: SINDyData has state dimension 4, expected 2 for HamiltonianFunctions with 1 degrees of freedom$" SparseIdentification.sparsify(
+        HamiltonianSINDy(polyorder = 2), hf_d1, SINDyData(ones(4, 10), ones(4, 10)),
+        JuliaLeastSquare())
 
     z_bad = copy(z_ho64)
     ż_bad = reduce(hcat, [[z_ho64[2, j], -z_ho64[1, j]] for j in axes(z_ho64, 2)])
@@ -1099,4 +1122,21 @@ end
     ż_bad2[2, 1] = Inf
     @test_throws r"^ArgumentError: derivative data ẋ contains non-finite values$" identify(
         SINDyData(z_ho64, ż_bad2), HamiltonianSINDy(polyorder = 2))
+
+    # Finite states producing non-finite Θ_H (singular rational basis and overflowing monomials).
+    rb_sing = hamiltonian_basis(polyorder = 1) ⊕
+              RationalBasis(Differences(1:2; consecutive = true); powers = (1,))
+    z_eq = [1.0 1.0 1.0 1.0 1.0; 1.0 1.0 1.0 1.0 1.0; 0.5 0.6 0.7 0.8 0.9;
+            -0.5 -0.6 -0.7 -0.8 -0.9]
+    @test_throws r"^ArgumentError: symplectic-gradient design matrix Θ_H contains non-finite values$" identify(
+        SINDyData(z_eq, ones(4, 5)), HamiltonianSINDy(rb_sing; λ = 0.05))
+    @test_throws r"^ArgumentError: symplectic-gradient design matrix Θ_H contains non-finite values$" identify(
+        SINDyData(fill(1.0f15, 2, 10), ones(Float32, 2, 10)),
+        HamiltonianSINDy(λ = 0.05f0, polyorder = 4))
+
+    # Finite Θ_H and b_H that overflow inside least-squares are rejected rather than returning NaN.
+    z_ov = [isodd(j) ? 4e307 : -4e307 for i in 1:2, j in 1:5]
+    ż_ov = [isodd(j) ? 1e308 : -1e308 for i in 1:2, j in 1:5]
+    @test_throws r"^ArgumentError: linear Hamiltonian SINDy regression produced non-finite coefficients$" identify(
+        SINDyData(z_ov, ż_ov), HamiltonianSINDy(λ = 0.05, polyorder = 2))
 end
