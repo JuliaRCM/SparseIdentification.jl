@@ -403,7 +403,7 @@ end
         y = [T.(z) for z in y64]
         data = TrajectoryData(x, y, Δt)
 
-        # Without column normalisation, kinetic terms (5e-8 < λ = 0.05) are deleted (MU7).
+        # Without column normalisation, kinetic terms (5e-8 < λ = 0.05) are deleted.
         res_raw = identify(data,
             HamiltonianSINDy(basis; λ = T(0.05), integrator_timestep = Δt,
                 normalize_columns = false))
@@ -411,7 +411,7 @@ end
         @test a_raw[12] == zero(T)
         @test a_raw[14] == zero(T)
 
-        # With column normalisation, exact 3-term support (12, 14, 15) is recovered and un-rescaled (MU6, MU7).
+        # With column normalisation, exact 3-term support (12, 14, 15) is recovered and un-rescaled.
         res_norm = identify(data,
             HamiltonianSINDy(basis; λ = T(0.05), integrator_timestep = Δt,
                 normalize_columns = true))
@@ -425,7 +425,7 @@ end
         @test isapprox(a_norm[15], T(a_grav64); rtol)
     end
 
-    # Zero-gradient / degenerate-state snapshots with normalize_columns = true (MU8).
+    # Zero-gradient / degenerate-state snapshots with normalize_columns = true.
     for T in (Float32, Float64)
         Δt = T(0.01)
         # All q == 0 => ∂(q²)/∂q = 2q == 0 at every snapshot, so column 3 has exact zero norm
@@ -480,7 +480,7 @@ end
         data = TrajectoryData(x, y, Δt)
 
         # Exact-linear-residual ridge identity (picard_iterations = 0, nloops = 0):
-        # r(a) = Δt * M * a - (y - x), so γ = 4.0 distinguishes √γ = 2.0 from γ = 4.0 (MU11).
+        # r(a) = Δt * M * a - (y - x), so γ = 4.0 distinguishes √γ = 2.0 from γ = 4.0.
         hfuns = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 1)
         m = length(x) * 2
         M = zeros(T, m, hfuns.nparam)
@@ -613,7 +613,7 @@ end
         @test a_vcat[1] == zero(T)
         @test a_vcat[2] == zero(T)
 
-        # Nonzero fixed value below threshold (0 < |v| < λ): protected while spurious terms drop (MU15).
+        # Nonzero fixed value below threshold (0 < |v| < λ): protected while spurious terms drop.
         v_below = T(0.01)
         res_prot = identify(data, method; constraints = fixed(5, 1 => v_below))
         a_prot = parameters(res_prot)
@@ -622,7 +622,7 @@ end
         @test a_prot[2] == zero(T)
         @test a_prot[4] == zero(T)
 
-        # Combined normalize_columns = true + LinearConstraints + γ > 0 on non-unit-norm columns (MU16).
+        # Combined normalize_columns = true + LinearConstraints + γ > 0 on non-unit-norm columns.
         # Scale q ~ 4, p ~ 0.25 so s_3 != s_5 != 1 (forgetting C * D⁻¹ breaks C * a = d).
         x_sc = [T[T(4.0) * v[1], T(0.25) * v[2]] for v in x64]
         y_sc = [R * v for v in x_sc]
@@ -677,7 +677,7 @@ end
         res_uncon = identify(data, method)
         @test parameters(res_empty) == parameters(res_uncon)
 
-        # Error handling: inconsistent constraints (MU14), wrong column count, wrong type.
+        # Error handling: inconsistent constraints, wrong column count, wrong type.
         @test_throws r"^ArgumentError: .*inconsistent" identify(data, method;
             constraints = LinearConstraints(T[1 0 0 0 0; 1 0 0 0 0], T[1, 2]))
         @test_throws r"^DimensionMismatch: LinearConstraints has 4 columns, expected 5$" identify(

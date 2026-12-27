@@ -337,9 +337,6 @@ function fixed(n::Integer, pairs::Pair...)
     n ≥ 0 || throw(ArgumentError("number of parameters n must be ≥ 0, got $n"))
     n_int = Int(n)
     isempty(pairs) && return LinearConstraints(zeros(Int, 0, n_int), Int[])
-    seen = Dict{Int, Any}()
-    unique_inds = Int[]
-    unique_vals = Any[]
     for (idx, val) in pairs
         idx isa Integer ||
             throw(ArgumentError("fixed index must be an Integer, got $(typeof(idx))"))
@@ -348,36 +345,34 @@ function fixed(n::Integer, pairs::Pair...)
             throw(ArgumentError("fixed index must satisfy 1 ≤ i ≤ $n_int, got $i"))
         (val isa Number && isfinite(val)) || throw(ArgumentError(
             "fixed value for index $i must be a finite number, got $val"))
+    end
+    T = mapreduce(p -> typeof(last(p)), promote_type, pairs)
+    seen = Dict{Int, Int}()
+    unique_inds = Int[]
+    unique_vals = T[]
+    for (pair_idx, (idx, val)) in enumerate(pairs)
+        i = Int(idx)
         if haskey(seen, i)
-            prev = seen[i]
+            prev = last(pairs[seen[i]])
             prev == val || throw(ArgumentError(
                 "conflicting fixed values for index $i: $prev and $val"))
         else
-            seen[i] = val
+            seen[i] = pair_idx
             push!(unique_inds, i)
-            push!(unique_vals, val)
+            push!(unique_vals, convert(T, val))
         end
     end
-    T = mapreduce(p -> typeof(last(p)), promote_type, pairs)
     r = length(unique_inds)
     C = zeros(T, r, n_int)
     d = Vector{T}(undef, r)
-    for (row, (i, val)) in enumerate(zip(unique_inds, unique_vals))
+    @inbounds for (row, (i, val)) in enumerate(zip(unique_inds, unique_vals))
         C[row, i] = one(T)
-        d[row] = T(val)
+        d[row] = val
     end
     return LinearConstraints(C, d)
 end
 
-"""
-    exclude(n, inds...)
-
-Build an integer [`LinearConstraints`](@ref) fixing the parameter indices `inds` out of `n` to
-zero (`a[i] = 0`).
-
-Uses `Int` entries so passing `exclude` to a `Float32` problem preserves `Float32` precision.
-"""
-function exclude(n::Integer, inds::Integer...)
+function _exclude(n::Integer, inds)
     n ≥ 0 || throw(ArgumentError("number of parameters n must be ≥ 0, got $n"))
     n_int = Int(n)
     uinds = Int[]
@@ -394,13 +389,22 @@ function exclude(n::Integer, inds::Integer...)
     r = length(uinds)
     C = zeros(Int, r, n_int)
     d = zeros(Int, r)
-    for (row, i) in enumerate(uinds)
+    @inbounds for (row, i) in enumerate(uinds)
         C[row, i] = 1
     end
     return LinearConstraints(C, d)
 end
 
-exclude(n::Integer, inds::AbstractVector{<:Integer}) = exclude(n, inds...)
+"""
+    exclude(n, inds...)
+
+Build an integer [`LinearConstraints`](@ref) fixing the parameter indices `inds` out of `n` to
+zero (`a[i] = 0`).
+
+Uses `Int` entries so passing `exclude` to a `Float32` problem preserves `Float32` precision.
+"""
+exclude(n::Integer, inds::Integer...) = _exclude(n, inds)
+exclude(n::Integer, inds::AbstractVector{<:Integer}) = _exclude(n, inds)
 
 # Compute the minimum-norm particular solution `a_p = C⁺ d` and an orthonormal nullspace basis
 # `Z` (`C * Z == 0`, `Z' * Z == I`, `Z' * a_p == 0`) for `C * a = d`. Row equilibration ensures
@@ -466,6 +470,46 @@ function _is_constraints_feasible(
         C::AbstractMatrix, d::AbstractVector, active::AbstractVector{Bool})
     return _nullspace_parametrization(
         view(C, :, active), d; throw_on_inconsistent = false) !== nothing
+end
+
+function _initial_constrained_active(
+        col_norms::Union{Nothing, AbstractVector}, C_eff::AbstractMatrix, n::Int)
+    col_norms === nothing && return trues(n)
+    active = falses(n)
+    @inbounds for k in 1:n
+        active[k] = !iszero(col_norms[k]) || any(!iszero, view(C_eff, :, k))
+    end
+    return active
+end
+
+# Drop below-threshold active entries in ascending magnitude order while keeping `C_eff * a = d_eff`
+# feasible. Returns `(new_active, needs_refit)`.
+function _prune_constrained_support(
+        active::BitVector, ã::AbstractVector,
+        C_eff::AbstractMatrix, d_eff::AbstractVector, λ::Real)
+    n = length(active)
+    candidates = Int[]
+    @inbounds for k in 1:n
+        if active[k] && abs(ã[k]) < λ
+            push!(candidates, k)
+        end
+    end
+    isempty(candidates) && return (active, false)
+    sort!(candidates; by = k -> abs(ã[k]))
+    new_active = copy(active)
+    any_dropped = false
+    all_dropped_zero = true
+    for k in candidates
+        new_active[k] = false
+        if _is_constraints_feasible(C_eff, d_eff, new_active)
+            any_dropped = true
+            iszero(ã[k]) || (all_dropped_zero = false)
+        else
+            new_active[k] = true
+        end
+    end
+    (!any_dropped || all_dropped_zero) && return (new_active, false)
+    return (new_active, true)
 end
 
 function _scale_constraints(

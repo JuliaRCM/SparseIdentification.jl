@@ -395,7 +395,7 @@ end
     x64 = randn(rng, 2, 120)
     basis = CompoundBasis(polyorder = 2)
 
-    # Exact ridge identity with nloops = 0 across precisions and solvers (MU9, MU10).
+    # Exact ridge identity with nloops = 0 across precisions and solvers.
     for T in (Float32, Float64, ComplexF32, ComplexF64)
         R = real(T)
         x = T <: Complex ? Complex{R}.(x64, 0.5 .* randn(rng, 2, 120)) : T.(x64)
@@ -496,7 +496,7 @@ end
             @test isapprox(Ξ_exc[2:3, :], transpose(A); atol = R === Float32 ? 1.0f-4 :
                                                                1e-10)
 
-            # Below-threshold `fixed` protection (0 < |v| < λ): protected while spurious terms drop (MU15).
+            # Below-threshold `fixed` protection (0 < |v| < λ): protected while spurious terms drop.
             v_small = T <: Complex ? ComplexF64(0.01, -0.005) : T(0.01)
             c_prot = fixed(n, 1 => v_small)
             ẋ_noisy = ẋ .+
@@ -539,7 +539,7 @@ end
                 @test norm(Z_kkt' * grad_j) ≤ 128 * eps(R) * (1 + norm(grad_j))
             end
 
-            # Combined normalize_columns = true + LinearConstraints + γ > 0 on non-unit-norm columns (MU16).
+            # Combined normalize_columns = true + LinearConstraints + γ > 0 on non-unit-norm columns.
             x_sc = vcat(T(5.0) .* x[1:1, :], T(0.2) .* x[2:2, :])
             data_sc = SINDyData(x_sc, A * x_sc)
             C_comb = T[0 1 2 0 0 0; 0 0 0 1 0 -1]
@@ -573,7 +573,7 @@ end
             @test parameters(res_empty) == parameters(res_uncon)
         end
 
-        # Error handling: wrong column count, wrong vector length, inconsistent constraints (MU14).
+        # Error handling: wrong column count, wrong vector length, inconsistent constraints.
         @test_throws r"^DimensionMismatch: LinearConstraints has 5 columns, expected 6$" identify(
             data, SINDy(basis; λ = R(0.05)); constraints = exclude(n - 1, 1))
         @test_throws r"^DimensionMismatch: constraints vector has length 3, expected 2$" identify(

@@ -160,51 +160,53 @@ function _validate_hamiltonian_constraints(constraints, nparam::Int)
 end
 
 function _solve_hamiltonian_pass(
-        active::BitVector, C_eff::Union{Nothing, Matrix{T}},
-        d_eff::Union{Nothing, Vector{T}}, s_eff::Union{Nothing, Vector{R}},
+        active::BitVector, ::Nothing, ::Nothing, s_eff::Union{Nothing, Vector{R}},
         γ_T::R, m::Int, nparam::Int, state_norm::R, flow_residual!, solver,
         ::Type{T}) where {T, R}
-    if C_eff === nothing || size(C_eff, 1) == 0
-        n_free = count(active)
-        n_free == 0 && return zeros(T, nparam)
-        out_len = iszero(γ_T) ? m : m + n_free
-        sγ = iszero(γ_T) ? zero(R) : sqrt(γ_T)
+    n_free = count(active)
+    n_free == 0 && return zeros(T, nparam)
+    out_len = iszero(γ_T) ? m : m + n_free
+    sγ = iszero(γ_T) ? zero(R) : sqrt(γ_T)
 
-        function unconstrained_residual!(r, w, _)
-            ET = eltype(w)
-            a_phys = zeros(ET, nparam)
-            idx = 0
-            if s_eff === nothing
-                for k in 1:nparam
-                    if active[k]
-                        idx += 1
-                        a_phys[k] = w[idx]
-                    end
-                end
-            else
-                for k in 1:nparam
-                    if active[k]
-                        idx += 1
-                        a_phys[k] = w[idx] / s_eff[k]
-                    end
+    function unconstrained_residual!(r, w, _)
+        ET = eltype(w)
+        a_phys = zeros(ET, nparam)
+        idx = 0
+        if s_eff === nothing
+            for k in 1:nparam
+                if active[k]
+                    idx += 1
+                    a_phys[k] = w[idx]
                 end
             end
-            flow_residual!(r, a_phys)
-            if !iszero(γ_T)
-                for i in 1:n_free
-                    r[m + i] = sγ * w[i]
+        else
+            for k in 1:nparam
+                if active[k]
+                    idx += 1
+                    a_phys[k] = w[idx] / s_eff[k]
                 end
             end
-            return r
         end
-
-        w_sol = solve(
-            LeastSquaresProblem(unconstrained_residual!, out_len), zeros(T, n_free), solver)
-        ã = zeros(T, nparam)
-        ã[active] .= w_sol
-        return ã
+        flow_residual!(r, a_phys)
+        if !iszero(γ_T)
+            for i in 1:n_free
+                r[m + i] = sγ * w[i]
+            end
+        end
+        return r
     end
 
+    w_sol = solve(
+        LeastSquaresProblem(unconstrained_residual!, out_len), zeros(T, n_free), solver)
+    ã = zeros(T, nparam)
+    ã[active] .= w_sol
+    return ã
+end
+
+function _solve_hamiltonian_pass(
+        active::BitVector, C_eff::Matrix{T}, d_eff::Vector{T},
+        s_eff::Union{Nothing, Vector{R}}, γ_T::R, m::Int, nparam::Int, state_norm::R,
+        flow_residual!, solver, ::Type{T}) where {T, R}
     a_p_sub, Z_sub = _nullspace_parametrization(view(C_eff, :, active), d_eff)
     n_free = size(Z_sub, 2)
     if n_free == 0
@@ -282,19 +284,18 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
 
     fθ = hfuns.ż
     xs, ys = _as_vector_of_states(problem.x), _as_vector_of_states(problem.y)
-    T = float(promote_type(_states_eltype(xs), _states_eltype(ys),
+    T_base = float(promote_type(_states_eltype(xs), _states_eltype(ys),
         typeof(method.integrator_timestep), typeof(method.λ), typeof(method.γ)))
-    if constraints isa LinearConstraints
-        T = float(promote_type(T, eltype(constraints.C)))
-    end
+    T = constraints isa LinearConstraints ?
+        float(promote_type(T_base, eltype(constraints.C))) : T_base
     R = real(T)
     nd = statedimension(problem)
     xs_T = [Vector{T}(x) for x in xs]
     ys_T = [Vector{T}(y) for y in ys]
     Δt = T(method.integrator_timestep)
     m = length(xs_T) * nd
-    state_norm = max(LinearAlgebra.norm(LinearAlgebra.norm.(xs_T)),
-        LinearAlgebra.norm(LinearAlgebra.norm.(ys_T)))
+    state_norm = max(isempty(xs_T) ? zero(R) : LinearAlgebra.norm(xs_T),
+        isempty(ys_T) ? zero(R) : LinearAlgebra.norm(ys_T))
     use_norm = normalize_columns(method)
     γ_T = R(ridge_penalty(method))
 
@@ -324,9 +325,9 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
         return r
     end
 
-    if use_norm
-        col_norms = Vector{R}(undef, nparam)
-        s_eff = Vector{R}(undef, nparam)
+    col_norms, s_eff = if use_norm
+        cn = Vector{R}(undef, nparam)
+        se = Vector{R}(undef, nparam)
         e_k = zeros(T, nparam)
         col_buf = Vector{T}(undef, m)
         f_buf = Vector{T}(undef, nd)
@@ -341,29 +342,23 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
                 offset += nd
             end
             sk = LinearAlgebra.norm(col_buf)
-            col_norms[k] = sk
-            s_eff[k] = iszero(sk) ? one(R) : sk
+            cn[k] = sk
+            se[k] = iszero(sk) ? one(R) : sk
             e_k[k] = zero(T)
         end
+        (cn, se)
     else
-        col_norms = nothing
-        s_eff = nothing
+        (nothing, nothing)
     end
 
     has_constraints = constraints isa LinearConstraints && size(constraints.C, 1) > 0
-    if has_constraints
-        C_eff, d_eff = s_eff !== nothing ? _scale_constraints(constraints, s_eff, T) :
-                       (Matrix{T}(constraints.C), Vector{T}(constraints.d))
-        active = if col_norms !== nothing
-            BitVector([!iszero(col_norms[k]) || any(!iszero, view(C_eff, :, k))
-                       for k in 1:nparam])
-        else
-            trues(nparam)
-        end
+    C_eff, d_eff, active = if has_constraints
+        Ce, de = s_eff !== nothing ? _scale_constraints(constraints, s_eff, T) :
+                 (Matrix{T}(constraints.C), Vector{T}(constraints.d))
+        (Ce, de, _initial_constrained_active(col_norms, Ce, nparam))
     else
-        C_eff = nothing
-        d_eff = nothing
-        active = col_norms !== nothing ? BitVector(.!iszero.(col_norms)) : trues(nparam)
+        (nothing, nothing,
+            col_norms !== nothing ? BitVector(.!iszero.(col_norms)) : trues(nparam))
     end
 
     verbose && println("Initial guess...")
@@ -373,37 +368,23 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
     for n in 1:nloops(method)
         verbose && println("Iteration #$n...")
 
-        if !has_constraints
+        if C_eff === nothing
             small = active .& (abs.(ã) .< sparsity_threshold(method))
             (!any(small) || all(iszero, view(ã, small))) && break
             active[small] .= false
             ã[small] .= zero(T)
             any(active) || break
         else
-            candidates = findall(
-                k -> active[k] && abs(ã[k]) < sparsity_threshold(method), 1:nparam)
-            isempty(candidates) && break
-            sort!(candidates; by = k -> abs(ã[k]))
-            new_active = copy(active)
-            dropped = Int[]
-            for k in candidates
-                new_active[k] = false
-                if _is_constraints_feasible(C_eff, d_eff, new_active)
-                    push!(dropped, k)
-                else
-                    new_active[k] = true
-                end
-            end
-            isempty(dropped) && break
-            active = new_active
-            all(iszero, view(ã, dropped)) && break
+            active, needs_refit = _prune_constrained_support(
+                active, ã, C_eff, d_eff, sparsity_threshold(method))
+            needs_refit || break
         end
 
         ã = _solve_hamiltonian_pass(
             active, C_eff, d_eff, s_eff, γ_T, m, nparam, state_norm, flow_residual!, solver, T)
     end
 
-    return use_norm ? (ã ./ s_eff) : ã
+    return s_eff !== nothing ? (ã ./ s_eff) : ã
 end
 
 function identify(problem::TrajectoryData, method::HamiltonianSINDy;

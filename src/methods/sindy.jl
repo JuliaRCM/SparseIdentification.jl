@@ -205,22 +205,22 @@ function sparsify(method::SINDy, Θ, ẋ, solver; constraints = nothing)
     Θ_work = Matrix{T}(Θ)
     ẋ_work = Matrix{T}(ẋ)
 
-    if use_norm
-        col_norms = Vector{R}(undef, n_cols)
-        s_eff = Vector{R}(undef, n_cols)
+    col_norms, s_eff = if use_norm
+        cn = Vector{R}(undef, n_cols)
+        se = Vector{R}(undef, n_cols)
         for k in 1:n_cols
             sk = LinearAlgebra.norm(view(Θ_work, :, k))
-            col_norms[k] = sk
+            cn[k] = sk
             if iszero(sk)
-                s_eff[k] = one(R)
+                se[k] = one(R)
             else
-                s_eff[k] = sk
+                se[k] = sk
                 Θ_work[:, k] ./= sk
             end
         end
+        (cn, se)
     else
-        col_norms = nothing
-        s_eff = nothing
+        (nothing, nothing)
     end
 
     has_active_constraints = if constraints isa LinearConstraints
@@ -256,7 +256,7 @@ function sparsify(method::SINDy, Θ, ẋ, solver; constraints = nothing)
             end
         end
 
-        if use_norm
+        if s_eff !== nothing
             Ξ ./= s_eff
         end
         return Ξ
@@ -283,38 +283,19 @@ function sparsify(method::SINDy, Θ, ẋ, solver; constraints = nothing)
         else
             C_eff, d_eff = s_eff !== nothing ? _scale_constraints(c_j, s_eff, T) :
                            (Matrix{T}(c_j.C), Vector{T}(c_j.d))
-            active = if col_norms !== nothing
-                BitVector([!iszero(col_norms[k]) || any(!iszero, view(C_eff, :, k))
-                           for k in 1:n_cols])
-            else
-                trues(n_cols)
-            end
+            active = _initial_constrained_active(col_norms, C_eff, n_cols)
             ã = _solve_sindy_constrained_component(
                 Θ_work, b_j, active, C_eff, d_eff, γ, solver)
             for _ in 1:nloops(method)
-                candidates = findall(
-                    k -> active[k] && abs(ã[k]) < sparsity_threshold(method), 1:n_cols)
-                isempty(candidates) && break
-                sort!(candidates; by = k -> abs(ã[k]))
-                new_active = copy(active)
-                dropped = Int[]
-                for k in candidates
-                    new_active[k] = false
-                    if _is_constraints_feasible(C_eff, d_eff, new_active)
-                        push!(dropped, k)
-                    else
-                        new_active[k] = true
-                    end
-                end
-                isempty(dropped) && break
-                active = new_active
-                all(iszero, view(ã, dropped)) && break
+                active, needs_refit = _prune_constrained_support(
+                    active, ã, C_eff, d_eff, sparsity_threshold(method))
+                needs_refit || break
                 ã = _solve_sindy_constrained_component(
                     Θ_work, b_j, active, C_eff, d_eff, γ, solver)
             end
         end
 
-        if use_norm
+        if s_eff !== nothing
             Ξ[:, j] .= ã ./ s_eff
         else
             Ξ[:, j] .= ã

@@ -1207,7 +1207,7 @@ end
     @test_throws r"^DimensionMismatch: constraint matrix C has 2 rows, but right-hand side d has 3 entries$" LinearConstraints(
         [1.0 0.0; 0.0 1.0], [1.0, 2.0, 3.0])
 
-    # Non-finite entries in C or d throw ArgumentError (MU12).
+    # Non-finite entries in C or d throw ArgumentError.
     for T in (Float32, Float64)
         for bad in (T(NaN), T(Inf), -T(Inf))
             @test_throws r"^ArgumentError: LinearConstraints entries must be finite" LinearConstraints(
@@ -1253,7 +1253,7 @@ end
         @test size(cf_dup.C) == (1, 3)
         @test cf_dup.d == T[v1]
 
-        # Conflicting duplicate indices throw ArgumentError (MU13).
+        # Conflicting duplicate indices throw ArgumentError.
         @test_throws r"^ArgumentError: conflicting fixed values for index 1" fixed(
             3, 1 => v1, 1 => v2)
     end
@@ -1304,7 +1304,7 @@ end
     @test_throws r"^DimensionMismatch: LinearConstraints in vcat must have the same number of columns" vcat(
         fixed(3, 1 => 1.0), exclude(4, 2))
 
-    # Nullspace parameterisation accuracy, orthogonality, and consistency checks (MU14).
+    # Nullspace parameterisation accuracy, orthogonality, and consistency checks.
     for T in (Float32, Float64, ComplexF32, ComplexF64)
         C = T <: Complex ? T[1+im -1 0 2im; 0 1 -1+im 1] : T[1 -1 0 2; 0 1 -1 1]
         d = T <: Complex ? T[1 - 2im, 3 + im] : T[1, 3]
@@ -1334,7 +1334,7 @@ end
             @test a_ms ≈ T[0.5, -2.0, 0.0] rtol=rtol
         end
 
-        # Inconsistent constraints throw ArgumentError (MU14).
+        # Inconsistent constraints throw ArgumentError.
         C_inc = T[1 0 0; 1 0 0]
         d_inc = T[1, 2]
         @test_throws r"^ArgumentError: .*inconsistent" SparseIdentification._nullspace_parametrization(
