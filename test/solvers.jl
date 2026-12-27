@@ -1,4 +1,7 @@
 using GeometricBase
+using GeometricSolvers: BF16, CholeskyFactorization, FP16, GaussNewton, LDLTFactorization,
+                        LUFactorization, LeastSquaresProblem, LevenbergMarquardt, Newton,
+                        Options, QRFactorization, SVDFactorization, TF32
 using LinearAlgebra
 using Random
 using SparseIdentification
@@ -6,123 +9,46 @@ using Test
 
 Random.seed!(1234)
 
-# `OptimizerSolver` is compared at 1e-6, not at the 1e-12 the direct solve reaches. Its
-# stopping criterion is on the gradient, so it bounds the residual and not the distance to the
-# minimiser; on these problems that lands a few times 1e-9 away. The test asserts the two solvers
-# agree, which is the property — a tighter number would only be pinning one run's luck.
-const OPTIMIZER_ATOL = 1e-6
-
 @testset "The solvers are the ecosystem's AbstractSolvers" begin
     # `AbstractSolver` is GeometricBase's, not a second abstract type of the same name declared
     # here — otherwise `using GeometricBase` alongside `using SparseIdentification` would resolve
     # the exported name to neither of them.
     @test AbstractSolver === GeometricBase.AbstractSolver
     @test JuliaLeastSquare() isa GeometricBase.AbstractSolver
-    @test OptimizerSolver() isa GeometricBase.AbstractSolver
+    @test LinearLeastSquaresSolver() isa GeometricBase.AbstractSolver
+    @test LinearLeastSquaresSolver(; linsolve = SVDFactorization()) isa
+          GeometricBase.AbstractSolver
+    @test NonlinearLeastSquaresSolver() isa GeometricBase.AbstractSolver
     @test GeometricBase.isAbstractSolver(JuliaLeastSquare())
-    @test GeometricBase.isAbstractSolver(OptimizerSolver())
+    @test GeometricBase.isAbstractSolver(LinearLeastSquaresSolver())
+    @test GeometricBase.isAbstractSolver(NonlinearLeastSquaresSolver())
 end
 
 @testset "Least squares solvers" begin
-    n = 10
-    m = 5
+    m = 10
+    n = 5
 
-    A = rand(n, m)
-    y = rand(n)
+    A = randn(m, n)
+    y = randn(m)
     x = A \ y
 
     @test solve(A, y, JuliaLeastSquare()) == x
-    @test solve(A, y, OptimizerSolver())≈x atol=OPTIMIZER_ATOL
+    @test solve(A, y, LinearLeastSquaresSolver()) ≈ x rtol=(64 * eps(Float64))
+    @test solve(A, y, LinearLeastSquaresSolver(; linsolve = SVDFactorization())) ≈ x rtol=(64 *
+                                                                                           eps(Float64))
+    @test solve(A, y, NonlinearLeastSquaresSolver()) ≈ x atol=(10 * √eps(Float64))
 end
 
 @testset "Matrix right-hand side" begin
-    A = rand(12, 4)
-    Y = rand(12, 3)
+    A = randn(12, 4)
+    Y = randn(12, 3)
+    X_ref = A \ Y
 
-    @test solve(A, Y, JuliaLeastSquare()) ≈ A \ Y
-    @test solve(A, Y, OptimizerSolver())≈A \ Y atol=OPTIMIZER_ATOL
-end
-
-@testset "minimize" begin
-    # `minimize` must not modify the starting point it is handed.
-    f(x) = sum(abs2, x .- [1.0, -2.0, 0.5])
-    x₀ = zeros(3)
-    x = minimize(f, x₀, OptimizerSolver())
-
-    @test x≈[1.0, -2.0, 0.5] atol=1e-6
-    @test x₀ == zeros(3)
-end
-
-@testset "Precision preservation and non-concrete inputs" begin
-    A64 = randn(12, 4)
-    y64 = randn(12)
-    Y64 = randn(12, 3)
-
-    for T in (Float32, Float64)
-        A = T.(A64)
-        y = T.(y64)
-        Y = T.(Y64)
-        # Gradient-based BFGS stopping accuracy scales with `√eps(T)`.
-        atol = 10 * √eps(T)
-
-        x_jls = solve(A, y, JuliaLeastSquare())
-        x_opt = solve(A, y, OptimizerSolver())
-        @test eltype(x_jls) === T
-        @test eltype(x_opt) === T
-        @test x_opt≈x_jls atol=atol
-
-        X_jls = solve(A, Y, JuliaLeastSquare())
-        X_opt = solve(A, Y, OptimizerSolver())
-        @test eltype(X_jls) === T
-        @test eltype(X_opt) === T
-        @test X_opt≈X_jls atol=atol
-    end
-
-    # Mixed Float32 and Float64 promote to Float64 in either argument order.
-    for (A_mix, y_mix) in ((Float32.(A64), y64), (A64, Float32.(y64)))
-        x_mix = solve(A_mix, y_mix, OptimizerSolver())
-        @test eltype(x_mix) === Float64
-        @test all(isfinite, x_mix)
-        @test x_mix≈A_mix \ y_mix atol=OPTIMIZER_ATOL
-    end
-
-    # Integer inputs promote via `float(...)` to Float64.
-    A_int = Int[1 2; 3 5; 2 7; 4 1; 6 3]
-    y_int = Int[3, 8, 9, 5, 9]
-    x_int = solve(A_int, y_int, OptimizerSolver())
-    @test eltype(x_int) === Float64
-    @test x_int≈A_int \ y_int atol=OPTIMIZER_ATOL
-
-    # Non-concrete `Real` containers with concrete values promote at runtime.
-    A_real = Matrix{Real}(A64)
-    y_real = Vector{Real}(y64)
-    x_real = solve(A_real, y_real, OptimizerSolver())
-    @test eltype(x_real) === Float64
-    @test x_real≈A64 \ y64 atol=OPTIMIZER_ATOL
-
-    A_real32 = Matrix{Real}(Float32.(A64))
-    y_real32 = Vector{Real}(Float32.(y64))
-    x_real32 = solve(A_real32, y_real32, OptimizerSolver())
-    @test eltype(x_real32) === Float32
-    @test x_real32≈Float32.(A64) \ Float32.(y64) atol=1.0f-4
-
-    # Empty abstract-eltype operands do not discard a concrete `Float32` partner.
-    @test SparseIdentification._promoted_float_type(
-        Matrix{Float32}(undef, 0, 2), Vector{Real}(Float32[])) === Float32
-    @test SparseIdentification._promoted_float_type(
-        Matrix{Real}(undef, 0, 2), Float32[]) === Float32
-    @test SparseIdentification._promoted_float_type(
-        Float32[1 2; 3 4], Real[]) === Float32
-    @test SparseIdentification._promoted_float_type(
-        Matrix{Real}(Float32[1 2; 3 4]), Real[]) === Float32
-    @test SparseIdentification._promoted_float_type(
-        Matrix{Real}(undef, 0, 2), Real[]) === Float64
-    @test SparseIdentification._promoted_float_type(
-        Matrix{Float32}(undef, 0, 2), Float32[]) === Float32
-    @test (@inferred SparseIdentification._promoted_float_type(
-        zeros(Float32, 2, 2), zeros(Float32, 2))) === Float32
-    @test (@inferred SparseIdentification._promoted_float_type(
-        zeros(Float64, 2, 2), zeros(Float64, 2))) === Float64
+    @test solve(A, Y, JuliaLeastSquare()) ≈ X_ref
+    @test solve(A, Y, LinearLeastSquaresSolver()) ≈ X_ref rtol=(64 * eps(Float64))
+    @test solve(A, Y, LinearLeastSquaresSolver(; linsolve = SVDFactorization())) ≈ X_ref rtol=(64 *
+                                                                                               eps(Float64))
+    @test solve(A, Y, NonlinearLeastSquaresSolver()) ≈ X_ref atol=(10 * √eps(Float64))
 end
 
 @testset "JuliaLeastSquare non-concrete operand narrowing" begin
@@ -402,4 +328,867 @@ end
         @test eltype(r_g4) === T
         @test size(r_g4) == (2,)
     end
+end
+
+@testset "LinearLeastSquaresSolver constructor validation" begin
+    @test LinearLeastSquaresSolver().linsolve == QRFactorization()
+    @test LinearLeastSquaresSolver(; linsolve = QRFactorization()) isa AbstractSolver
+    @test LinearLeastSquaresSolver(; linsolve = SVDFactorization()) isa AbstractSolver
+    @test LinearLeastSquaresSolver(; linsolve = SVDFactorization(; rtol = 1e-10)) isa
+          AbstractSolver
+    @test LinearLeastSquaresSolver(; linsolve = QRFactorization(Float32)) isa AbstractSolver
+    @test LinearLeastSquaresSolver(; linsolve = SVDFactorization(Float32)) isa
+          AbstractSolver
+
+    for bad in (LUFactorization(), CholeskyFactorization(), LDLTFactorization(),
+        QRFactorization(TF32()), QRFactorization(FP16()), QRFactorization(BF16()),
+        QRFactorization(Union{}), QRFactorization(AbstractFloat),
+        SVDFactorization(TF32()), SVDFactorization(FP16()), SVDFactorization(BF16()),
+        SVDFactorization(Union{}), SVDFactorization(AbstractFloat),
+        :bad)
+        @test_throws r"^ArgumentError: linsolve must be a QRFactorization or SVDFactorization without a precision marker" LinearLeastSquaresSolver(;
+            linsolve = bad)
+    end
+end
+
+@testset "LinearLeastSquaresSolver accuracy, multi-column non-aliasing, and SINDy integration" begin
+    for linsolve in (QRFactorization(), SVDFactorization())
+        solver = LinearLeastSquaresSolver(; linsolve)
+
+        for (m, n) in ((12, 4), (4, 4), (4, 8))
+            Ar64 = randn(m, n)
+            Ai64 = randn(m, n)
+            yr64 = randn(m)
+            yi64 = randn(m)
+            Yr64 = randn(m, 3)
+            Yi64 = randn(m, 3)
+            Ytr64 = randn(3, m)
+            Yti64 = randn(3, m)
+
+            for T in (Float32, Float64, ComplexF32, ComplexF64)
+                A = T <: Complex ? Complex{real(T)}.(Ar64, Ai64) : T.(Ar64)
+                y = T <: Complex ? Complex{real(T)}.(yr64, yi64) : T.(yr64)
+                Y = T <: Complex ? Complex{real(T)}.(Yr64, Yi64) : T.(Yr64)
+                Yt = T <: Complex ? Complex{real(T)}.(Ytr64, Yti64) : T.(Ytr64)
+                rtol = 64 * eps(real(T))
+
+                x_sol = solve(A, y, solver)
+                @test eltype(x_sol) === T
+                @test x_sol ≈ A \ y rtol=rtol
+
+                X_sol = solve(A, Y, solver)
+                @test eltype(X_sol) === T
+                @test size(X_sol) == (n, 3)
+                @test X_sol[:, 1] != X_sol[:, 2]
+                @test X_sol[:, 2] != X_sol[:, 3]
+                @test X_sol ≈ A \ Y rtol=rtol
+
+                # Non-conjugating Transpose RHS (distinguishes transpose from adjoint on Complex).
+                Xt_sol = solve(A, transpose(Yt), solver)
+                @test eltype(Xt_sol) === T
+                @test size(Xt_sol) == (n, 3)
+                @test Xt_sol ≈ A \ transpose(Yt) rtol=rtol
+                if T <: Complex
+                    @test !(Xt_sol ≈ A \ adjoint(Yt))
+                end
+            end
+        end
+
+        # SINDy integration: standard oscillator and a system where one component thresholds to zero.
+        A_osc = [-0.1 2.0; -2.0 -0.1]
+        x_osc = randn(2, 300)
+        basis = CompoundBasis(polyorder = 3, trigonometric = 0)
+        res = identify(SINDyData(x_osc, A_osc * x_osc), SINDy(basis; λ = 0.05); solver)
+        Ξ = parameters(res)
+        @test eltype(Ξ) === Float64
+        @test Ξ[2:3, :] ≈ transpose(A_osc) atol=1e-10
+        @test nterms(res) == 4
+
+        # Second state component has zero derivative so all its coefficients threshold to zero.
+        A_zero_comp = [-0.2 1.5; 0.0 0.0]
+        res_zero = identify(
+            SINDyData(x_osc, A_zero_comp * x_osc), SINDy(basis; λ = 0.05); solver)
+        Ξ_zero = parameters(res_zero)
+        @test eltype(Ξ_zero) === Float64
+        @test Ξ_zero[2:3, 1] ≈ A_zero_comp[1, :] atol=1e-10
+        @test all(iszero, Ξ_zero[:, 2])
+        @test nterms(res_zero) == 2
+    end
+
+    # Rank-deficient minimum-norm solve with SVDFactorization().
+    svd_solver = LinearLeastSquaresSolver(; linsolve = SVDFactorization())
+    U64 = randn(10, 2)
+    V64 = randn(2, 4)
+    A_rd64 = U64 * V64
+    y_rd64 = randn(10)
+    Y_rd64 = randn(10, 3)
+
+    for T in (Float32, Float64, ComplexF32, ComplexF64)
+        A_rd = T <: Complex ? Complex{real(T)}.(A_rd64, 0.5 .* A_rd64) : T.(A_rd64)
+        y_rd = T <: Complex ? Complex{real(T)}.(y_rd64, -y_rd64) : T.(y_rd64)
+        Y_rd = T <: Complex ? Complex{real(T)}.(Y_rd64, 0.3 .* Y_rd64) : T.(Y_rd64)
+        rtol = 64 * eps(real(T))
+
+        x_rd = solve(A_rd, y_rd, svd_solver)
+        @test eltype(x_rd) === T
+        @test x_rd ≈ pinv(A_rd) * y_rd rtol=rtol
+
+        X_rd = solve(A_rd, Y_rd, svd_solver)
+        @test eltype(X_rd) === T
+        @test X_rd ≈ pinv(A_rd) * Y_rd rtol=rtol
+    end
+end
+
+@testset "LinearLeastSquaresSolver non-concrete, integer, empty, extreme-scale, and non-finite edges" begin
+    A64 = randn(12, 4)
+    y64 = randn(12)
+    Yt64 = randn(3, 12)
+
+    for linsolve in (QRFactorization(), SVDFactorization())
+        solver = LinearLeastSquaresSolver(; linsolve)
+
+        for T in (Float32, Float64)
+            A = T.(A64)
+            y = T.(y64)
+            Yt = T.(Yt64)
+            rtol = 64 * eps(T)
+
+            # Non-concrete containers: Matrix{Real}, Vector{Real}, Transpose{Real, Matrix{Real}}.
+            r_mat = solve(Matrix{Real}(A), y, solver)
+            @test eltype(r_mat) === T
+            @test r_mat ≈ A \ y rtol=rtol
+
+            r_vec = solve(A, Vector{Real}(y), solver)
+            @test eltype(r_vec) === T
+            @test r_vec ≈ A \ y rtol=rtol
+
+            r_tr = solve(A, transpose(Matrix{Real}(Yt)), solver)
+            @test eltype(r_tr) === T
+            @test r_tr ≈ A \ transpose(Yt) rtol=rtol
+
+            r_both = solve(Matrix{Real}(A), transpose(Matrix{Real}(Yt)), solver)
+            @test eltype(r_both) === T
+            @test r_both ≈ A \ transpose(Yt) rtol=rtol
+
+            # One-element (1, 1) and zero RHS.
+            r_one = solve(reshape(T[2.0], 1, 1), T[6.0], solver)
+            @test eltype(r_one) === T
+            @test r_one ≈ T[3.0] rtol=rtol
+
+            r_zero = solve(A, zeros(T, size(A, 1)), solver)
+            @test eltype(r_zero) === T
+            @test all(iszero, r_zero)
+
+            # Scale extremes: 3.7 * 10^±8.
+            for k in (-8, 8)
+                s = T(3.7) * T(10)^k
+                r_scale = solve(s .* A, s .* y, solver)
+                @test eltype(r_scale) === T
+                @test all(isfinite, r_scale)
+                @test r_scale ≈ (s .* A) \ (s .* y) rtol=rtol
+            end
+
+            # Near floatmin(T) and floatmax(T) / 1000.
+            y_fmin = fill(floatmin(T), size(A, 1))
+            r_fmin = solve(A, y_fmin, solver)
+            @test eltype(r_fmin) === T
+            @test all(isfinite, r_fmin)
+            @test r_fmin ≈ A \ y_fmin rtol=rtol
+
+            y_fmax = fill(floatmax(T) / T(1000), size(A, 1))
+            r_fmax = solve(A, y_fmax, solver)
+            @test eltype(r_fmax) === T
+            @test all(isfinite, r_fmax)
+            @test r_fmax ≈ A \ y_fmax rtol=rtol
+
+            # NaN and ±Inf in RHS and matrix return eltype === T with non-finite entries.
+            for bad in (T(NaN), T(Inf), -T(Inf))
+                y_bad = copy(y)
+                y_bad[1] = bad
+                r_bad = solve(A, y_bad, solver)
+                @test eltype(r_bad) === T
+                @test any(!isfinite, r_bad)
+
+                A_bad = copy(A)
+                A_bad[1, 1] = bad
+                r_bad_A = solve(A_bad, y, solver)
+                @test eltype(r_bad_A) === T
+                @test any(!isfinite, r_bad_A)
+            end
+
+            # Empty dimensions and shared-fallback precision preservation.
+            e1 = solve(Matrix{T}(undef, 0, 3), T[], solver)
+            @test e1 isa Vector{T}
+            @test size(e1) == (3,)
+            @test all(iszero, e1)
+
+            e2 = solve(Matrix{T}(undef, 5, 0), ones(T, 5), solver)
+            @test e2 isa Vector{T}
+            @test size(e2) == (0,)
+
+            e3 = solve(Matrix{T}(undef, 0, 0), T[], solver)
+            @test e3 isa Vector{T}
+            @test size(e3) == (0,)
+
+            e4 = solve(A, Matrix{T}(undef, size(A, 1), 0), solver)
+            @test e4 isa Matrix{T}
+            @test size(e4) == (size(A, 2), 0)
+
+            e5 = solve(Matrix{Real}(undef, 0, 3), T[], solver)
+            @test e5 isa Vector{T}
+            @test size(e5) == (3,)
+
+            e6 = solve(Matrix{T}(undef, 0, 3), Real[], solver)
+            @test e6 isa Vector{T}
+            @test size(e6) == (3,)
+
+            e7 = solve(Matrix{Real}(undef, 5, 0), Vector{Real}(ones(T, 5)), solver)
+            @test e7 isa Vector{T}
+            @test size(e7) == (0,)
+
+            e8 = solve(Matrix{Real}(undef, 0, 4), transpose(Matrix{T}(undef, 3, 0)), solver)
+            @test e8 isa Matrix{T}
+            @test size(e8) == (4, 3)
+
+            e9 = solve(A, Matrix{Real}(undef, size(A, 1), 0), solver)
+            @test e9 isa Matrix{T}
+            @test size(e9) == (size(A, 2), 0)
+        end
+
+        # Both-empty abstract defaults to Float64.
+        @test solve(Matrix{Real}(undef, 0, 2), Real[], solver) isa Vector{Float64}
+        @test size(solve(Matrix{Real}(undef, 0, 2), Real[], solver)) == (2,)
+        @test solve(Matrix{Real}(undef, 0, 2), Matrix{Real}(undef, 0, 3), solver) isa
+              Matrix{Float64}
+        @test size(solve(Matrix{Real}(undef, 0, 2), Matrix{Real}(undef, 0, 3), solver)) ==
+              (2, 3)
+
+        # Mixed Float32 / Float64 promotes both operands to Float64 before factorising.
+        for (A_m, y_m) in ((Float32.(A64), y64), (A64, Float32.(y64)))
+            r_m = solve(A_m, y_m, solver)
+            @test eltype(r_m) === Float64
+            @test r_m ≈ Float64.(A_m) \ Float64.(y_m) rtol=(64 * eps(Float64))
+        end
+
+        # Int and Bool promote to Float64.
+        A_int = Int[1 2; 3 5; 2 7; 4 1; 6 3]
+        y_int = Int[3, 8, 9, 5, 9]
+        r_int = solve(A_int, y_int, solver)
+        @test eltype(r_int) === Float64
+        @test r_int ≈ A_int \ y_int rtol=(64 * eps(Float64))
+
+        A_bool = Bool[true false; true true; false true]
+        y_bool = Bool[true, false, true]
+        r_bool = solve(A_bool, y_bool, solver)
+        @test eltype(r_bool) === Float64
+        @test r_bool ≈ A_bool \ y_bool rtol=(64 * eps(Float64))
+
+        # Row-count mismatches throw DimensionMismatch, including when size(Θ, 2) == 0.
+        @test_throws r"^DimensionMismatch: Θ has 5 rows, but right-hand side has 4 entries$" solve(
+            randn(5, 3), randn(4), solver)
+        @test_throws r"^DimensionMismatch: Θ has 5 rows, but right-hand side has 4 rows$" solve(
+            randn(5, 3), randn(4, 2), solver)
+        @test_throws r"^DimensionMismatch: Θ has 5 rows, but right-hand side has 4 entries$" solve(
+            Matrix{Float64}(undef, 5, 0), randn(4), solver)
+        @test_throws r"^DimensionMismatch: Θ has 5 rows, but right-hand side has 4 rows$" solve(
+            Matrix{Float64}(undef, 5, 0), randn(4, 2), solver)
+        @test_throws r"^DimensionMismatch: Θ has 0 rows, but right-hand side has 2 entries$" solve(
+            Matrix{Float64}(undef, 0, 3), randn(2), solver)
+        @test_throws r"^DimensionMismatch: Θ has 0 rows, but right-hand side has 2 rows$" solve(
+            Matrix{Float64}(undef, 0, 3), randn(2, 2), solver)
+
+        # Non-concretizable Any operands throw without MethodError on `float`.
+        for (A_any, b_any) in (
+            (Matrix{Any}(["a" 1.0; 2.0 3.0]), Float64[1.0, 2.0]),
+            (Matrix{Any}(["a" 1.0; 2.0 3.0]), Matrix{Real}(undef, 2, 0)),
+            (Matrix{Real}(undef, 2, 0), Any["a", 1.0]),
+            (Matrix{Real}(undef, 0, 2), Any["a", 1.0]))
+            err = try
+                solve(A_any, b_any, solver)
+                nothing
+            catch e
+                e
+            end
+            @test err isa Union{MethodError, DimensionMismatch, ArgumentError}
+            @test !(err isa MethodError && err.f === float)
+        end
+
+        # Concrete non-numeric operands (e.g. Matrix{String}) throw ArgumentError cleanly.
+        @test_throws r"^ArgumentError: cannot determine a concrete numeric element type" solve(
+            Matrix{String}(["a" "b"; "c" "d"]), ["e", "f"], solver)
+    end
+
+    # QRFactorization() supports Float16 and BigFloat, preserving element type.
+    qr_solver = LinearLeastSquaresSolver(; linsolve = QRFactorization())
+    for T in (Float16, BigFloat)
+        A_g = T[2 1; 1 3; 0 1]
+        y_g = T[3, 4, 1]
+        x_g = solve(A_g, y_g, qr_solver)
+        @test eltype(x_g) === T
+        @test x_g ≈ A_g \ y_g rtol=(64 * eps(T))
+    end
+
+    # Singular zero-column matrix with QRFactorization() returns eltype === T with non-finite entries.
+    for T in (Float32, Float64)
+        A_sing = T[1 0; 2 0; 3 0]
+        y_sing = T[1, 2, 3]
+        r_sing = solve(A_sing, y_sing, qr_solver)
+        @test eltype(r_sing) === T
+        @test any(!isfinite, r_sing)
+    end
+end
+
+@testset "NonlinearLeastSquaresSolver constructor validation and non-mutating solve" begin
+    s_default = NonlinearLeastSquaresSolver()
+    @test s_default isa AbstractSolver
+    @test s_default.options === nothing
+    @test s_default.check_convergence === true
+
+    @test NonlinearLeastSquaresSolver(; method = GaussNewton()) isa AbstractSolver
+    @test NonlinearLeastSquaresSolver(;
+        method = Newton(; globalization = LevenbergMarquardt())) isa AbstractSolver
+    @test NonlinearLeastSquaresSolver(;
+        options = Options(Float64; max_iterations = 50)) isa AbstractSolver
+    @test NonlinearLeastSquaresSolver(; check_convergence = false).check_convergence ===
+          false
+
+    for bad_method in (QRFactorization(), :bad, 123)
+        @test_throws r"^ArgumentError: method must be a GeometricSolvers\.NonlinearMethod" NonlinearLeastSquaresSolver(;
+            method = bad_method)
+    end
+
+    for bad_options in (42, (; max_iterations = 10), "bad")
+        @test_throws r"^ArgumentError: options must be nothing or a GeometricSolvers\.Options" NonlinearLeastSquaresSolver(;
+            options = bad_options)
+    end
+
+    # Nonlinear residual solved in both Float32 and Float64 without mutating x₀, forwarding `p`.
+    function nl_res!(r, x, p)
+        c = p === nothing ? one(eltype(x)) : p
+        r[1] = x[1] - c
+        r[2] = x[2] + 2 * c
+        r[3] = x[1]^2 + x[2] - (c^2 - 2 * c)
+        r[4] = x[1] * x[2] + 2 * c^2
+        return r
+    end
+    prob = LeastSquaresProblem(nl_res!, 4)
+
+    for T in (Float32, Float64)
+        x₀ = T[0.2, -0.5]
+        x₀_copy = copy(x₀)
+        x_sol = solve(prob, x₀, NonlinearLeastSquaresSolver(); p = T(1.5))
+
+        @test x₀ == x₀_copy
+        @test eltype(x_sol) === T
+        @test x_sol ≈ T[1.5, -3.0] atol=(10 * √eps(T))
+    end
+end
+
+@testset "NonlinearLeastSquaresSolver SolverStatus and ReturnCode checking" begin
+    # (a) MAXITERS: nonlinear residual far from minimum with max_iterations = 1.
+    function slow_nl!(r, x, _)
+        r[1] = exp(x[1]) - 100
+        r[2] = x[2]^3 - 50
+        r[3] = x[1] * x[2] - 10
+        return r
+    end
+    prob_max = LeastSquaresProblem(slow_nl!, 3)
+
+    # (b) NONFINITE: residual producing NaN / Inf.
+    function nan_nl!(r, x, _)
+        r[1] = eltype(x)(NaN)
+        r[2] = x[1]
+        return r
+    end
+    prob_nan = LeastSquaresProblem(nan_nl!, 2)
+
+    function inf_nl!(r, x, _)
+        r[1] = eltype(x)(Inf)
+        r[2] = x[1]
+        return r
+    end
+    prob_inf = LeastSquaresProblem(inf_nl!, 2)
+
+    for T in (Float32, Float64)
+        s_max_checked = NonlinearLeastSquaresSolver(;
+            options = Options(T; max_iterations = 1), check_convergence = true)
+        err_max = try
+            solve(prob_max, T[0.0, 0.0], s_max_checked)
+            nothing
+        catch e
+            e
+        end
+        @test err_max isa ErrorException
+        @test occursin(
+            r"^NonlinearLeastSquaresSolver did not converge: code = MAXITERS, iterations = \d+, fnorm = \S+$",
+            err_max.msg)
+
+        s_max_unchecked = NonlinearLeastSquaresSolver(;
+            options = Options(T; max_iterations = 1), check_convergence = false)
+        x_max = solve(prob_max, T[0.0, 0.0], s_max_unchecked)
+        @test x_max isa Vector{T}
+
+        s_checked = NonlinearLeastSquaresSolver(; check_convergence = true)
+        s_unchecked = NonlinearLeastSquaresSolver(; check_convergence = false)
+
+        for prob_nf in (prob_nan, prob_inf)
+            err_nf = try
+                solve(prob_nf, T[1.0, 1.0], s_checked)
+                nothing
+            catch e
+                e
+            end
+            @test err_nf isa ErrorException
+            @test occursin(
+                r"^NonlinearLeastSquaresSolver did not converge: code = NONFINITE, iterations = \d+, fnorm = \S+$",
+                err_nf.msg)
+            x_nf = solve(prob_nf, T[1.0, 1.0], s_unchecked)
+            @test x_nf isa Vector{T}
+        end
+    end
+end
+
+@testset "NonlinearLeastSquaresSolver linear dispatch and edge cases" begin
+    A64 = randn(12, 4)
+    y64 = randn(12)
+    Y64 = randn(12, 3)
+    Yt64 = randn(3, 12)
+    solver = NonlinearLeastSquaresSolver()
+    solver_unchecked = NonlinearLeastSquaresSolver(; check_convergence = false)
+
+    for T in (Float32, Float64)
+        A = T.(A64)
+        y = T.(y64)
+        Y = T.(Y64)
+        Yt = T.(Yt64)
+        atol = 10 * √eps(T)
+
+        # Overdetermined and square systems (vector and multi-column matrix RHS).
+        x_v = solve(A, y, solver)
+        @test eltype(x_v) === T
+        @test x_v ≈ A \ y atol=atol
+
+        X_m = solve(A, Y, solver)
+        @test eltype(X_m) === T
+        @test size(X_m) == (4, 3)
+        @test X_m ≈ A \ Y atol=atol
+
+        A_sq = A[1:4, :]
+        y_sq = y[1:4]
+        x_sq = solve(A_sq, y_sq, solver)
+        @test eltype(x_sq) === T
+        @test x_sq ≈ A_sq \ y_sq atol=atol
+
+        # Non-concrete containers: Matrix{Real}, Vector{Real}, Transpose{Real, Matrix{Real}}.
+        r_mat = solve(Matrix{Real}(A), Vector{Real}(y), solver)
+        @test eltype(r_mat) === T
+        @test r_mat ≈ A \ y atol=atol
+
+        r_tr = solve(Matrix{Real}(A), transpose(Matrix{Real}(Yt)), solver)
+        @test eltype(r_tr) === T
+        @test r_tr ≈ A \ transpose(Yt) atol=atol
+
+        # One-element (1, 1) and zero RHS.
+        r_one = solve(reshape(T[2.0], 1, 1), T[6.0], solver)
+        @test eltype(r_one) === T
+        @test r_one ≈ T[3.0] atol=atol
+
+        r_zero = solve(A, zeros(T, size(A, 1)), solver)
+        @test eltype(r_zero) === T
+        @test all(iszero, r_zero)
+
+        r_zero_A = solve(zeros(T, 5, 2), zeros(T, 5), solver)
+        @test eltype(r_zero_A) === T
+        @test size(r_zero_A) == (2,)
+        @test all(iszero, r_zero_A)
+
+        R_zero_A = solve(zeros(T, 5, 2), zeros(T, 5, 2), solver)
+        @test eltype(R_zero_A) === T
+        @test size(R_zero_A) == (2, 2)
+        @test all(iszero, R_zero_A)
+
+        # Scale extremes: multi-seed sweep at 3.7 * 10^±4 and 3.7 * 10^±8 (vector and matrix RHS).
+        scale_rng = MersenneTwister(2026)
+        bound = 10 * √eps(T)
+        for k in (-4, 4, -8, 8)
+            s = T(3.7) * T(10)^k
+            for _ in 1:20
+                Ak = T.(randn(scale_rng, 12, 4)) .* s
+                yk = T.(randn(scale_rng, 12)) .* s
+                rk = Ak \ yk
+                xk = solve(Ak, yk, solver)
+                @test eltype(xk) === T
+                @test all(isfinite, xk)
+                @test isapprox(xk, rk; rtol = bound)
+            end
+            Am = s .* A
+            Ym = s .* Y
+            Xm = solve(Am, Ym, solver)
+            @test eltype(Xm) === T
+            @test all(isfinite, Xm)
+            @test isapprox(Xm, Am \ Ym; rtol = bound)
+        end
+
+        # Asymmetric scales between A and b (catches missing eA or eb rescaling, and non-positive
+        # entries catch dropping `abs` in the scale factor).
+        s_small = T(3.7) * T(10)^(-4)
+        x_asym_A = solve(s_small .* A, y, solver)
+        @test eltype(x_asym_A) === T
+        @test isapprox(x_asym_A, (s_small .* A) \ y; rtol = bound)
+
+        x_asym_b = solve(A, s_small .* y, solver)
+        @test eltype(x_asym_b) === T
+        @test isapprox(x_asym_b, A \ (s_small .* y); rtol = bound)
+
+        se_neg = T(3.7) * T(10)^(T === Float32 ? -30 : -160)
+        A_neg0 = -abs.(A)
+        A_neg0[1, 1] = zero(T)
+        y_neg0 = -abs.(y)
+        y_neg0[1] = zero(T)
+        Y_neg0 = -abs.(Y)
+        Y_neg0[1, 1] = zero(T)
+        x_neg = solve(A_neg0 .* se_neg, y_neg0 .* se_neg, solver)
+        @test eltype(x_neg) === T
+        @test all(isfinite, x_neg)
+        @test isapprox(x_neg, A_neg0 \ y_neg0; rtol = bound)
+        X_neg = solve(A_neg0 .* se_neg, Y_neg0 .* se_neg, solver)
+        @test eltype(X_neg) === T
+        @test all(isfinite, X_neg)
+        @test isapprox(X_neg, A_neg0 \ Y_neg0; rtol = bound)
+
+        # Extreme scales near floatmin / floatmax / subnormal where exact solution is finite.
+        extreme_k = T === Float32 ? (-30, 30) : (-160, 160)
+        for k in extreme_k
+            se = T(3.7) * T(10)^k
+            xe = solve(se .* A, se .* y, solver)
+            @test eltype(xe) === T
+            @test all(isfinite, xe)
+            @test isapprox(xe, A \ y; rtol = bound)
+        end
+        for yb in (fill(floatmin(T), size(A, 1)), fill(floatmax(T) / T(1000), size(A, 1)))
+            xb = solve(A, yb, solver)
+            @test eltype(xb) === T
+            @test all(isfinite, xb)
+            @test isapprox(xb, A \ yb; rtol = bound)
+        end
+        # Matrix RHS with mixed-scale columns including a zero column.
+        Y_mix = hcat(s_small .* y, zeros(T, size(A, 1)), (T(3.7) * T(10)^4) .* y)
+        X_mix = solve(s_small .* A, Y_mix, solver)
+        @test eltype(X_mix) === T
+        @test isapprox(X_mix[:, 1], (s_small .* A) \ Y_mix[:, 1]; rtol = bound)
+        @test all(iszero, X_mix[:, 2])
+        @test isapprox(X_mix[:, 3], (s_small .* A) \ Y_mix[:, 3]; rtol = bound)
+
+        # Complex scaled system (exercises complex _abs_max and _ldexp).
+        Ac = Complex{T}.(A, T(0.5) .* A) .* s_small
+        yc = Complex{T}.(y, -y) .* s_small
+        xc = solve(Ac, yc, solver)
+        @test eltype(xc) === Complex{T}
+        @test isapprox(xc, Ac \ yc; rtol = bound)
+
+        # Purely imaginary extreme-scale system (exercises imag(z) in _abs_max).
+        se_im = T(3.7) * T(10)^(T === Float32 ? -30 : -160)
+        Ac_im = (im .* A) .* se_im
+        yc_im = (im .* y) .* se_im
+        Yc_im = (im .* Y) .* se_im
+        xc_im = solve(Ac_im, yc_im, solver)
+        @test eltype(xc_im) === Complex{T}
+        @test all(isfinite, xc_im)
+        @test isapprox(xc_im, A \ y; rtol = bound)
+        Xc_im = solve(Ac_im, Yc_im, solver)
+        @test eltype(Xc_im) === Complex{T}
+        @test all(isfinite, Xc_im)
+        @test isapprox(Xc_im, A \ Y; rtol = bound)
+
+        # Explicit options disable automatic power-of-two rescaling on both vector and matrix RHS.
+        s_explicit = NonlinearLeastSquaresSolver(;
+            options = Options(T; max_iterations = 50))
+        @test isapprox(solve(A, y, s_explicit), A \ y; rtol = bound)
+        @test isapprox(solve(A, Y, s_explicit), A \ Y; rtol = bound)
+
+        se_opt = T(3.7) * T(10)^(T === Float32 ? -30 : -160)
+        if T === Float64
+            err_opt_v = try
+                solve(se_opt .* A, se_opt .* y, s_explicit)
+                nothing
+            catch e
+                e
+            end
+            @test err_opt_v isa ErrorException
+            @test occursin(
+                r"^NonlinearLeastSquaresSolver did not converge: code = (MAXITERS|NONFINITE|STALLED|SINGULAR|LINESEARCH_FAILED), iterations = \d+, fnorm = \S+$",
+                err_opt_v.msg)
+            err_opt_m = try
+                solve(se_opt .* A, se_opt .* Y, s_explicit)
+                nothing
+            catch e
+                e
+            end
+            @test err_opt_m isa ErrorException
+            @test occursin(
+                r"^NonlinearLeastSquaresSolver did not converge: code = (MAXITERS|NONFINITE|STALLED|SINGULAR|LINESEARCH_FAILED), iterations = \d+, fnorm = \S+$",
+                err_opt_m.msg)
+        else
+            s_explicit_unchecked = NonlinearLeastSquaresSolver(;
+                options = Options(T; max_iterations = 50), check_convergence = false)
+            x_opt_v = solve(se_opt .* A, se_opt .* y, s_explicit_unchecked)
+            X_opt_m = solve(se_opt .* A, se_opt .* Y, s_explicit_unchecked)
+            @test !isapprox(x_opt_v, A \ y; rtol = bound)
+            @test !isapprox(X_opt_m, A \ Y; rtol = bound)
+        end
+
+        # Empty dimensions with shared-fallback T.
+        e1 = solve(Matrix{T}(undef, 5, 0), ones(T, 5), solver)
+        @test e1 isa Vector{T}
+        @test size(e1) == (0,)
+
+        e2 = solve(Matrix{Real}(undef, 5, 0), Vector{Real}(ones(T, 5)), solver)
+        @test e2 isa Vector{T}
+        @test size(e2) == (0,)
+
+        e3 = solve(A, Matrix{T}(undef, size(A, 1), 0), solver)
+        @test e3 isa Matrix{T}
+        @test size(e3) == (size(A, 2), 0)
+
+        e4 = solve(A, Matrix{Real}(undef, size(A, 1), 0), solver)
+        @test e4 isa Matrix{T}
+        @test size(e4) == (size(A, 2), 0)
+
+        # NaN and ±Inf raise ErrorException naming NONFINITE under default check_convergence = true
+        # and return eltype === T under check_convergence = false.
+        for bad in (T(NaN), T(Inf), -T(Inf))
+            y_bad = copy(y)
+            y_bad[1] = bad
+            err_y = try
+                solve(A, y_bad, solver)
+                nothing
+            catch e
+                e
+            end
+            @test err_y isa ErrorException
+            @test occursin(
+                r"^NonlinearLeastSquaresSolver did not converge: code = NONFINITE, iterations = \d+, fnorm = \S+$",
+                err_y.msg)
+            r_nf = solve(A, y_bad, solver_unchecked)
+            @test eltype(r_nf) === T
+
+            A_bad = copy(A)
+            A_bad[1, 1] = bad
+            err_A = try
+                solve(A_bad, y, solver)
+                nothing
+            catch e
+                e
+            end
+            @test err_A isa ErrorException
+            @test occursin(
+                r"^NonlinearLeastSquaresSolver did not converge: code = NONFINITE, iterations = \d+, fnorm = \S+$",
+                err_A.msg)
+            r_nf_A = solve(A_bad, y, solver_unchecked)
+            @test eltype(r_nf_A) === T
+
+            Y_bad = copy(Y)
+            Y_bad[1, 1] = bad
+            err_Y = try
+                solve(A, Y_bad, solver)
+                nothing
+            catch e
+                e
+            end
+            @test err_Y isa ErrorException
+            @test occursin(
+                r"^NonlinearLeastSquaresSolver did not converge: code = NONFINITE, iterations = \d+, fnorm = \S+$",
+                err_Y.msg)
+            R_nf_Y = solve(A, Y_bad, solver_unchecked)
+            @test eltype(R_nf_Y) === T
+        end
+    end
+
+    # Both-empty (0, 0) abstract defaults to Float64.
+    e_both = solve(Matrix{Real}(undef, 0, 0), Real[], solver)
+    @test e_both isa Vector{Float64}
+    @test size(e_both) == (0,)
+
+    # Mixed Float32 / Float64 promotes to Float64 in both argument orders.
+    for (A_m, y_m) in ((Float32.(A64), y64), (A64, Float32.(y64)))
+        r_m = solve(A_m, y_m, solver)
+        @test eltype(r_m) === Float64
+        @test r_m ≈ A_m \ y_m atol=(10 * √eps(Float64))
+    end
+
+    # Int and Bool promote to Float64.
+    A_int = Int[1 2; 3 5; 2 7; 4 1; 6 3]
+    y_int = Int[3, 8, 9, 5, 9]
+    r_int = solve(A_int, y_int, solver)
+    @test eltype(r_int) === Float64
+    @test r_int ≈ A_int \ y_int atol=(10 * √eps(Float64))
+
+    A_bool = Bool[true false; true true; false true]
+    y_bool = Bool[true, false, true]
+    r_bool = solve(A_bool, y_bool, solver)
+    @test eltype(r_bool) === Float64
+    @test r_bool ≈ A_bool \ y_bool atol=(10 * √eps(Float64))
+
+    # Mismatched row counts (normal and empty-column/zero-row) throw DimensionMismatch.
+    @test_throws r"^DimensionMismatch: Θ has 5 rows, but right-hand side has 4 entries$" solve(
+        randn(5, 3), randn(4), solver)
+    @test_throws r"^DimensionMismatch: Θ has 5 rows, but right-hand side has 4 rows$" solve(
+        randn(5, 3), randn(4, 2), solver)
+    @test_throws r"^DimensionMismatch: Θ has 5 rows, but right-hand side has 4 entries$" solve(
+        Matrix{Float64}(undef, 5, 0), randn(4), solver)
+    @test_throws r"^DimensionMismatch: Θ has 5 rows, but right-hand side has 4 rows$" solve(
+        Matrix{Float64}(undef, 5, 0), randn(4, 2), solver)
+    @test_throws r"^DimensionMismatch: Θ has 0 rows, but right-hand side has 2 entries$" solve(
+        Matrix{Float64}(undef, 0, 3), randn(2), solver)
+    @test_throws r"^DimensionMismatch: Θ has 0 rows, but right-hand side has 2 rows$" solve(
+        Matrix{Float64}(undef, 0, 3), randn(2, 2), solver)
+
+    # Underdetermined m < n throws DimensionMismatch.
+    @test_throws r"^DimensionMismatch: NonlinearLeastSquaresSolver requires m >= n \(overdetermined or square\), got m = 3 < n = 5$" solve(
+        randn(3, 5), randn(3), solver)
+    @test_throws r"^DimensionMismatch: NonlinearLeastSquaresSolver requires m >= n \(overdetermined or square\), got m = 3 < n = 5$" solve(
+        randn(3, 5), randn(3, 2), solver)
+    @test_throws r"^DimensionMismatch: NonlinearLeastSquaresSolver requires m >= n \(overdetermined or square\), got m = 0 < n = 3$" solve(
+        Matrix{Float64}(undef, 0, 3), Float64[], solver)
+    @test_throws r"^DimensionMismatch: NonlinearLeastSquaresSolver requires m >= n \(overdetermined or square\), got m = 0 < n = 3$" solve(
+        Matrix{Float64}(undef, 0, 3), Matrix{Float64}(undef, 0, 2), solver)
+    @test_throws r"^DimensionMismatch: NonlinearLeastSquaresSolver requires m >= n \(overdetermined or square\), got m = 2 < n = 4$" solve(
+        Matrix{Float64}(undef, 2, 4), Matrix{Float64}(undef, 2, 0), solver)
+
+    # Non-concretizable Any operands throw without calling `float(Any)`.
+    for (A_any, b_any) in (
+        (Matrix{Any}(["a" 1.0; 2.0 3.0]), Float64[1.0, 2.0]),
+        (Matrix{Any}(["a" 1.0; 2.0 3.0]), Matrix{Real}(undef, 2, 0)),
+        (Matrix{Real}(undef, 2, 0), Any["a", 1.0]),
+        (Matrix{Real}(undef, 0, 2), Any["a", 1.0]))
+        err = try
+            solve(A_any, b_any, solver)
+            nothing
+        catch e
+            e
+        end
+        @test err isa Union{MethodError, DimensionMismatch, ArgumentError}
+        @test !(err isa MethodError && err.f === float)
+    end
+
+    # Mismatched Options on both non-empty and empty inputs raise ArgumentError.
+    s_opt64 = NonlinearLeastSquaresSolver(; options = Options(Float64))
+    s_opt32 = NonlinearLeastSquaresSolver(; options = Options(Float32))
+    @test_throws r"^ArgumentError: options are Options\{Float64\}, but the iterate has element type Float32" solve(
+        Float32.(A64), Float32.(y64), s_opt64)
+    @test_throws r"^ArgumentError: options are Options\{Float64\}, but the iterate has element type Float32" solve(
+        Matrix{Float32}(undef, 5, 0), zeros(Float32, 5), s_opt64)
+    @test_throws r"^ArgumentError: options are Options\{Float64\}, but the iterate has element type Float32" solve(
+        Matrix{Float32}(undef, 5, 0), zeros(Float32, 5, 2), s_opt64)
+    @test_throws r"^ArgumentError: options are Options\{Float64\}, but the iterate has element type Float32" solve(
+        Float32.(A64), Matrix{Float32}(undef, 12, 0), s_opt64)
+    @test_throws r"^ArgumentError: options are Options\{Float32\}, but the iterate has element type Float64" solve(
+        Matrix{Float64}(undef, 5, 0), zeros(Float64, 5), s_opt32)
+    @test_throws r"^ArgumentError: options are Options\{Float32\}, but the iterate has element type Float64" solve(
+        A64, Matrix{Float64}(undef, 12, 0), s_opt32)
+    @test size(solve(Matrix{Float32}(undef, 5, 0), zeros(Float32, 5), s_opt32)) == (0,)
+    @test size(solve(Float32.(A64), Matrix{Float32}(undef, 12, 0), s_opt32)) == (4, 0)
+
+    # Complex iterates match real-type Options (R === real(T)) and reject mismatched real Options.
+    for (Tc, s_good, s_bad, bad_re) in (
+        (ComplexF32, s_opt32, s_opt64,
+        r"^ArgumentError: options are Options\{Float64\}, but the iterate has element type ComplexF32"),
+        (ComplexF64, s_opt64, s_opt32,
+        r"^ArgumentError: options are Options\{Float32\}, but the iterate has element type ComplexF64"))
+        Ac = Tc.(A64)
+        yc = Tc.(y64)
+        xc_opt = solve(Ac, yc, s_good)
+        @test eltype(xc_opt) === Tc
+        @test isapprox(xc_opt, Ac \ yc; rtol = 10 * √eps(real(Tc)))
+
+        ec_v = solve(Matrix{Tc}(undef, 5, 0), zeros(Tc, 5), s_good)
+        @test eltype(ec_v) === Tc
+        @test size(ec_v) == (0,)
+        ec_m1 = solve(Matrix{Tc}(undef, 5, 0), zeros(Tc, 5, 2), s_good)
+        @test eltype(ec_m1) === Tc
+        @test size(ec_m1) == (0, 2)
+        ec_m2 = solve(Ac, Matrix{Tc}(undef, 12, 0), s_good)
+        @test eltype(ec_m2) === Tc
+        @test size(ec_m2) == (4, 0)
+
+        @test_throws bad_re solve(Ac, yc, s_bad)
+        @test_throws bad_re solve(Matrix{Tc}(undef, 5, 0), zeros(Tc, 5), s_bad)
+        @test_throws bad_re solve(Matrix{Tc}(undef, 5, 0), zeros(Tc, 5, 2), s_bad)
+        @test_throws bad_re solve(Ac, Matrix{Tc}(undef, 12, 0), s_bad)
+    end
+end
+
+struct ZeroBasedArray{T, N, A <: AbstractArray{T, N}} <: AbstractArray{T, N}
+    parent::A
+end
+Base.size(a::ZeroBasedArray) = size(a.parent)
+Base.axes(a::ZeroBasedArray) = map(n -> 0:(n - 1), size(a.parent))
+function Base.getindex(a::ZeroBasedArray{T, N}, I::Vararg{Int, N}) where {T, N}
+    a.parent[(I .+ 1)...]
+end
+
+@testset "Offset-axis operands are refused uniformly" begin
+    A = randn(8, 3)
+    y = randn(8)
+    Y = randn(8, 2)
+    A_off = ZeroBasedArray(A)
+    y_off = ZeroBasedArray(y)
+    Y_off = ZeroBasedArray(Y)
+
+    for s in (LinearLeastSquaresSolver(),
+        LinearLeastSquaresSolver(; linsolve = SVDFactorization()),
+        NonlinearLeastSquaresSolver())
+        @test_throws r"^ArgumentError: offset arrays are not supported" solve(A_off, y, s)
+        @test_throws r"^ArgumentError: offset arrays are not supported" solve(A, y_off, s)
+        @test_throws r"^ArgumentError: offset arrays are not supported" solve(A_off, y_off, s)
+        @test_throws r"^ArgumentError: offset arrays are not supported" solve(A_off, Y, s)
+        @test_throws r"^ArgumentError: offset arrays are not supported" solve(A, Y_off, s)
+        @test_throws r"^ArgumentError: offset arrays are not supported" solve(A_off, Y_off, s)
+    end
+
+    prob_off = LeastSquaresProblem((r, x, _) -> (r .= x; r), 3)
+    @test_throws r"^ArgumentError: offset arrays are not supported" solve(
+        prob_off, ZeroBasedArray(zeros(3)), NonlinearLeastSquaresSolver())
+end
+
+@testset "NonlinearLeastSquaresSolver skips lossy power-of-two scaling" begin
+    # Extreme dynamic-range RHS and matrix inputs where power-of-two scaling would erase
+    # nonzero entries are left unscaled instead of silently zeroing small components.
+    a64 = ldexp(1.0, -600)
+    b_lossy = [a64, ldexp(1.0, 500)]
+    @test SparseIdentification._safe_scale_exponent(b_lossy) == (0, false)
+
+    A_lossy = [ldexp(1.0, 500) 0.0; 0.0 a64]
+    @test SparseIdentification._safe_scale_exponent(A_lossy) == (0, false)
+    A_unsc, eA_unsc, scaled_A = SparseIdentification._scale_nls_matrix(A_lossy, nothing)
+    @test A_unsc === A_lossy
+    @test eA_unsc == 0
+    @test !scaled_A
+
+    # Complex dynamic-range loss is also detected.
+    @test SparseIdentification._safe_scale_exponent(
+        ComplexF64[Complex(a64, ldexp(1.0, 500))]) == (0, false)
+
+    # Subnormal-erasing positive shift on an O(1) matrix skips scaling and solves accurately.
+    A_sub = [2.0 0.0; 0.0 nextfloat(0.0)]
+    b_sub = [2.0, 0.0]
+    @test SparseIdentification._safe_scale_exponent(A_sub) == (0, false)
+    x_sub = solve(A_sub, b_sub, NonlinearLeastSquaresSolver())
+    @test isapprox(x_sub, [1.0, 0.0]; atol = 1e-12, rtol = 1e-12)
+
+    # Lossless extreme scales (all entries within normal exponent span) still scale cleanly.
+    @test SparseIdentification._safe_scale_exponent([ldexp(1.0, -600), ldexp(1.0, -590)]) ==
+          (-590, true)
+    @test SparseIdentification._safe_scale_exponent([ldexp(1.0, 500), ldexp(1.0, 490)]) ==
+          (500, true)
+
+    # Float32 extreme-span diagonal system does not silently drop the small diagonal entry
+    # and report convergence to a corrupted solution (vector and matrix RHS).
+    A_f32_lossy = Float32[ldexp(1.0f0, 120) 0.0f0; 0.0f0 ldexp(1.0f0, -30)]
+    b_f32_lossy = Float32[ldexp(1.0f0, 120), ldexp(1.0f0, -30)]
+    B_f32_lossy = hcat(b_f32_lossy, b_f32_lossy)
+    @test_throws r"^NonlinearLeastSquaresSolver did not converge:" solve(
+        A_f32_lossy, b_f32_lossy, NonlinearLeastSquaresSolver())
+    @test_throws r"^NonlinearLeastSquaresSolver did not converge:" solve(
+        A_f32_lossy, B_f32_lossy, NonlinearLeastSquaresSolver())
 end

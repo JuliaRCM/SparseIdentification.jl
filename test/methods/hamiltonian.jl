@@ -1,3 +1,4 @@
+using GeometricSolvers: LeastSquaresProblem
 using Random
 using SparseIdentification
 using Test
@@ -197,4 +198,118 @@ end
     @test SparseIdentification._states_eltype(Vector{Real}[]) === Union{}
     @test (@inferred SparseIdentification._states_eltype([Float32[1, 2]])) === Float32
     @test (@inferred SparseIdentification._states_eltype([Float64[1, 2]])) === Float64
+end
+
+@testset "Refit updates coefficients on the surviving support" begin
+    # H(q, p) = 0.5 q² + 0.5 p² + 0.08 q has a nonzero linear term below λ = 0.15 that correlates
+    # with q² on shifted states q ≈ 1.5. After thresholding drops q, refitting on {q², p²} must
+    # write back updated coefficients that strictly reduce the flow-map residual.
+    x64 = [[1.5 + 0.4 * randn(), randn()] for _ in 1:60]
+    picard = 4
+
+    for T in (Float32, Float64)
+        Δt = T(0.01)
+        function shifted_midpoint(z)
+            f(u) = T[u[2], -u[1] - T(0.08)]
+            z̃ = z .+ Δt .* f(z)
+            for _ in 1:picard
+                z̃ = z .+ Δt .* f((z .+ z̃) ./ T(2))
+            end
+            return z̃
+        end
+
+        x = [T.(xⱼ) for xⱼ in x64]
+        y = [shifted_midpoint(xⱼ) for xⱼ in x]
+        data = TrajectoryData(x, y, Δt)
+
+        res0 = identify(data,
+            HamiltonianSINDy(
+                λ = T(0.15), integrator_timestep = Δt, polyorder = 2, nloops = 0,
+                picard_iterations = picard))
+        res1 = identify(data,
+            HamiltonianSINDy(
+                λ = T(0.15), integrator_timestep = Δt, polyorder = 2, nloops = 1,
+                picard_iterations = picard))
+        a0 = parameters(res0)
+        a1 = parameters(res1)
+
+        @test eltype(a0) === T
+        @test eltype(a1) === T
+        @test a0[1]≈T(0.08) atol=T(1e-4)
+        @test a0[3]≈T(0.5) atol=T(1e-4)
+        @test a1[1] == zero(T)
+        @test a1[3] > T(0.51)
+        @test abs(a1[3] - a0[3]) > T(0.01)
+        @test nterms(res1) == 2
+
+        # Compute the flow-map squared residual for a given coefficient vector.
+        fθ = functions(res1).ż
+        function flow_residual_sq(a)
+            total = zero(T)
+            f = zeros(T, 2)
+            for (x₀, x₁) in zip(x, y)
+                fθ(f, x₀, a)
+                x̃ = x₀ .+ Δt .* f
+                for _ in 1:picard
+                    fθ(f, (x₀ .+ x̃) ./ T(2), a)
+                    x̃ = x₀ .+ Δt .* f
+                end
+                total += sum(abs2, x̃ .- x₁)
+            end
+            return total
+        end
+
+        a_thresh_only = copy(a0)
+        a_thresh_only[abs.(a_thresh_only) .< T(0.15)] .= zero(T)
+        @test flow_residual_sq(a1) < T(0.5) * flow_residual_sq(a_thresh_only)
+    end
+end
+
+struct RecordingNLSSolver{ST <: NonlinearLeastSquaresSolver} <: AbstractSolver
+    inner::ST
+    output_lengths::Vector{Int}
+    param_lengths::Vector{Int}
+end
+
+function SparseIdentification.solve(prob::LeastSquaresProblem, x₀::AbstractVector,
+        solver::RecordingNLSSolver; p = nothing)
+    push!(solver.output_lengths, prob.output_length)
+    push!(solver.param_lengths, length(x₀))
+    return solve(prob, x₀, solver.inner; p)
+end
+
+@testset "Vector residual length and underdetermined trajectory rejection" begin
+    Δt = 0.01
+    R = [cos(Δt) sin(Δt); -sin(Δt) cos(Δt)]
+    x = [randn(2) for _ in 1:25]
+    y = [R * xⱼ for xⱼ in x]
+    method = HamiltonianSINDy(λ = 0.05, integrator_timestep = Δt, polyorder = 2)
+
+    rec = RecordingNLSSolver(NonlinearLeastSquaresSolver(), Int[], Int[])
+    result = identify(TrajectoryData(x, y, Δt), method; solver = rec)
+    a = parameters(result)
+
+    @test !isempty(rec.output_lengths)
+    @test all(==(length(x) * 2), rec.output_lengths)
+    @test first(rec.param_lengths) == 5
+    @test a[3]≈0.5 atol=1e-4
+    @test a[5]≈0.5 atol=1e-4
+    @test nterms(result) == 2
+
+    # First half of samples degenerate at one point, second half diverse: dropping samples
+    # leaves the system rank-deficient and fails recovery.
+    x_half = vcat([[1.0, 0.0] for _ in 1:30], [randn(2) for _ in 1:30])
+    y_half = [R * xⱼ for xⱼ in x_half]
+    res_half = identify(TrajectoryData(x_half, y_half, Δt), method)
+    a_half = parameters(res_half)
+    @test a_half[3]≈0.5 atol=1e-4
+    @test a_half[5]≈0.5 atol=1e-4
+    @test nterms(res_half) == 2
+
+    # Underdetermined trajectory: 1 sample pair gives m = 2 < n = 5 parameters.
+    x_under = [randn(2)]
+    y_under = [R * x_under[1]]
+    @test_throws r"^DimensionMismatch: .*m = 2 < n = 5" identify(
+        TrajectoryData(x_under, y_under, Δt),
+        HamiltonianSINDy(polyorder = 2, integrator_timestep = Δt))
 end
