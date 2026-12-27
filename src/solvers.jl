@@ -113,8 +113,10 @@ end
 Solve a nonlinear least-squares problem via `GeometricSolvers.LeastSquaresProblem`.
 
 When `options === nothing`, `GeometricSolvers.solve` selects `Options(eltype(x₀))` automatically,
-preserving `Float32` and `Float64` precision. When `check_convergence == true`, any return status
-other than `GeometricSolvers.SUCCESS` throws an `ErrorException` naming the status code,
+preserving `Float32` and `Float64` precision; for linear `solve(Θ, ẋ, solver)` calls, `Θ` and
+`ẋ` are also rescaled by exact powers of two before solving and rescaled back afterwards,
+whereas explicit `options` leave them unscaled. When `check_convergence == true`, any return
+status other than `GeometricSolvers.SUCCESS` throws an `ErrorException` naming the status code,
 iteration count, and final residual norm.
 
 Prefer [`JuliaLeastSquare`](@ref) or [`LinearLeastSquaresSolver`](@ref) wherever the model is
@@ -145,6 +147,7 @@ Solve `prob` starting from `x₀` with `solver`, returning the solution vector. 
 """
 function solve(prob::LeastSquaresProblem, x₀::AbstractVector,
         solver::NonlinearLeastSquaresSolver; p = nothing)
+    Base.require_one_based_indexing(x₀)
     x, status = solve(prob, x₀, solver.method, p; options = solver.options)
     if solver.check_convergence && status.code != SUCCESS
         error("NonlinearLeastSquaresSolver did not converge: " *

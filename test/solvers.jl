@@ -1145,4 +1145,8 @@ end
         @test_throws r"^ArgumentError: offset arrays are not supported" solve(A, Y_off, s)
         @test_throws r"^ArgumentError: offset arrays are not supported" solve(A_off, Y_off, s)
     end
+
+    prob_off = LeastSquaresProblem((r, x, _) -> (r .= x; r), 3)
+    @test_throws r"^ArgumentError: offset arrays are not supported" solve(
+        prob_off, ZeroBasedArray(zeros(3)), NonlinearLeastSquaresSolver())
 end

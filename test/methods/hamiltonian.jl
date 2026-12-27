@@ -265,8 +265,8 @@ end
     end
 end
 
-mutable struct RecordingNLSSolver <: AbstractSolver
-    inner::NonlinearLeastSquaresSolver
+struct RecordingNLSSolver{ST <: NonlinearLeastSquaresSolver} <: AbstractSolver
+    inner::ST
     output_lengths::Vector{Int}
     param_lengths::Vector{Int}
 end
