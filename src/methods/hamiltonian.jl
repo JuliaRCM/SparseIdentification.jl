@@ -51,12 +51,47 @@ function _validate_skew_matrix(
     B_f = (T_el <: AbstractFloat || T_el <: Complex{<:AbstractFloat}) ? B_mat :
           float.(B_mat)
     R = real(float(T_el))
-    skew_err = LinearAlgebra.norm(B_f + transpose(B_f))
-    scale = max(one(R), LinearAlgebra.norm(B_f))
-    tol = R(64) * eps(R) * scale
-    (isfinite(skew_err) && skew_err ≤ tol) || throw(ArgumentError(
-        "$label must be skew-symmetric (B + transpose(B) ≈ 0), got ‖B + Bᵀ‖ = $skew_err " *
-        "(tolerance $tol)"))
+    R_acc = R === Float16 ? Float32 : R
+    C_acc = eltype(B_f) <: Complex ? Complex{R_acc} : R_acc
+    m_abs = zero(R)
+    @inbounds for x in B_f
+        ax = max(abs(real(x)), abs(imag(x)))
+        ax > m_abs && (m_abs = ax)
+    end
+    if !iszero(m_abs)
+        s = m_abs > one(R) ? ldexp(one(R), exponent(m_abs)) : one(R)
+        s_acc = R_acc(s)
+        skew_sq = zero(R_acc)
+        norm_sq = zero(R_acc)
+        @inbounds for j in 1:n
+            bjj = C_acc(B_f[j, j]) / s_acc
+            norm_sq += abs2(bjj)
+            skew_sq += abs2(bjj + bjj)
+            for i in (j + 1):n
+                bij = C_acc(B_f[i, j]) / s_acc
+                bji = C_acc(B_f[j, i]) / s_acc
+                norm_sq += abs2(bij) + abs2(bji)
+                skew_sq += R_acc(2) * abs2(bij + bji)
+            end
+        end
+        skew_err = sqrt(skew_sq)
+        norm_B = sqrt(norm_sq)
+        scale = m_abs > one(R) ? norm_B : max(one(R_acc), norm_B)
+        tol = R_acc(64) * R_acc(eps(R)) * scale
+        if !(isfinite(skew_err) && skew_err ≤ tol)
+            err_disp = skew_err * s_acc
+            tol_disp = tol * s_acc
+            if isfinite(err_disp) && isfinite(tol_disp)
+                throw(ArgumentError(
+                    "$label must be skew-symmetric (B + transpose(B) ≈ 0), " *
+                    "got ‖B + Bᵀ‖ = $err_disp (tolerance $tol_disp)"))
+            end
+            throw(ArgumentError(
+                "$label must be skew-symmetric (B + transpose(B) ≈ 0), " *
+                "got relative ‖B + Bᵀ‖ / ‖B‖ = $(skew_err / scale) " *
+                "(tolerance $(R_acc(64) * R_acc(eps(R))))"))
+        end
+    end
     return B_mat
 end
 

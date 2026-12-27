@@ -1307,6 +1307,11 @@ end
             B_sc = s .* T[0 1; -1 0]
             @test ConstantStructure(B_sc).B == B_sc
         end
+        # Scale extremes near floatmax: valid skew passes while non-skew whose norm overflows fails.
+        fm = floatmax(T)
+        @test ConstantStructure(T[0 T(0.8)*fm; -T(0.8)*fm 0]) isa ConstantStructure{T}
+        @test_throws r"^ArgumentError: ConstantStructure must be skew-symmetric" ConstantStructure(
+            T[0 T(0.8)*fm; -T(0.7)*fm 0])
         # Near-skew matrix strictly inside tolerance passes; strictly outside tolerance fails.
         δ_ok = T(10) * eps(T)
         δ_bad = T(200) * eps(T)
@@ -1366,7 +1371,7 @@ end
         @test hf_can.v !== nothing && hf_can.f !== nothing
         @test hf_can.H(0.0, [2.0], [3.0], (a = [0.0, 0.0, 0.5, 0.0, 0.5],)) ≈ 6.5
 
-        # 6-argument canonical constructor remains backwards-compatible.
+        # 6-argument canonical constructor defaults to CanonicalSymplectic().
         hf_can6 = HamiltonianFunctions(
             hf_can.H, hf_can.v, hf_can.f, hf_can.ż, hf_can.d, hf_can.nparam)
         @test statedimension(hf_can6) == 2
@@ -1677,6 +1682,18 @@ end
         _, inv_rel_err = SparseIdentification.GeometricSolutions.compute_invariant_error(
             sol_cp.t, sol_cp.q, prob_cp.parameters, inv_cp.H)
         @test maximum(abs, inv_rel_err) < T(1e-4)
+
+        # ODEProblem honours custom `parameters = (a = ...)` consistently in v and H.
+        prob_cp_scaled = ODEProblem(res_cp, (zero(T), T(1.0)), T(0.01), z0_cp;
+            parameters = (a = T(2) .* parameters(res_cp),))
+        dz_orig = zeros(T, 4)
+        dz_scaled = zeros(T, 4)
+        prob_cp.functions.v(dz_orig, zero(T), z0_cp, prob_cp.parameters)
+        prob_cp_scaled.functions.v(dz_scaled, zero(T), z0_cp, prob_cp_scaled.parameters)
+        @test isapprox(dz_scaled, T(2) .* dz_orig; rtol = 16 * eps(T))
+        H_scaled = GeometricEquations.invariants(prob_cp_scaled).H(
+            zero(T), z0_cp, prob_cp_scaled.parameters)
+        @test isapprox(H_scaled, T(2) * H0_cp; rtol = 16 * eps(T))
 
         @test_throws r"^ArgumentError: HODEProblem requires a canonical HamiltonianSINDyResult" HODEProblem(
             res_cp, (zero(T), T(1.0)), T(0.01), z0_cp[1:2], z0_cp[3:4])

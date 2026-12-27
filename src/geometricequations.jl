@@ -57,8 +57,11 @@ function GeometricEquations.ODEProblem(result::HamiltonianSINDyResult, timespan,
         ics...; parameters = (a = result.coefficients,),
         invariants = (H = _hamiltonian_invariant(result.hamiltonian),),
         kwargs...)
+    coeffs = hasproperty(parameters, :a) && parameters.a isa AbstractVector ?
+             parameters.a : result.coefficients
     GeometricEquations.ODEProblem(
-        HamiltonianSINDyVectorField(result), timespan, timestep, ics...;
+        HamiltonianSINDyVectorField(coeffs, result.hamiltonian.ż),
+        timespan, timestep, ics...;
         parameters = parameters, invariants = invariants, kwargs...)
 end
 
