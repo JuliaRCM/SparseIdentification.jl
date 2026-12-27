@@ -70,6 +70,44 @@ end
         @test isequal(basis_functions(PolynomialBasis(p), z), Num.(hamiltonian_poly(z, p)))
         @test nterms(PolynomialBasis(p), 2) == binomial(2 + p - 1, p)
     end
+
+    # Pin exact monomials and ordering across degrees 1 to 3.
+    @test isequal(hamiltonian_poly(z, 1), [z[1], z[2]])
+    @test isequal(hamiltonian_poly(z, 2), [z[1]^2, z[1] * z[2], z[2]^2])
+    @test isequal(
+        hamiltonian_poly(z, 3), [z[1]^3, z[1]^2 * z[2], z[1] * z[2]^2, z[2]^3])
+end
+
+@testset "Basis precision preservation" begin
+    x64 = randn(2, 7)
+    basis = CompoundBasis(polyorder = 2, trigonometric = 1)
+    for T in (Float32, Float64)
+        Θ = evaluate(T.(x64), basis)
+        @test eltype(Θ) === T
+        @test size(Θ) == (7, 10)
+        @test all(isfinite, Θ)
+    end
+end
+
+@testset "Basis constructor validation" begin
+    @test_throws r"^ArgumentError: polynomial degree p must be ≥ 0, got -1$" PolynomialBasis(-1)
+    @test_throws r"^ArgumentError: polynomial degree p must be ≥ 0, got -1$" PolynomialBasis(
+        Int32(-1))
+    @test PolynomialBasis(Int32(2)) == PolynomialBasis(2)
+    @test nterms(PolynomialBasis(0), 2) == 1
+
+    @test_throws r"^ArgumentError: trigonometric order n must be ≥ 0, got -1$" TrigonometricBasis(-1)
+    @test_throws r"^ArgumentError: trigonometric order n must be ≥ 0, got -1$" TrigonometricBasis(
+        -1, Differences(1:2))
+    @test nterms(TrigonometricBasis(0), 2) == 0
+
+    @test_throws r"^ArgumentError: polyorder must be ≥ 0, got -1$" CompoundBasis(polyorder = -1)
+    @test_throws r"^ArgumentError: trigonometric must be ≥ 0, got -1$" CompoundBasis(trigonometric = -1)
+    @test nterms(CompoundBasis(polyorder = 0, trigonometric = 0), 2) == 1
+
+    z = Symbolics.variables(:z, 1:2)
+    @test_throws r"^ArgumentError: polynomial order must be ≥ 0, got -1$" hamiltonian_poly(
+        z, -1)
 end
 
 @testset "calculate_nparams" begin

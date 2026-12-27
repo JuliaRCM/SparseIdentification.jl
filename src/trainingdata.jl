@@ -82,7 +82,8 @@ struct TrajectoryData{XT, YT, TT <: Number} <: IdentificationProblem
 
     function TrajectoryData(x::XT, y::YT, Δt::TT) where {XT, YT, TT <: Number}
         _check_matching_shapes(x, y, "x", "y")
-        Δt > 0 || throw(ArgumentError("time step Δt must be positive, got $Δt"))
+        (isfinite(Δt) && Δt > 0) ||
+            throw(ArgumentError("time step Δt must be finite and positive, got $Δt"))
         new{XT, YT, TT}(x, y, Δt)
     end
 end
@@ -90,15 +91,26 @@ end
 function _check_matching_shapes(a::AbstractMatrix, b::AbstractMatrix, na, nb)
     size(a) == size(b) ||
         throw(DimensionMismatch("$na has size $(size(a)) but $nb has size $(size(b))"))
+    size(a, 2) > 0 ||
+        throw(ArgumentError("$na and $nb must contain at least one snapshot, got 0 columns"))
+    size(a, 1) > 0 ||
+        throw(ArgumentError("$na and $nb must have positive state dimension, got 0 rows"))
 end
 
 function _check_matching_shapes(a::AbstractVector{<:AbstractVector},
         b::AbstractVector{<:AbstractVector}, na, nb)
     length(a) == length(b) ||
         throw(DimensionMismatch("$na has $(length(a)) snapshots but $nb has $(length(b))"))
+    isempty(a) &&
+        throw(ArgumentError("$na and $nb must contain at least one snapshot, got 0"))
+    d = length(first(a))
+    d > 0 ||
+        throw(ArgumentError("$na and $nb must have positive state dimension, got 0"))
     for (j, (aⱼ, bⱼ)) in enumerate(zip(a, b))
         length(aⱼ) == length(bⱼ) || throw(DimensionMismatch(
             "$na[$j] has length $(length(aⱼ)) but $nb[$j] has length $(length(bⱼ))"))
+        length(aⱼ) == d || throw(DimensionMismatch(
+            "$na[$j] has length $(length(aⱼ)), expected $d to match $na[1]"))
     end
 end
 

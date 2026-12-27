@@ -9,7 +9,29 @@ every method in this package that fits a fixed library of candidate functions.
 """
 struct JuliaLeastSquare <: AbstractSolver end
 
-solve(Θ::AbstractMatrix, ẋ, ::JuliaLeastSquare) = Θ \ ẋ
+function _concretize(x::AbstractArray, fallback)
+    isconcretetype(eltype(x)) && return x
+    T = _element_type(x)
+    if T === Union{}
+        return isconcretetype(fallback) ? convert(AbstractArray{fallback}, x) : x
+    end
+    isconcretetype(T) || return x
+    return convert(AbstractArray{T}, x)
+end
+
+_concretize(x, fallback) = x
+
+function solve(Θ::AbstractMatrix, ẋ, ::JuliaLeastSquare)
+    isconcretetype(eltype(Θ)) &&
+        (!(ẋ isa AbstractArray) || isconcretetype(eltype(ẋ))) &&
+        return Θ \ ẋ
+    T_fb = promote_type(
+        _element_type(Θ), ẋ isa AbstractArray ? _element_type(ẋ) : eltype(ẋ))
+    fallback = isconcretetype(T_fb) ? float(T_fb) : (T_fb === Union{} ? Float64 : T_fb)
+    Θc = _concretize(Θ, fallback)
+    ẋc = _concretize(ẋ, fallback)
+    return Θc \ ẋc
+end
 
 """
     OptimizerSolver(; algorithm = BFGS(), linesearch = Backtracking())
@@ -42,9 +64,15 @@ function minimize(loss, x₀::AbstractVector, solver::OptimizerSolver)
     return x
 end
 
+function _promoted_float_type(a, b)
+    T = promote_type(_element_type(a), _element_type(b))
+    return T === Union{} ? Float64 : float(T)
+end
+
 function solve(Θ::AbstractMatrix, ẋ::AbstractVector, solver::OptimizerSolver)
+    T = _promoted_float_type(Θ, ẋ)
     loss(x) = sum(abs2, ẋ .- Θ * x)
-    minimize(loss, zeros(size(Θ, 2)), solver)
+    minimize(loss, zeros(T, size(Θ, 2)), solver)
 end
 
 # The optimizer works on a vector, so a matrix right-hand side is solved column by column. Each

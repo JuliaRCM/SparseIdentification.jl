@@ -132,6 +132,13 @@ function TrajectoryData(solution::GeometricSolutions.GeometricSolution)
         throw(ArgumentError("need at least two stored states to form a trajectory pair"))
 
     ts = [solution.t[n] for n in idx]
+    steps = diff(ts)
+    Δt = first(steps)
+    atol = 4 * eps(float(maximum(abs, ts)))
+    all(s -> isapprox(s, Δt; atol = atol, rtol = √eps(float(typeof(s)))), steps) ||
+        throw(ArgumentError(
+            "solution times must be uniformly spaced, but `diff(t)` runs from " *
+            "$(minimum(steps)) to $(maximum(steps))"))
 
     # For a partitioned (Hamiltonian) solution the state is z = (q, p), not q alone — taking only
     # the positions would hand a Hamiltonian method half a phase space.
@@ -141,5 +148,5 @@ function TrajectoryData(solution::GeometricSolutions.GeometricSolution)
         [collect(solution.q[n]) for n in idx]
     end
 
-    TrajectoryData(zs[1:(end - 1)], zs[2:end], ts[2] - ts[1])
+    TrajectoryData(zs[1:(end - 1)], zs[2:end], Δt)
 end
