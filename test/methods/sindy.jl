@@ -1,3 +1,5 @@
+using GeometricSolvers: QRFactorization, SVDFactorization
+using LinearAlgebra
 using Random
 using SparseIdentification
 using Test
@@ -259,5 +261,351 @@ end
         @test Ξ_zero isa Matrix{T}
         @test size(Ξ_zero) == (2, 1)
         @test all(iszero, Ξ_zero)
+    end
+end
+
+@testset "SINDy normalize_columns, γ validation, and accessors" begin
+    basis = CompoundBasis(polyorder = 2)
+    m_def = SINDy(basis)
+    @test m_def.normalize_columns === false
+    @test SparseIdentification.normalize_columns(m_def) === false
+    @test m_def.γ === zero(m_def.λ)
+    @test SparseIdentification.ridge_penalty(m_def) === zero(m_def.λ)
+
+    for T in (Float32, Float64)
+        for bad_γ in (-T(0.1), T(NaN), T(Inf), -T(Inf))
+            @test_throws r"^ArgumentError: ridge penalty γ must be finite and ≥ 0, got " SINDy(
+                basis; λ = T(0.05), γ = bad_γ)
+        end
+
+        for good_γ in (zero(T), -zero(T), nextfloat(zero(T)), floatmin(T), eps(T), one(T),
+            floatmax(T))
+            m = SINDy(basis; λ = T(0.05), γ = good_γ, normalize_columns = true)
+            @test m.γ === good_γ
+            @test SparseIdentification.ridge_penalty(m) === good_γ
+            @test SparseIdentification.normalize_columns(m) === true
+        end
+
+        # Type promotion across λ and γ.
+        m_int = SINDy(basis; λ = T(0.05), γ = 0)
+        @test typeof(m_int.λ) === T
+        @test typeof(m_int.γ) === T
+    end
+
+    m_mix = SINDy(basis; λ = 0.05f0, γ = 0.1)
+    @test typeof(m_mix.λ) === Float64
+    @test typeof(m_mix.γ) === Float64
+end
+
+@testset "SINDy column normalisation, zero columns, and multi-scale rescue" begin
+    rng = MersenneTwister(3001)
+    N = 300
+    u64 = randn(rng, N)
+    v64 = randn(rng, N)
+    w64 = randn(rng, N)
+    basis = CompoundBasis(polyorder = 1)
+
+    # Zero column alongside nonzero columns in Float32, Float64, and ComplexF64.
+    for T in (Float32, Float64, ComplexF64)
+        c1 = T <: Complex ? ComplexF64.(u64, v64) : T.(u64)
+        c2 = zeros(T, N)
+        c3 = T <: Complex ? ComplexF64.(w64, -u64) : T.(w64)
+        Θ_z = hcat(c1, c2, c3)
+        a_true = T <: Complex ? ComplexF64[1.5 - 0.5im, 0.0, -2.0 + 0.7im] :
+                 T[1.5, 0.0, -2.0]
+        ẋ_z = reshape(Θ_z * a_true, 1, N)
+
+        for solver in (JuliaLeastSquare(),
+            LinearLeastSquaresSolver(; linsolve = QRFactorization()),
+            LinearLeastSquaresSolver(; linsolve = SVDFactorization()))
+            Ξ_z = SparseIdentification.sparsify(
+                SINDy(basis; λ = real(T)(0.05), normalize_columns = true),
+                Θ_z, ẋ_z, solver)
+            @test eltype(Ξ_z) === T
+            @test all(isfinite, Ξ_z)
+            @test Ξ_z[2, 1] === zero(T)
+            @test Ξ_z[:, 1] ≈ a_true rtol=(64 * eps(real(T)) * (1 + cond(hcat(c1, c3))))
+        end
+
+        # All-zero library returns exact zeros without NaN/Inf.
+        Ξ_allzero = SparseIdentification.sparsify(
+            SINDy(basis; λ = real(T)(0.05), normalize_columns = true),
+            zeros(T, N, 3), ẋ_z, JuliaLeastSquare())
+        @test eltype(Ξ_allzero) === T
+        @test all(iszero, Ξ_allzero)
+    end
+
+    # Multi-scale rescue: features scaled by 10^±11 (raw coefficients spanning 10^22 > 10^20).
+    for T in (Float32, Float64)
+        s_big = T(1e11)
+        s_small = T(1e-11)
+        x_ms = vcat(transpose(s_big .* T.(u64)), transpose(s_small .* T.(v64)))
+        c_small = T(2.5e-11)
+        c_big = T(-1.8e11)
+        A_ms = T[c_small c_big; -T(1.5e-11) T(3.2e11)]
+        ẋ_ms = A_ms * x_ms
+        data_ms = SINDyData(x_ms, ẋ_ms)
+
+        for solver in (JuliaLeastSquare(),
+            LinearLeastSquaresSolver(; linsolve = QRFactorization()),
+            LinearLeastSquaresSolver(; linsolve = SVDFactorization()))
+            # Without normalisation, the tiny coefficient 2.5e-11 < λ = 0.05 is deleted.
+            res_raw = identify(
+                data_ms, SINDy(basis; λ = T(0.05), normalize_columns = false); solver)
+            Ξ_raw = parameters(res_raw)
+            @test Ξ_raw[2, 1] == zero(T)
+            @test Ξ_raw[2, 2] == zero(T)
+
+            # With normalisation, both coefficients are recovered accurately and un-rescaled.
+            res_norm = identify(
+                data_ms, SINDy(basis; λ = T(0.05), normalize_columns = true); solver)
+            Ξ_norm = parameters(res_norm)
+            @test eltype(Ξ_norm) === T
+            @test all(iszero, Ξ_norm[1, :])
+            rtol = T === Float32 ? 1.0f-4 : 1e-10
+            @test isapprox(Ξ_norm[2:3, :], transpose(A_ms); rtol)
+            @test nterms(res_norm) == 4
+        end
+
+        # Overflow-safe norm test: column entries near sqrt(floatmax(T)) * 10^6.
+        s_ovf = T === Float32 ? Float32(1e25) : Float64(1e180)
+        Θ_ovf = hcat(s_ovf .* T.(u64), T.(v64))
+        c_ovf = T[T(2.0) / s_ovf, T(-3.0)]
+        ẋ_ovf = reshape(Θ_ovf * c_ovf, 1, N)
+        Ξ_ovf = SparseIdentification.sparsify(
+            SINDy(basis; λ = T(0.05), normalize_columns = true),
+            Θ_ovf, ẋ_ovf, JuliaLeastSquare())
+        @test eltype(Ξ_ovf) === T
+        @test all(isfinite, Ξ_ovf)
+        @test isapprox(Ξ_ovf[:, 1], c_ovf; rtol = T === Float32 ? 1.0f-4 : 1e-10)
+    end
+
+    # ComplexF32 precision preservation with normalize_columns = true.
+    xc32 = ComplexF32.(randn(rng, 2, 200), randn(rng, 2, 200))
+    Ac32 = ComplexF32[0.2f0+1.2f0im -0.5f0+0.3f0im; 0.4f0-0.8f0im -0.1f0+0.9f0im]
+    res_c32 = identify(SINDyData(xc32, Ac32 * xc32),
+        SINDy(CompoundBasis(polyorder = 2); λ = 0.05f0, normalize_columns = true))
+    @test eltype(parameters(res_c32)) === ComplexF32
+    @test parameters(res_c32)[2:3, :] ≈ transpose(Ac32) atol=1.0f-4
+end
+
+@testset "SINDy STRidge l2 regularisation" begin
+    rng = MersenneTwister(3002)
+    A64 = [-0.2 1.8; -1.5 -0.3]
+    x64 = randn(rng, 2, 120)
+    basis = CompoundBasis(polyorder = 2)
+
+    # Exact ridge identity with nloops = 0 across precisions and solvers (MU9, MU10).
+    for T in (Float32, Float64, ComplexF32, ComplexF64)
+        R = real(T)
+        x = T <: Complex ? Complex{R}.(x64, 0.5 .* randn(rng, 2, 120)) : T.(x64)
+        A = T <: Complex ? Complex{R}.(A64, [-0.4 0.7; 0.3 -0.5]) : T.(A64)
+        ẋ = A * x
+        Θ = evaluate(x, basis)
+        data = SINDyData(x, ẋ)
+        rtol = 64 * eps(R) * (1 + cond(Θ))
+
+        for γ in (R(0.25), R(4.0))
+            Ξ_exact = (Θ' * Θ + γ * I) \ (Θ' * transpose(ẋ))
+            Ξ_unreg = parameters(identify(data, SINDy(basis; λ = zero(R), nloops = 0)))
+
+            for solver in (JuliaLeastSquare(),
+                LinearLeastSquaresSolver(; linsolve = QRFactorization()),
+                LinearLeastSquaresSolver(; linsolve = SVDFactorization()))
+                res = identify(data, SINDy(basis; λ = R(0.05), nloops = 0, γ = γ); solver)
+                Ξ = parameters(res)
+                @test eltype(Ξ) === T
+                @test isapprox(Ξ, Ξ_exact; rtol)
+                @test !(Ξ ≈ Ξ_unreg)
+            end
+        end
+
+        # γ = 0 matches unregularised STLSQ identically.
+        res0 = identify(data, SINDy(basis; λ = R(0.05), γ = zero(R)))
+        res_def = identify(data, SINDy(basis; λ = R(0.05)))
+        @test parameters(res0) == parameters(res_def)
+
+        # STRidge with nloops > 0 recovers exact sparse support.
+        res_sp = identify(data, SINDy(basis; λ = R(0.05), nloops = 10, γ = R(1e-3)))
+        Ξ_sp = parameters(res_sp)
+        @test eltype(Ξ_sp) === T
+        @test nterms(res_sp) == 4
+        @test all(iszero, Ξ_sp[1, :])
+        @test all(iszero, Ξ_sp[4:end, :])
+
+        # Combined normalize_columns = true and γ > 0 matches exact normalised ridge solution.
+        res_nc = identify(data,
+            SINDy(basis; λ = R(0.05), nloops = 0, normalize_columns = true, γ = R(4.0)))
+        Ξ_nc = parameters(res_nc)
+        @test eltype(Ξ_nc) === T
+        s = [norm(view(Θ, :, k)) for k in axes(Θ, 2)]
+        Θ_n = Θ ./ transpose(s)
+        Ξ_nc_ref = ((Θ_n' * Θ_n + R(4.0) * I) \ (Θ_n' * transpose(ẋ))) ./ s
+        @test isapprox(Ξ_nc, Ξ_nc_ref; rtol = 64 * eps(R) * (1 + cond(Θ_n)))
+    end
+
+    # Rank-deficient collinear library: γ > 0 stabilises weights monotonically.
+    u64 = randn(rng, 100)
+    v64 = randn(rng, 100)
+    for T in (Float32, Float64, ComplexF64)
+        R = real(T)
+        u = T <: Complex ? ComplexF64.(u64, v64) : T.(u64)
+        v = T <: Complex ? ComplexF64.(v64, -u64) : T.(v64)
+        Θ_col = hcat(u, u, v)
+        ẋ_col = reshape(T(2.0) .* u .- T(1.5) .* v, 1, length(u))
+        Ξ_small = SparseIdentification.sparsify(
+            SINDy(basis; λ = zero(R), nloops = 0, γ = R(0.1)),
+            Θ_col, ẋ_col, LinearLeastSquaresSolver(; linsolve = QRFactorization()))
+        Ξ_large = SparseIdentification.sparsify(
+            SINDy(basis; λ = zero(R), nloops = 0, γ = R(10.0)),
+            Θ_col, ẋ_col, LinearLeastSquaresSolver(; linsolve = QRFactorization()))
+        @test eltype(Ξ_small) === T
+        @test eltype(Ξ_large) === T
+        @test all(isfinite, Ξ_small)
+        @test all(isfinite, Ξ_large)
+        @test isapprox(Ξ_small[1, 1], Ξ_small[2, 1]; rtol = 64 * eps(R))
+        @test norm(Ξ_large) < norm(Ξ_small)
+    end
+end
+
+@testset "SINDy with LinearConstraints" begin
+    rng = MersenneTwister(3003)
+    x64 = randn(rng, 2, 200)
+    A64 = [-0.2 1.8; -1.8 -0.2]
+    basis = CompoundBasis(polyorder = 2) # 6 terms: [1, x₁, x₂, x₁², x₁x₂, x₂²]
+
+    for T in (Float32, Float64, ComplexF64)
+        R = real(T)
+        x = T <: Complex ? ComplexF64.(x64, 0.5 .* randn(rng, 2, 200)) : T.(x64)
+        A = T <: Complex ? ComplexF64[-0.2+0.4im 1.8-0.3im; -1.8+0.3im -0.2+0.4im] : T.(A64)
+        ẋ = A * x
+        data = SINDyData(x, ẋ)
+        Θ = evaluate(x, basis)
+        n = size(Θ, 2)
+        tol = 64 * eps(R)
+
+        for solver in (JuliaLeastSquare(),
+            LinearLeastSquaresSolver(; linsolve = QRFactorization()),
+            LinearLeastSquaresSolver(; linsolve = SVDFactorization()))
+            # Single LinearConstraints applied to all components (`exclude` preserves Float32).
+            c_exc = exclude(n, 1, 4, 5, 6)
+            res_exc = identify(data, SINDy(basis; λ = R(0.05)); solver, constraints = c_exc)
+            Ξ_exc = parameters(res_exc)
+            @test eltype(Ξ_exc) === T
+            @test all(iszero, Ξ_exc[[1, 4, 5, 6], :])
+            @test isapprox(Ξ_exc[2:3, :], transpose(A); atol = R === Float32 ? 1.0f-4 :
+                                                               1e-10)
+
+            # Below-threshold `fixed` protection (0 < |v| < λ): protected while spurious terms drop (MU15).
+            v_small = T <: Complex ? ComplexF64(0.01, -0.005) : T(0.01)
+            c_prot = fixed(n, 1 => v_small)
+            ẋ_noisy = ẋ .+
+                      T(1e-3) .* (T <: Complex ? ComplexF64.(randn(rng, 2, 200)) :
+                       T.(randn(rng, 2, 200)))
+            res_prot = identify(
+                SINDyData(x, ẋ_noisy), SINDy(basis; λ = R(0.05), nloops = 5);
+                solver, constraints = c_prot)
+            Ξ_prot = parameters(res_prot)
+            @test eltype(Ξ_prot) === T
+            @test isapprox(Ξ_prot[1, 1], v_small; rtol = tol)
+            @test isapprox(Ξ_prot[1, 2], v_small; rtol = tol)
+            @test all(iszero, Ξ_prot[4:6, :])
+
+            # Per-component Vector{Union{Nothing, LinearConstraints}} with exchange symmetry a₂ - a₃ = 0.
+            C_sym = zeros(T, 1, n)
+            C_sym[1, 2] = one(T)
+            C_sym[1, 3] = -one(T)
+            c_sym = LinearConstraints(C_sym, T[zero(T)])
+            res_vec = identify(data, SINDy(basis; λ = R(0.05));
+                solver, constraints = Union{Nothing, LinearConstraints}[c_sym, nothing])
+            Ξ_vec = parameters(res_vec)
+            @test eltype(Ξ_vec) === T
+            @test isapprox(Ξ_vec[2, 1], Ξ_vec[3, 1]; atol = tol * (1 + norm(Ξ_vec[:, 1])))
+            @test isapprox(Ξ_vec[2:3, 2], A[2, :]; atol = R === Float32 ? 1.0f-4 : 1e-10)
+
+            # Exact KKT optimum on constrained linear STRidge (nloops = 0, γ = 4.0).
+            C_kkt = T[1 0 -1 0 0 0; 0 1 0 1 0 0]
+            d_kkt = T[T(0.75), T(-0.5)]
+            c_kkt = LinearConstraints(C_kkt, d_kkt)
+            γ_kkt = R(4.0)
+            res_kkt = identify(data, SINDy(basis; λ = R(0.05), nloops = 0, γ = γ_kkt);
+                solver, constraints = c_kkt)
+            Ξ_kkt = parameters(res_kkt)
+            @test eltype(Ξ_kkt) === T
+            _, Z_kkt = SparseIdentification._nullspace_parametrization(C_kkt, d_kkt)
+            for j in 1:2
+                @test isapprox(C_kkt * Ξ_kkt[:, j], d_kkt; rtol = tol * (1 + norm(d_kkt)))
+                grad_j = Θ' * (Θ * Ξ_kkt[:, j] - ẋ[j, :]) + γ_kkt * Ξ_kkt[:, j]
+                @test norm(Z_kkt' * grad_j) ≤ 128 * eps(R) * (1 + norm(grad_j))
+            end
+
+            # Combined normalize_columns = true + LinearConstraints + γ > 0 on non-unit-norm columns (MU16).
+            x_sc = vcat(T(5.0) .* x[1:1, :], T(0.2) .* x[2:2, :])
+            data_sc = SINDyData(x_sc, A * x_sc)
+            C_comb = T[0 1 2 0 0 0; 0 0 0 1 0 -1]
+            d_comb = T[T(1.5), T(0.25)]
+            c_comb = LinearConstraints(C_comb, d_comb)
+            res_comb = identify(data_sc,
+                SINDy(basis; λ = R(0.05), nloops = 5, normalize_columns = true, γ = R(0.5));
+                solver, constraints = c_comb)
+            Ξ_comb = parameters(res_comb)
+            @test eltype(Ξ_comb) === T
+            for j in 1:2
+                @test isapprox(C_comb * Ξ_comb[:, j], d_comb;
+                    atol = tol * (1 + norm(d_comb)) * (1 + norm(Ξ_comb[:, j])))
+            end
+
+            # Fully constrained (rank(C) == n) returns exact unique feasible vector.
+            vals_full = [T(0.1 * k) for k in 1:n]
+            c_full = fixed(n, (k => vals_full[k] for k in 1:n)...)
+            res_full = identify(data, SINDy(basis; λ = R(0.05), nloops = 3);
+                solver, constraints = c_full)
+            Ξ_full = parameters(res_full)
+            @test eltype(Ξ_full) === T
+            @test isapprox(Ξ_full[:, 1], vals_full; rtol = tol)
+            @test isapprox(Ξ_full[:, 2], vals_full; rtol = tol)
+
+            # Empty 0 × n constraint matches unconstrained result.
+            c_empty = LinearConstraints(Matrix{T}(undef, 0, n), T[])
+            res_empty = identify(data, SINDy(basis; λ = R(0.05)); solver,
+                constraints = c_empty)
+            res_uncon = identify(data, SINDy(basis; λ = R(0.05)); solver)
+            @test parameters(res_empty) == parameters(res_uncon)
+        end
+
+        # Error handling: wrong column count, wrong vector length, inconsistent constraints (MU14).
+        @test_throws r"^DimensionMismatch: LinearConstraints has 5 columns, expected 6$" identify(
+            data, SINDy(basis; λ = R(0.05)); constraints = exclude(n - 1, 1))
+        @test_throws r"^DimensionMismatch: constraints vector has length 3, expected 2$" identify(
+            data, SINDy(basis; λ = R(0.05));
+            constraints = Union{Nothing, LinearConstraints}[nothing, nothing, nothing])
+        @test_throws r"^ArgumentError: constraints must be nothing, a LinearConstraints" identify(
+            data, SINDy(basis; λ = R(0.05)); constraints = :bad)
+        @test_throws r"^ArgumentError: .*inconsistent" identify(
+            data, SINDy(basis; λ = R(0.05));
+            constraints = LinearConstraints(T[1 0 0 0 0 0; 1 0 0 0 0 0], T[1, 2]))
+    end
+
+    # Multi-scale normalize_columns = true + fixed across 15 orders of magnitude (row equilibration).
+    x_ms2 = vcat(transpose(1e8 .* randn(rng, 200)), transpose(1e-7 .* randn(rng, 200)))
+    A_ms2 = [5e-8 -3e7; 5e-8 -3e7]
+    ẋ_ms2 = A_ms2 * x_ms2
+    c_ms2 = fixed(3, 2 => 5e-8, 3 => -3e7)
+    res_ms2 = identify(SINDyData(x_ms2, ẋ_ms2),
+        SINDy(CompoundBasis(polyorder = 1); λ = 0.05, normalize_columns = true);
+        constraints = c_ms2)
+    Ξ_ms2 = parameters(res_ms2)
+    @test isapprox(Ξ_ms2[2, 1], 5e-8; rtol = 64 * eps(Float64))
+    @test isapprox(Ξ_ms2[3, 1], -3e7; rtol = 64 * eps(Float64))
+
+    # Non-concrete Matrix{Real} snapshots with normalize_columns, γ > 0, and constraints.
+    for T in (Float32, Float64)
+        xr = [Vector{Real}(T.(x64[:, j])) for j in axes(x64, 2)]
+        dxr = [Vector{Real}(T.((A64 * x64)[:, j])) for j in axes(x64, 2)]
+        res_nc = identify(SINDyData(xr, dxr),
+            SINDy(basis; λ = T(0.05), normalize_columns = true, γ = T(1e-3));
+            constraints = exclude(6, 1, 4, 5, 6))
+        @test eltype(parameters(res_nc)) === T
+        @test all(iszero, parameters(res_nc)[[1, 4, 5, 6], :])
     end
 end

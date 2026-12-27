@@ -1,8 +1,11 @@
 
 """
-    HamiltonianSINDy(; λ, polyorder, trigonometric, integrator_timestep, nloops, picard_iterations)
+    HamiltonianSINDy(basis; λ = 0.05, integrator_timestep = 0.01, nloops = 10,
+                     picard_iterations = 4, normalize_columns = false, γ = zero(λ))
+    HamiltonianSINDy(; polyorder = 3, trigonometric = 0, kwargs...)
 
-Sparse identification of a *Hamiltonian* system (Khan 2023).
+Sparse identification of a *Hamiltonian* system (Khan 2023) with optional column normalisation
+and STRidge ℓ² regularisation.
 
 A scalar Hamiltonian is parametrised over a library of candidate functions,
 `H(z; a) = Σₖ aₖ φₖ(z)`, and the vector field is obtained as `ż = J ∇H(z)`. The identified dynamics
@@ -10,9 +13,13 @@ is therefore Hamiltonian **by construction** rather than by penalty: every candi
 considers is a symplectic gradient field, whatever the coefficients happen to be.
 
 The coefficients are fitted by matching the flow map — minimising `Σⱼ ‖Φ_Δt(zⱼ; a) − zⱼ₊₁‖²` where
-`Φ_Δt` is an implicit-midpoint step. This is nonlinear in `a` and needs an optimiser.
+`Φ_Δt` is an implicit-midpoint step. When `normalize_columns = true`, coefficients are scaled by
+the Euclidean norms of the symplectic-gradient columns `[J∇φₖ(z₁); …; J∇φₖ(zₙ)]` during
+regression and thresholding, then un-rescaled back to physical coordinates. When `γ > 0`, the
+nonlinear residual is augmented with `√γ` times the active free parameters.
 
-Apply it to a [`TrajectoryData`](@ref) problem with [`identify`](@ref). The states of a
+Apply it to a [`TrajectoryData`](@ref) problem with [`identify`](@ref), optionally passing
+structural equality constraints via `constraints::LinearConstraints`. The states of a
 `TrajectoryData` are taken to be canonical `(q, p)`, in that order, and its `Δt` must be
 `integrator_timestep` to `√eps`; any other step raises an `ArgumentError`.
 
@@ -40,22 +47,30 @@ struct HamiltonianSINDy{T, BT <: AbstractBasis} <: SparsificationMethod
     nloops::Int
     picard_iterations::Int
 
+    normalize_columns::Bool
+    γ::T
+
     function HamiltonianSINDy(basis::BT;
-            λ::T = DEFAULT_LAMBDA,
-            integrator_timestep::T = DEFAULT_INTEGRATOR_TIMESTEP,
+            λ = DEFAULT_LAMBDA,
+            integrator_timestep = DEFAULT_INTEGRATOR_TIMESTEP,
             nloops::Int = DEFAULT_NLOOPS,
-            picard_iterations::Int = DEFAULT_PICARD_ITERATIONS) where {
-            T, BT <: AbstractBasis}
+            picard_iterations::Int = DEFAULT_PICARD_ITERATIONS,
+            normalize_columns::Bool = false,
+            γ = zero(λ)) where {BT <: AbstractBasis}
         (isfinite(λ) && λ ≥ 0) ||
             throw(ArgumentError("sparsity threshold λ must be finite and ≥ 0, got $λ"))
         (isfinite(integrator_timestep) && integrator_timestep > 0) ||
             throw(ArgumentError(
                 "integrator_timestep must be finite and > 0, got $integrator_timestep"))
+        (isfinite(γ) && γ ≥ 0) ||
+            throw(ArgumentError("ridge penalty γ must be finite and ≥ 0, got $γ"))
         nloops ≥ 0 ||
             throw(ArgumentError("nloops must be ≥ 0, got $nloops"))
         picard_iterations ≥ 0 ||
             throw(ArgumentError("picard_iterations must be ≥ 0, got $picard_iterations"))
-        new{T, BT}(basis, λ, integrator_timestep, nloops, picard_iterations)
+        T = promote_type(typeof(λ), typeof(integrator_timestep), typeof(γ))
+        new{T, BT}(basis, convert(T, λ), convert(T, integrator_timestep), nloops,
+            picard_iterations, normalize_columns, convert(T, γ))
     end
 end
 
@@ -135,28 +150,155 @@ function _states_eltype(xs)
     return mapreduce(_element_type, promote_type, xs; init = Union{})
 end
 
-"""
-    sparsify(method::HamiltonianSINDy, hfuns, problem::TrajectoryData, solver; verbose = false)
+function _validate_hamiltonian_constraints(constraints, nparam::Int)
+    constraints === nothing && return nothing
+    constraints isa LinearConstraints || throw(ArgumentError(
+        "constraints must be nothing or a LinearConstraints, got $(typeof(constraints))"))
+    size(constraints.C, 2) == nparam || throw(DimensionMismatch(
+        "LinearConstraints has $(size(constraints.C, 2)) columns, expected $nparam"))
+    return constraints
+end
 
-Sequentially thresholded regression of the Hamiltonian coefficients against the flow map.
+function _solve_hamiltonian_pass(
+        active::BitVector, C_eff::Union{Nothing, Matrix{T}},
+        d_eff::Union{Nothing, Vector{T}}, s_eff::Union{Nothing, Vector{R}},
+        γ_T::R, m::Int, nparam::Int, state_norm::R, flow_residual!, solver,
+        ::Type{T}) where {T, R}
+    if C_eff === nothing || size(C_eff, 1) == 0
+        n_free = count(active)
+        n_free == 0 && return zeros(T, nparam)
+        out_len = iszero(γ_T) ? m : m + n_free
+        sγ = iszero(γ_T) ? zero(R) : sqrt(γ_T)
+
+        function unconstrained_residual!(r, w, _)
+            ET = eltype(w)
+            a_phys = zeros(ET, nparam)
+            idx = 0
+            if s_eff === nothing
+                for k in 1:nparam
+                    if active[k]
+                        idx += 1
+                        a_phys[k] = w[idx]
+                    end
+                end
+            else
+                for k in 1:nparam
+                    if active[k]
+                        idx += 1
+                        a_phys[k] = w[idx] / s_eff[k]
+                    end
+                end
+            end
+            flow_residual!(r, a_phys)
+            if !iszero(γ_T)
+                for i in 1:n_free
+                    r[m + i] = sγ * w[i]
+                end
+            end
+            return r
+        end
+
+        w_sol = solve(
+            LeastSquaresProblem(unconstrained_residual!, out_len), zeros(T, n_free), solver)
+        ã = zeros(T, nparam)
+        ã[active] .= w_sol
+        return ã
+    end
+
+    a_p_sub, Z_sub = _nullspace_parametrization(view(C_eff, :, active), d_eff)
+    n_free = size(Z_sub, 2)
+    if n_free == 0
+        ã = zeros(T, nparam)
+        ã[active] .= a_p_sub
+        return ã
+    end
+
+    out_len = iszero(γ_T) ? m : m + n_free
+    sγ = iszero(γ_T) ? zero(R) : sqrt(γ_T)
+
+    function constrained_residual!(r, w, _)
+        ET = eltype(w)
+        ã_sub = a_p_sub .+ Z_sub * w
+        a_phys = zeros(ET, nparam)
+        idx = 0
+        if s_eff === nothing
+            for k in 1:nparam
+                if active[k]
+                    idx += 1
+                    a_phys[k] = ã_sub[idx]
+                end
+            end
+        else
+            for k in 1:nparam
+                if active[k]
+                    idx += 1
+                    a_phys[k] = ã_sub[idx] / s_eff[k]
+                end
+            end
+        end
+        flow_residual!(r, a_phys)
+        if !iszero(γ_T)
+            for i in 1:n_free
+                r[m + i] = sγ * w[i]
+            end
+        end
+        return r
+    end
+
+    # When `a_p` already matches the flow map to the floating-point cancellation floor of `x̃ - x₁`
+    # and `w = 0` achieves zero ridge penalty, `w = 0` is already optimal; invoking a relative-
+    # tolerance nonlinear solver from a round-off-floor residual would stall without reducing it.
+    if out_len ≥ n_free
+        r0 = Vector{T}(undef, out_len)
+        constrained_residual!(r0, zeros(T, n_free), nothing)
+        if LinearAlgebra.norm(r0) ≤ 8 * eps(R) * state_norm
+            ã = zeros(T, nparam)
+            ã[active] .= a_p_sub
+            return ã
+        end
+    end
+
+    w_sol = solve(
+        LeastSquaresProblem(constrained_residual!, out_len), zeros(T, n_free), solver)
+    ã = zeros(T, nparam)
+    ã[active] .= a_p_sub .+ Z_sub * w_sol
+    return ã
+end
+
+"""
+    sparsify(method::HamiltonianSINDy, hfuns, problem::TrajectoryData, solver;
+             verbose = false, constraints = nothing)
+
+Sequentially thresholded regression of the Hamiltonian coefficients against the flow map, with
+optional column normalisation, STRidge ℓ² regularisation, and structural linear constraints.
 """
 function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
-        problem::TrajectoryData, solver; verbose = false)
+        problem::TrajectoryData, solver; verbose = false, constraints = nothing)
     # The coefficient count comes from the compiled basis itself, so the solver searches
     # exactly the coefficients the vector field reads. A second, independent count of the same
     # quantity is what lets the two disagree.
+    nparam = hfuns.nparam
+    _validate_hamiltonian_constraints(constraints, nparam)
+
     fθ = hfuns.ż
     xs, ys = _as_vector_of_states(problem.x), _as_vector_of_states(problem.y)
     T = float(promote_type(_states_eltype(xs), _states_eltype(ys),
-        typeof(method.integrator_timestep), typeof(method.λ)))
+        typeof(method.integrator_timestep), typeof(method.λ), typeof(method.γ)))
+    if constraints isa LinearConstraints
+        T = float(promote_type(T, eltype(constraints.C)))
+    end
+    R = real(T)
     nd = statedimension(problem)
     xs_T = [Vector{T}(x) for x in xs]
     ys_T = [Vector{T}(y) for y in ys]
     Δt = T(method.integrator_timestep)
     m = length(xs_T) * nd
-    coeffs = zeros(T, hfuns.nparam)
+    state_norm = max(LinearAlgebra.norm(LinearAlgebra.norm.(xs_T)),
+        LinearAlgebra.norm(LinearAlgebra.norm.(ys_T)))
+    use_norm = normalize_columns(method)
+    γ_T = R(ridge_penalty(method))
 
-    function residual!(r, a, _)
+    function flow_residual!(r, a)
         ET = eltype(a)
         x̄ = Vector{ET}(undef, nd)
         x̃ = Vector{ET}(undef, nd)
@@ -182,44 +324,90 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
         return r
     end
 
+    if use_norm
+        col_norms = Vector{R}(undef, nparam)
+        s_eff = Vector{R}(undef, nparam)
+        e_k = zeros(T, nparam)
+        col_buf = Vector{T}(undef, m)
+        f_buf = Vector{T}(undef, nd)
+        for k in 1:nparam
+            e_k[k] = one(T)
+            offset = 0
+            for x₀ in xs_T
+                fθ(f_buf, x₀, e_k)
+                for i in 1:nd
+                    col_buf[offset + i] = f_buf[i]
+                end
+                offset += nd
+            end
+            sk = LinearAlgebra.norm(col_buf)
+            col_norms[k] = sk
+            s_eff[k] = iszero(sk) ? one(R) : sk
+            e_k[k] = zero(T)
+        end
+    else
+        col_norms = nothing
+        s_eff = nothing
+    end
+
+    has_constraints = constraints isa LinearConstraints && size(constraints.C, 1) > 0
+    if has_constraints
+        C_eff, d_eff = s_eff !== nothing ? _scale_constraints(constraints, s_eff, T) :
+                       (Matrix{T}(constraints.C), Vector{T}(constraints.d))
+        active = if col_norms !== nothing
+            BitVector([!iszero(col_norms[k]) || any(!iszero, view(C_eff, :, k))
+                       for k in 1:nparam])
+        else
+            trues(nparam)
+        end
+    else
+        C_eff = nothing
+        d_eff = nothing
+        active = col_norms !== nothing ? BitVector(.!iszero.(col_norms)) : trues(nparam)
+    end
+
     verbose && println("Initial guess...")
-    coeffs .= solve(LeastSquaresProblem(residual!, m), coeffs, solver)
+    ã = _solve_hamiltonian_pass(
+        active, C_eff, d_eff, s_eff, γ_T, m, nparam, state_norm, flow_residual!, solver, T)
 
     for n in 1:nloops(method)
         verbose && println("Iteration #$n...")
 
-        smallinds = abs.(coeffs) .< sparsity_threshold(method)
-        biginds = .~smallinds
-
-        # the support has stopped changing
-        all(coeffs[smallinds] .== 0) && break
-
-        coeffs[smallinds] .= 0
-
-        # Nothing survived the threshold, so there is no reduced problem left to regress — and
-        # handing the solver an empty parameter vector is not a well-posed call.
-        any(biginds) || break
-
-        # regress onto the surviving terms only
-        function sparse_residual!(r, b, _)
-            c = zeros(eltype(b), axes(coeffs))
-            c[biginds] .= b
-            residual!(r, c, nothing)
+        if !has_constraints
+            small = active .& (abs.(ã) .< sparsity_threshold(method))
+            (!any(small) || all(iszero, view(ã, small))) && break
+            active[small] .= false
+            ã[small] .= zero(T)
+            any(active) || break
+        else
+            candidates = findall(
+                k -> active[k] && abs(ã[k]) < sparsity_threshold(method), 1:nparam)
+            isempty(candidates) && break
+            sort!(candidates; by = k -> abs(ã[k]))
+            new_active = copy(active)
+            dropped = Int[]
+            for k in candidates
+                new_active[k] = false
+                if _is_constraints_feasible(C_eff, d_eff, new_active)
+                    push!(dropped, k)
+                else
+                    new_active[k] = true
+                end
+            end
+            isempty(dropped) && break
+            active = new_active
+            all(iszero, view(ã, dropped)) && break
         end
 
-        # Start the refit from zero rather than the previous pass's iterate so the relative
-        # residual test scales against the full flow-map displacement rather than a round-off
-        # floor. `coeffs[biginds]` is a copy, so the result has to be written back through
-        # `biginds`; assigning into the copy instead would discard every refit silently.
-        coeffs[biginds] .= solve(
-            LeastSquaresProblem(sparse_residual!, m), zeros(T, count(biginds)), solver)
+        ã = _solve_hamiltonian_pass(
+            active, C_eff, d_eff, s_eff, γ_T, m, nparam, state_norm, flow_residual!, solver, T)
     end
 
-    return coeffs
+    return use_norm ? (ã ./ s_eff) : ã
 end
 
 function identify(problem::TrajectoryData, method::HamiltonianSINDy;
-        solver = NonlinearLeastSquaresSolver(), verbose = false)
+        solver = NonlinearLeastSquaresSolver(), verbose = false, constraints = nothing)
     nd = statedimension(problem)
     iseven(nd) ||
         throw(ArgumentError("a Hamiltonian system needs an even state dimension, got $nd"))
@@ -232,7 +420,7 @@ function identify(problem::TrajectoryData, method::HamiltonianSINDy;
                             "reads the step of the data"))
 
     hfuns = hamiltonian_functions(method.basis, nd ÷ 2)
-    coeffs = sparsify(method, hfuns, problem, solver; verbose)
+    coeffs = sparsify(method, hfuns, problem, solver; verbose, constraints)
 
     HamiltonianSINDyResult(method, coeffs, hfuns)
 end

@@ -57,6 +57,21 @@ The cap on thresholding passes.
 nloops(method::SparsificationMethod) = method.nloops
 
 """
+    normalize_columns(method::SparsificationMethod)
+
+Whether `method` equilibrates library columns by their Euclidean norms before regression and
+thresholding.
+"""
+normalize_columns(method::SparsificationMethod) = method.normalize_columns
+
+"""
+    ridge_penalty(method::SparsificationMethod)
+
+The ℓ² ridge regularisation weight `γ` applied on every pass of STRidge.
+"""
+ridge_penalty(method::SparsificationMethod) = method.γ
+
+"""
     identify(problem::IdentificationProblem, method::SparsificationMethod; kwargs...)
 
 Identify the governing equations of `problem` with `method`.

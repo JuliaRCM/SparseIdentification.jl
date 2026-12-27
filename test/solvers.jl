@@ -1146,3 +1146,203 @@ end
         @test_throws r"^ArgumentError: offset arrays are not supported" solve(A_off, Y_off, s)
     end
 end
+
+@testset "LinearConstraints, fixed, exclude, and vcat" begin
+    # Valid construction across numeric types, abstract Real containers, and empty 0 × n matrices.
+    for T in (Float32, Float64, ComplexF32, ComplexF64, Int, Bool)
+        C = T === Bool ? Bool[true false true; false true false] :
+            T <: Complex ? T[1+im 0 -im; 0 2-im 1] : T[1 0 -1; 0 2 1]
+        d = T === Bool ? Bool[true, false] :
+            T <: Complex ? T[1 - im, 2 + im] : T[1, 2]
+        C_orig = copy(C)
+        d_orig = copy(d)
+        lc = LinearConstraints(C, d)
+        @test eltype(lc.C) === T
+        @test eltype(lc.d) === T
+        @test lc.C == C_orig
+        @test lc.d == d_orig
+
+        # Mutating caller inputs must not affect the stored LinearConstraints.
+        C[1, 1] = zero(T)
+        d[1] = zero(T)
+        @test lc.C == C_orig
+        @test lc.d == d_orig
+
+        # Equality and hash consistency.
+        lc2 = LinearConstraints(copy(C_orig), copy(d_orig))
+        @test lc == lc2
+        @test hash(lc) == hash(lc2)
+    end
+
+    # Non-concrete Matrix{Real} / Vector{Real} concretize cleanly.
+    for T in (Float32, Float64)
+        C_real = Matrix{Real}(T[1 0 -1; 0 1 1])
+        d_real = Vector{Real}(T[0, 2])
+        lc_real = LinearConstraints(C_real, d_real)
+        @test eltype(lc_real.C) === T
+        @test eltype(lc_real.d) === T
+        @test lc_real.C == T[1 0 -1; 0 1 1]
+        @test lc_real.d == T[0, 2]
+
+        # Empty 0 × n constraint matrices preserve concrete type or default concretely.
+        lc_empty = LinearConstraints(Matrix{T}(undef, 0, 4), T[])
+        @test eltype(lc_empty.C) === T
+        @test size(lc_empty.C) == (0, 4)
+        @test isempty(lc_empty.d)
+
+        lc_empty_mix = LinearConstraints(Matrix{Real}(undef, 0, 4), T[])
+        @test eltype(lc_empty_mix.C) === T
+        @test size(lc_empty_mix.C) == (0, 4)
+    end
+
+    lc_empty_real = LinearConstraints(Matrix{Real}(undef, 0, 3), Real[])
+    @test isconcretetype(eltype(lc_empty_real.C))
+    @test eltype(lc_empty_real.C) <: Number
+    @test size(lc_empty_real.C) == (0, 3)
+
+    lc_zero_cols = LinearConstraints(Matrix{Float64}(undef, 0, 0), Float64[])
+    @test size(lc_zero_cols.C) == (0, 0)
+
+    # Row-count mismatch throws DimensionMismatch.
+    @test_throws r"^DimensionMismatch: constraint matrix C has 2 rows, but right-hand side d has 3 entries$" LinearConstraints(
+        [1.0 0.0; 0.0 1.0], [1.0, 2.0, 3.0])
+
+    # Non-finite entries in C or d throw ArgumentError (MU12).
+    for T in (Float32, Float64)
+        for bad in (T(NaN), T(Inf), -T(Inf))
+            @test_throws r"^ArgumentError: LinearConstraints entries must be finite" LinearConstraints(
+                T[bad 0; 0 1], T[1, 2])
+            @test_throws r"^ArgumentError: LinearConstraints entries must be finite" LinearConstraints(
+                T[1 0; 0 1], T[bad, 2])
+        end
+    end
+    for bad_c in (ComplexF64(NaN, 0.0), ComplexF64(0.0, Inf), ComplexF64(0.0, -Inf))
+        @test_throws r"^ArgumentError: LinearConstraints entries must be finite" LinearConstraints(
+            ComplexF64[bad_c 0; 0 1], ComplexF64[1, 2])
+        @test_throws r"^ArgumentError: LinearConstraints entries must be finite" LinearConstraints(
+            ComplexF64[1 0; 0 1], ComplexF64[bad_c, 2])
+    end
+
+    # Offset arrays are refused.
+    @test_throws r"^ArgumentError: offset arrays are not supported" LinearConstraints(
+        ZeroBasedArray([1.0 0.0]), [1.0])
+    @test_throws r"^ArgumentError: offset arrays are not supported" LinearConstraints(
+        [1.0 0.0], ZeroBasedArray([1.0]))
+
+    # Non-numeric containers are refused.
+    @test_throws r"^ArgumentError: .*concrete numeric element type" LinearConstraints(
+        Matrix{String}(["a" "b"]), ["c"])
+    @test_throws r"^ArgumentError: .*concrete numeric element type" LinearConstraints(
+        Matrix{Any}(["a" 1.0]), Any[1.0])
+    @test_throws r"^ArgumentError: .*concrete numeric element type" LinearConstraints(
+        Matrix{Any}(undef, 0, 2), Any[])
+
+    # `fixed` constructor: valid, precision-preserving, duplicate handling, and errors.
+    for T in (Float32, Float64, ComplexF64)
+        v1 = T <: Complex ? T(1.5 - 0.5im) : T(0.5)
+        v2 = T <: Complex ? T(-2.0 + 1.0im) : T(-2.0)
+        cf = fixed(5, 2 => v1, 5 => v2)
+        @test cf isa LinearConstraints{T}
+        @test size(cf.C) == (2, 5)
+        @test cf.C == T[0 1 0 0 0; 0 0 0 0 1]
+        @test cf.d == T[v1, v2]
+
+        # Identical duplicate indices succeed cleanly.
+        cf_dup = fixed(3, 1 => v1, 1 => v1)
+        @test cf_dup isa LinearConstraints{T}
+        @test size(cf_dup.C) == (1, 3)
+        @test cf_dup.d == T[v1]
+
+        # Conflicting duplicate indices throw ArgumentError (MU13).
+        @test_throws r"^ArgumentError: conflicting fixed values for index 1" fixed(
+            3, 1 => v1, 1 => v2)
+    end
+
+    @test size(fixed(3).C) == (0, 3)
+    @test eltype(fixed(3).C) === Int
+    @test size(fixed(0).C) == (0, 0)
+    @test_throws r"^ArgumentError: number of parameters n must be ≥ 0, got -1$" fixed(-1)
+    @test_throws r"^ArgumentError: fixed index must satisfy 1 ≤ i ≤ 3, got 0$" fixed(
+        3, 0 => 1.0)
+    @test_throws r"^ArgumentError: fixed index must satisfy 1 ≤ i ≤ 3, got 4$" fixed(
+        3, 4 => 1.0)
+    for T in (Float32, Float64)
+        for bad in (T(NaN), T(Inf), -T(Inf))
+            @test_throws r"^ArgumentError: fixed value for index 1 must be a finite number" fixed(
+                3, 1 => bad)
+        end
+    end
+
+    # `exclude` constructor: integer entries (never widens Float32), deduplication, and errors.
+    ce = exclude(5, 1, 3)
+    @test ce isa LinearConstraints{Int}
+    @test size(ce.C) == (2, 5)
+    @test ce.C == Int[1 0 0 0 0; 0 0 1 0 0]
+    @test ce.d == Int[0, 0]
+
+    @test exclude(5, 2, 2) == exclude(5, 2)
+    @test exclude(5, [1, 3]) == ce
+    @test exclude(5, 1:2) == exclude(5, 1, 2)
+    @test size(exclude(4).C) == (0, 4)
+    @test eltype(exclude(4).C) === Int
+    @test size(exclude(0).C) == (0, 0)
+    @test_throws r"^ArgumentError: number of parameters n must be ≥ 0, got -1$" exclude(-1)
+    @test_throws r"^ArgumentError: excluded index must satisfy 1 ≤ i ≤ 3, got 0$" exclude(
+        3, 0)
+    @test_throws r"^ArgumentError: excluded index must satisfy 1 ≤ i ≤ 3, got 4$" exclude(
+        3, 4)
+
+    # `vcat` combines constraints and preserves Float32 with integer `exclude`.
+    c_f32 = fixed(5, 5 => 0.5f0)
+    c_exc = exclude(5, 1, 2)
+    c_comb = vcat(c_f32, c_exc)
+    @test c_comb isa LinearConstraints{Float32}
+    @test size(c_comb.C) == (3, 5)
+    @test c_comb.d == Float32[0.5f0, 0.0f0, 0.0f0]
+    @test vcat(c_f32) == c_f32
+    @test size(vcat(c_f32, c_exc, fixed(5, 3 => -1.0f0)).C) == (4, 5)
+    @test_throws r"^DimensionMismatch: LinearConstraints in vcat must have the same number of columns" vcat(
+        fixed(3, 1 => 1.0), exclude(4, 2))
+
+    # Nullspace parameterisation accuracy, orthogonality, and consistency checks (MU14).
+    for T in (Float32, Float64, ComplexF32, ComplexF64)
+        C = T <: Complex ? T[1+im -1 0 2im; 0 1 -1+im 1] : T[1 -1 0 2; 0 1 -1 1]
+        d = T <: Complex ? T[1 - 2im, 3 + im] : T[1, 3]
+        a_p, Z = SparseIdentification._nullspace_parametrization(C, d)
+        rtol = 64 * eps(real(T))
+        @test eltype(a_p) === T
+        @test eltype(Z) === T
+        @test size(Z) == (4, 2)
+        @test C * a_p ≈ d rtol=rtol
+        @test norm(C * Z) ≤ rtol * norm(C)
+        @test Z' * Z ≈ Matrix{T}(I, 2, 2) rtol=rtol
+        @test norm(Z' * a_p) ≤ rtol * (1 + norm(a_p))
+
+        # Redundant consistent rows succeed cleanly.
+        C_red = vcat(C, T(3) .* C[1:1, :])
+        d_red = vcat(d, T(3) .* d[1:1])
+        a_p_red, Z_red = SparseIdentification._nullspace_parametrization(C_red, d_red)
+        @test size(Z_red) == (4, 2)
+        @test C_red * a_p_red ≈ d_red rtol=rtol
+
+        # Multi-scale row equilibration handles rows differing by 10^18 (> 1 / eps(Float64)) cleanly.
+        if T === Float64
+            C_ms = T[1e-8 0 0; 0 1e10 0]
+            d_ms = T[5e-9, -2e10]
+            a_ms, Z_ms = SparseIdentification._nullspace_parametrization(C_ms, d_ms)
+            @test size(Z_ms) == (3, 1)
+            @test a_ms ≈ T[0.5, -2.0, 0.0] rtol=rtol
+        end
+
+        # Inconsistent constraints throw ArgumentError (MU14).
+        C_inc = T[1 0 0; 1 0 0]
+        d_inc = T[1, 2]
+        @test_throws r"^ArgumentError: .*inconsistent" SparseIdentification._nullspace_parametrization(
+            C_inc, d_inc)
+
+        C_zero_inc = zeros(T, 1, 3)
+        d_zero_inc = T[1]
+        @test_throws r"^ArgumentError: .*inconsistent" SparseIdentification._nullspace_parametrization(
+            C_zero_inc, d_zero_inc)
+    end
+end

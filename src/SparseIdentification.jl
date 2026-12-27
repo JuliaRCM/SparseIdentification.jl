@@ -61,6 +61,7 @@ include("basis.jl")
 
 export AbstractSolver, JuliaLeastSquare, LinearLeastSquaresSolver,
        NonlinearLeastSquaresSolver
+export LinearConstraints, fixed, exclude
 # `solve` is re-exported rather than redefined: it is CommonSolve's generic, and this package
 # only adds methods to it. GeometricSolvers re-exports it the same way.
 export solve

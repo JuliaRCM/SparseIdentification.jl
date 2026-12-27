@@ -264,3 +264,251 @@ function solve(Θ::AbstractMatrix, ẋ::AbstractMatrix, solver::NonlinearLeastSq
     end
     return X
 end
+
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+# Structural linear equality constraints and stacked ridge regression
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+
+"""
+    LinearConstraints(C, d)
+
+Linear equality constraints `C * a = d` on the parameter vector `a`.
+
+Enforced via SVD nullspace parameterisation `a(w) = a_p + Z * w` on every pass of
+[`identify`](@ref) and [`sparsify`](@ref). Combine constraint sets vertically with `vcat`, or
+build common structural constraints with [`fixed`](@ref) and [`exclude`](@ref).
+"""
+struct LinearConstraints{T <: Number}
+    C::Matrix{T}
+    d::Vector{T}
+
+    function LinearConstraints(C::AbstractMatrix, d::AbstractVector)
+        Base.require_one_based_indexing(C, d)
+        size(C, 1) == length(d) || throw(DimensionMismatch(
+            "constraint matrix C has $(size(C, 1)) rows, but right-hand side d has $(length(d)) entries"))
+        T_fb = promote_type(_element_type(C), _element_type(d))
+        if T_fb === Union{}
+            (eltype(C) <: Number && eltype(d) <: Number) || throw(ArgumentError(
+                "cannot determine a concrete numeric element type from $(eltype(C)) and $(eltype(d))"))
+            T = Int
+        elseif isconcretetype(T_fb) && T_fb <: Number
+            T = T_fb
+        else
+            throw(ArgumentError(
+                "cannot determine a concrete numeric element type from $(eltype(C)) and $(eltype(d))"))
+        end
+        Cm = copyto!(Matrix{T}(undef, size(C)), C)
+        dv = copyto!(Vector{T}(undef, length(d)), d)
+        (all(isfinite, Cm) && all(isfinite, dv)) ||
+            throw(ArgumentError("LinearConstraints entries must be finite"))
+        return new{T}(Cm, dv)
+    end
+end
+
+Base.:(==)(a::LinearConstraints, b::LinearConstraints) = a.C == b.C && a.d == b.d
+
+function Base.hash(a::LinearConstraints, h::UInt)
+    hash(a.d, hash(a.C, hash(LinearConstraints, h)))
+end
+
+function Base.vcat(c::LinearConstraints, cs::LinearConstraints...)
+    n = size(c.C, 2)
+    for other in cs
+        size(other.C, 2) == n || throw(DimensionMismatch(
+            "LinearConstraints in vcat must have the same number of columns, " *
+            "got $n and $(size(other.C, 2))"))
+    end
+    isempty(cs) && return LinearConstraints(c.C, c.d)
+    return LinearConstraints(
+        vcat(c.C, (other.C for other in cs)...),
+        vcat(c.d, (other.d for other in cs)...))
+end
+
+"""
+    fixed(n, pairs...)
+
+Build a [`LinearConstraints`](@ref) fixing selected entries `i => val` out of `n` parameters
+(`a[i] = val`).
+
+Preserves concrete numeric precision of `val` (e.g. `Float32` stays `Float32`). Identical
+duplicate indices are deduplicated; conflicting duplicate indices raise an `ArgumentError`.
+"""
+function fixed(n::Integer, pairs::Pair...)
+    n ≥ 0 || throw(ArgumentError("number of parameters n must be ≥ 0, got $n"))
+    n_int = Int(n)
+    isempty(pairs) && return LinearConstraints(zeros(Int, 0, n_int), Int[])
+    seen = Dict{Int, Any}()
+    unique_inds = Int[]
+    unique_vals = Any[]
+    for (idx, val) in pairs
+        idx isa Integer ||
+            throw(ArgumentError("fixed index must be an Integer, got $(typeof(idx))"))
+        i = Int(idx)
+        (1 ≤ i ≤ n_int) ||
+            throw(ArgumentError("fixed index must satisfy 1 ≤ i ≤ $n_int, got $i"))
+        (val isa Number && isfinite(val)) || throw(ArgumentError(
+            "fixed value for index $i must be a finite number, got $val"))
+        if haskey(seen, i)
+            prev = seen[i]
+            prev == val || throw(ArgumentError(
+                "conflicting fixed values for index $i: $prev and $val"))
+        else
+            seen[i] = val
+            push!(unique_inds, i)
+            push!(unique_vals, val)
+        end
+    end
+    T = mapreduce(p -> typeof(last(p)), promote_type, pairs)
+    r = length(unique_inds)
+    C = zeros(T, r, n_int)
+    d = Vector{T}(undef, r)
+    for (row, (i, val)) in enumerate(zip(unique_inds, unique_vals))
+        C[row, i] = one(T)
+        d[row] = T(val)
+    end
+    return LinearConstraints(C, d)
+end
+
+"""
+    exclude(n, inds...)
+
+Build an integer [`LinearConstraints`](@ref) fixing the parameter indices `inds` out of `n` to
+zero (`a[i] = 0`).
+
+Uses `Int` entries so passing `exclude` to a `Float32` problem preserves `Float32` precision.
+"""
+function exclude(n::Integer, inds::Integer...)
+    n ≥ 0 || throw(ArgumentError("number of parameters n must be ≥ 0, got $n"))
+    n_int = Int(n)
+    uinds = Int[]
+    seen = Set{Int}()
+    for idx in inds
+        i = Int(idx)
+        (1 ≤ i ≤ n_int) ||
+            throw(ArgumentError("excluded index must satisfy 1 ≤ i ≤ $n_int, got $i"))
+        if !(i in seen)
+            push!(seen, i)
+            push!(uinds, i)
+        end
+    end
+    r = length(uinds)
+    C = zeros(Int, r, n_int)
+    d = zeros(Int, r)
+    for (row, i) in enumerate(uinds)
+        C[row, i] = 1
+    end
+    return LinearConstraints(C, d)
+end
+
+exclude(n::Integer, inds::AbstractVector{<:Integer}) = exclude(n, inds...)
+
+# Compute the minimum-norm particular solution `a_p = C⁺ d` and an orthonormal nullspace basis
+# `Z` (`C * Z == 0`, `Z' * Z == I`, `Z' * a_p == 0`) for `C * a = d`. Row equilibration ensures
+# constraints spanning many orders of magnitude (e.g. under column normalisation) keep full rank.
+function _nullspace_parametrization(
+        C::AbstractMatrix, d::AbstractVector; throw_on_inconsistent::Bool = true)
+    T = float(promote_type(eltype(C), eltype(d)))
+    R = real(T)
+    r, n = size(C)
+    r == 0 && return (zeros(T, n), Matrix{T}(LinearAlgebra.I, n, n))
+
+    nonzero_rows = Int[]
+    row_norms = R[]
+    for i in 1:r
+        rn = LinearAlgebra.norm(view(C, i, :))
+        if iszero(rn)
+            if !iszero(d[i])
+                throw_on_inconsistent && throw(ArgumentError(
+                    "linear constraints C a = d are inconsistent: row $i of C is zero with d[$i] = $(d[i])"))
+                return nothing
+            end
+        else
+            push!(nonzero_rows, i)
+            push!(row_norms, R(rn))
+        end
+    end
+
+    r_eq = length(nonzero_rows)
+    r_eq == 0 && return (zeros(T, n), Matrix{T}(LinearAlgebra.I, n, n))
+
+    C_eq = Matrix{T}(undef, r_eq, n)
+    d_eq = Vector{T}(undef, r_eq)
+    @inbounds for (j, i) in enumerate(nonzero_rows)
+        rn = row_norms[j]
+        for col in 1:n
+            C_eq[j, col] = T(C[i, col]) / rn
+        end
+        d_eq[j] = T(d[i]) / rn
+    end
+
+    F = LinearAlgebra.svd(C_eq; full = true)
+    σmax = F.S[1]
+    rank_tol = max(r_eq, n) * eps(R) * σmax
+    k = count(>(rank_tol), F.S)
+
+    u_d = F.U' * d_eq
+    a_p = k == 0 ? zeros(T, n) : F.V[:, 1:k] * (u_d[1:k] ./ F.S[1:k])
+
+    res = LinearAlgebra.norm(C_eq * a_p - d_eq)
+    scale = LinearAlgebra.norm(d_eq) + σmax * LinearAlgebra.norm(a_p)
+    cons_tol = 64 * max(r_eq, n) * eps(R)
+    if res > cons_tol * scale
+        throw_on_inconsistent && throw(ArgumentError(
+            "linear constraints C a = d are inconsistent: residual norm $res exceeds tolerance $(cons_tol * scale)"))
+        return nothing
+    end
+
+    Z = F.V[:, (k + 1):n]
+    return (a_p, Z)
+end
+
+function _is_constraints_feasible(
+        C::AbstractMatrix, d::AbstractVector, active::AbstractVector{Bool})
+    return _nullspace_parametrization(
+        view(C, :, active), d; throw_on_inconsistent = false) !== nothing
+end
+
+function _scale_constraints(
+        c::LinearConstraints, s_eff::AbstractVector, ::Type{T}) where {T}
+    r, n = size(c.C)
+    C_eff = Matrix{T}(undef, r, n)
+    @inbounds for j in 1:n
+        sj = s_eff[j]
+        for i in 1:r
+            C_eff[i, j] = T(c.C[i, j]) / sj
+        end
+    end
+    return (C_eff, Vector{T}(c.d))
+end
+
+# Stacked ridge augmentation `[A; √γ I]` avoids squaring the condition number in normal equations.
+function _ridge_solve(A::AbstractMatrix{T}, b::AbstractVector{T}, γ::Real, solver) where {T}
+    iszero(γ) && return solve(A, b, solver)
+    m, n = size(A)
+    n == 0 && return zeros(T, 0)
+    sγ = sqrt(real(T)(γ))
+    A_aug = zeros(T, m + n, n)
+    A_aug[1:m, :] .= A
+    @inbounds for j in 1:n
+        A_aug[m + j, j] = T(sγ)
+    end
+    b_aug = zeros(T, m + n)
+    b_aug[1:m] .= b
+    return solve(A_aug, b_aug, solver)
+end
+
+function _ridge_solve(A::AbstractMatrix{T}, B::AbstractMatrix{T}, γ::Real, solver) where {T}
+    iszero(γ) && return solve(A, B, solver)
+    m, n = size(A)
+    k = size(B, 2)
+    (n == 0 || k == 0) && return zeros(T, n, k)
+    sγ = sqrt(real(T)(γ))
+    A_aug = zeros(T, m + n, n)
+    A_aug[1:m, :] .= A
+    @inbounds for j in 1:n
+        A_aug[m + j, j] = T(sγ)
+    end
+    B_aug = zeros(T, m + n, k)
+    B_aug[1:m, :] .= B
+    return solve(A_aug, B_aug, solver)
+end
