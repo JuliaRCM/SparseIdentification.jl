@@ -1192,3 +1192,394 @@ end
     @test_throws r"^NonlinearLeastSquaresSolver did not converge:" solve(
         A_f32_lossy, B_f32_lossy, NonlinearLeastSquaresSolver())
 end
+
+@testset "LinearConstraints, fixed, exclude, and vcat" begin
+    # Valid construction across numeric types, abstract Real containers, and empty 0 × n matrices.
+    for T in (Float32, Float64, ComplexF32, ComplexF64, Int, Bool)
+        C = T === Bool ? Bool[true false true; false true false] :
+            T <: Complex ? T[1+im 0 -im; 0 2-im 1] : T[1 0 -1; 0 2 1]
+        d = T === Bool ? Bool[true, false] :
+            T <: Complex ? T[1 - im, 2 + im] : T[1, 2]
+        C_orig = copy(C)
+        d_orig = copy(d)
+        lc = LinearConstraints(C, d)
+        @test eltype(lc.C) === T
+        @test eltype(lc.d) === T
+        @test lc.C == C_orig
+        @test lc.d == d_orig
+
+        # Mutating caller inputs must not affect the stored LinearConstraints.
+        C[1, 1] = zero(T)
+        d[1] = zero(T)
+        @test lc.C == C_orig
+        @test lc.d == d_orig
+
+        # Equality and hash consistency.
+        lc2 = LinearConstraints(copy(C_orig), copy(d_orig))
+        @test lc == lc2
+        @test hash(lc) == hash(lc2)
+    end
+
+    # Non-concrete Matrix{Real} / Vector{Real} concretize cleanly.
+    for T in (Float32, Float64)
+        C_real = Matrix{Real}(T[1 0 -1; 0 1 1])
+        d_real = Vector{Real}(T[0, 2])
+        lc_real = LinearConstraints(C_real, d_real)
+        @test eltype(lc_real.C) === T
+        @test eltype(lc_real.d) === T
+        @test lc_real.C == T[1 0 -1; 0 1 1]
+        @test lc_real.d == T[0, 2]
+
+        # Empty 0 × n constraint matrices preserve concrete type or default concretely.
+        lc_empty = LinearConstraints(Matrix{T}(undef, 0, 4), T[])
+        @test eltype(lc_empty.C) === T
+        @test size(lc_empty.C) == (0, 4)
+        @test isempty(lc_empty.d)
+
+        lc_empty_mix = LinearConstraints(Matrix{Real}(undef, 0, 4), T[])
+        @test eltype(lc_empty_mix.C) === T
+        @test size(lc_empty_mix.C) == (0, 4)
+    end
+
+    lc_empty_real = LinearConstraints(Matrix{Real}(undef, 0, 3), Real[])
+    @test isconcretetype(eltype(lc_empty_real.C))
+    @test eltype(lc_empty_real.C) <: Number
+    @test size(lc_empty_real.C) == (0, 3)
+
+    lc_zero_cols = LinearConstraints(Matrix{Float64}(undef, 0, 0), Float64[])
+    @test size(lc_zero_cols.C) == (0, 0)
+
+    # Row-count mismatch throws DimensionMismatch.
+    @test_throws r"^DimensionMismatch: constraint matrix C has 2 rows, but right-hand side d has 3 entries$" LinearConstraints(
+        [1.0 0.0; 0.0 1.0], [1.0, 2.0, 3.0])
+
+    # Non-finite entries in C or d throw ArgumentError.
+    for T in (Float32, Float64)
+        for bad in (T(NaN), T(Inf), -T(Inf))
+            @test_throws r"^ArgumentError: LinearConstraints entries must be finite" LinearConstraints(
+                T[bad 0; 0 1], T[1, 2])
+            @test_throws r"^ArgumentError: LinearConstraints entries must be finite" LinearConstraints(
+                T[1 0; 0 1], T[bad, 2])
+        end
+    end
+    for bad_c in (ComplexF64(NaN, 0.0), ComplexF64(0.0, Inf), ComplexF64(0.0, -Inf))
+        @test_throws r"^ArgumentError: LinearConstraints entries must be finite" LinearConstraints(
+            ComplexF64[bad_c 0; 0 1], ComplexF64[1, 2])
+        @test_throws r"^ArgumentError: LinearConstraints entries must be finite" LinearConstraints(
+            ComplexF64[1 0; 0 1], ComplexF64[bad_c, 2])
+    end
+
+    # Offset arrays are refused.
+    @test_throws r"^ArgumentError: offset arrays are not supported" LinearConstraints(
+        ZeroBasedArray([1.0 0.0]), [1.0])
+    @test_throws r"^ArgumentError: offset arrays are not supported" LinearConstraints(
+        [1.0 0.0], ZeroBasedArray([1.0]))
+
+    # Non-numeric containers are refused.
+    @test_throws r"^ArgumentError: .*concrete numeric element type" LinearConstraints(
+        Matrix{String}(["a" "b"]), ["c"])
+    @test_throws r"^ArgumentError: .*concrete numeric element type" LinearConstraints(
+        Matrix{Any}(["a" 1.0]), Any[1.0])
+    @test_throws r"^ArgumentError: .*concrete numeric element type" LinearConstraints(
+        Matrix{Any}(undef, 0, 2), Any[])
+
+    # `fixed` constructor: valid, precision-preserving, duplicate handling, and errors.
+    for T in (Float32, Float64, ComplexF64)
+        v1 = T <: Complex ? T(1.5 - 0.5im) : T(0.5)
+        v2 = T <: Complex ? T(-2.0 + 1.0im) : T(-2.0)
+        cf = fixed(5, 2 => v1, 5 => v2)
+        @test cf isa LinearConstraints{T}
+        @test size(cf.C) == (2, 5)
+        @test cf.C == T[0 1 0 0 0; 0 0 0 0 1]
+        @test cf.d == T[v1, v2]
+
+        # Identical duplicate indices succeed cleanly.
+        cf_dup = fixed(3, 1 => v1, 1 => v1)
+        @test cf_dup isa LinearConstraints{T}
+        @test size(cf_dup.C) == (1, 3)
+        @test cf_dup.d == T[v1]
+
+        # Conflicting duplicate indices throw ArgumentError.
+        @test_throws r"^ArgumentError: conflicting fixed values for index 1" fixed(
+            3, 1 => v1, 1 => v2)
+    end
+
+    @test size(fixed(3).C) == (0, 3)
+    @test eltype(fixed(3).C) === Int
+    @test size(fixed(0).C) == (0, 0)
+    @test_throws r"^ArgumentError: number of parameters n must be ≥ 0, got -1$" fixed(-1)
+    @test_throws r"^ArgumentError: number of parameters n must not be Bool" fixed(true)
+    @test_throws r"^ArgumentError: number of parameters n exceeds typemax\(Int\)" fixed(
+        Int128(10)^20, 1 => 1.0)
+    @test_throws r"^ArgumentError: number of parameters n exceeds typemax\(Int\)" fixed(
+        typemax(UInt64), 1 => 1.0)
+    @test_throws r"^ArgumentError: fixed index must be an Integer \(not Bool\)" fixed(
+        3, true => 1.0)
+    @test_throws r"^ArgumentError: fixed index must satisfy 1 ≤ i ≤ 3, got 0$" fixed(
+        3, 0 => 1.0)
+    @test_throws r"^ArgumentError: fixed index must satisfy 1 ≤ i ≤ 3, got 4$" fixed(
+        3, 4 => 1.0)
+    @test_throws r"^ArgumentError: fixed index must satisfy 1 ≤ i ≤ 3, got " fixed(
+        3, Int128(10)^20 => 1.0)
+    @test_throws r"^ArgumentError: conflicting fixed values for index 1: .*Float32.*Float64" fixed(
+        3, 1 => 0.1f0, 1 => 0.1)
+    for T in (Float32, Float64)
+        for bad in (T(NaN), T(Inf), -T(Inf))
+            @test_throws r"^ArgumentError: fixed value for index 1 must be a finite number" fixed(
+                3, 1 => bad)
+        end
+    end
+
+    # `exclude` constructor: integer entries (never widens Float32), deduplication, and errors.
+    ce = exclude(5, 1, 3)
+    @test ce isa LinearConstraints{Int}
+    @test size(ce.C) == (2, 5)
+    @test ce.C == Int[1 0 0 0 0; 0 0 1 0 0]
+    @test ce.d == Int[0, 0]
+
+    @test exclude(5, 2, 2) == exclude(5, 2)
+    @test exclude(5, [1, 3]) == ce
+    @test exclude(5, 1:2) == exclude(5, 1, 2)
+    @test size(exclude(4).C) == (0, 4)
+    @test eltype(exclude(4).C) === Int
+    @test size(exclude(0).C) == (0, 0)
+    @test_throws r"^ArgumentError: number of parameters n must be ≥ 0, got -1$" exclude(-1)
+    @test_throws r"^ArgumentError: number of parameters n must not be Bool" exclude(true)
+    @test_throws r"^ArgumentError: number of parameters n exceeds typemax\(Int\)" exclude(
+        Int128(10)^20, 1)
+    @test_throws r"^ArgumentError: excluded index must be an Integer \(not Bool\)" exclude(
+        3, true)
+    @test_throws r"^ArgumentError: excluded index must satisfy 1 ≤ i ≤ 3, got 0$" exclude(
+        3, 0)
+    @test_throws r"^ArgumentError: excluded index must satisfy 1 ≤ i ≤ 3, got 4$" exclude(
+        3, 4)
+    @test_throws r"^ArgumentError: excluded index must satisfy 1 ≤ i ≤ 3, got " exclude(
+        3, Int128(10)^20)
+
+    # `vcat` combines constraints and preserves Float32 with integer `exclude`.
+    c_f32 = fixed(5, 5 => 0.5f0)
+    c_exc = exclude(5, 1, 2)
+    c_comb = vcat(c_f32, c_exc)
+    @test c_comb isa LinearConstraints{Float32}
+    @test size(c_comb.C) == (3, 5)
+    @test c_comb.d == Float32[0.5f0, 0.0f0, 0.0f0]
+    @test vcat(c_f32) == c_f32
+    @test size(vcat(c_f32, c_exc, fixed(5, 3 => -1.0f0)).C) == (4, 5)
+    @test_throws r"^DimensionMismatch: LinearConstraints in vcat must have the same number of columns" vcat(
+        fixed(3, 1 => 1.0), exclude(4, 2))
+
+    # Nullspace parameterisation accuracy, orthogonality, overflow guards, and consistency checks.
+    for T in (Float32, Float64, ComplexF32, ComplexF64)
+        C = T <: Complex ? T[1+im -1 0 2im; 0 1 -1+im 1] : T[1 -1 0 2; 0 1 -1 1]
+        d = T <: Complex ? T[1 - 2im, 3 + im] : T[1, 3]
+        a_p, Z = SparseIdentification._nullspace_parametrization(C, d)
+        rtol = 64 * eps(real(T))
+        @test eltype(a_p) === T
+        @test eltype(Z) === T
+        @test size(Z) == (4, 2)
+        @test C * a_p ≈ d rtol=rtol
+        @test norm(C * Z) ≤ rtol * norm(C)
+        @test Z' * Z ≈ Matrix{T}(I, 2, 2) rtol=rtol
+        @test norm(Z' * a_p) ≤ rtol * (1 + norm(a_p))
+
+        # Redundant consistent rows succeed cleanly.
+        C_red = vcat(C, T(3) .* C[1:1, :])
+        d_red = vcat(d, T(3) .* d[1:1])
+        a_p_red, Z_red = SparseIdentification._nullspace_parametrization(C_red, d_red)
+        @test size(Z_red) == (4, 2)
+        @test C_red * a_p_red ≈ d_red rtol=rtol
+
+        # Multi-scale row equilibration handles rows differing by 10^18 (> 1 / eps(Float64)) cleanly.
+        if T === Float64
+            C_ms = T[1e-8 0 0; 0 1e10 0]
+            d_ms = T[5e-9, -2e10]
+            a_ms, Z_ms = SparseIdentification._nullspace_parametrization(C_ms, d_ms)
+            @test size(Z_ms) == (3, 1)
+            @test a_ms ≈ T[0.5, -2.0, 0.0] rtol=rtol
+        end
+
+        # Inconsistent constraints throw ArgumentError.
+        C_inc = T[1 0 0; 1 0 0]
+        d_inc = T[1, 2]
+        @test_throws r"^ArgumentError: .*inconsistent" SparseIdentification._nullspace_parametrization(
+            C_inc, d_inc)
+
+        C_zero_inc = zeros(T, 1, 3)
+        d_zero_inc = T[1]
+        @test_throws r"^ArgumentError: .*inconsistent" SparseIdentification._nullspace_parametrization(
+            C_zero_inc, d_zero_inc)
+    end
+
+    # Overflowing equilibrated constraints and non-finite particular solutions are refused cleanly,
+    # while representable floatmax rows equilibrate without overflow.
+    @test_throws r"^ArgumentError: linear constraints C a = d cannot be equilibrated finitely" SparseIdentification._nullspace_parametrization(
+        Float64[1e-320 0.0], Float64[1.0])
+    @test_throws r"^ArgumentError: linear constraints C a = d cannot be equilibrated finitely" SparseIdentification._nullspace_parametrization(
+        Float64[1e-200 1e-200], Float64[1e200])
+    @test_throws r"^ArgumentError: linear constraints C a = d cannot be equilibrated finitely" SparseIdentification._nullspace_parametrization(
+        Float32[1.0f-40 0.0f0], Float32[1.0f0])
+    @test_throws r"^ArgumentError: linear constraints C a = d have no finite particular solution" SparseIdentification._nullspace_parametrization(
+        Float32[1 1; 1 -1], Float32[floatmax(Float32), floatmax(Float32)])
+    a_fmax, _ = SparseIdentification._nullspace_parametrization(
+        Float64[floatmax(Float64) floatmax(Float64)], Float64[floatmax(Float64)])
+    @test all(isfinite, a_fmax)
+    @test isapprox(a_fmax, Float64[0.5, 0.5]; rtol = 64 * eps(Float64))
+
+    # `_prune_constrained_support` drops smaller below-threshold entries first when constraints
+    # forbid dropping both (index 1 has |0.02| > index 2's |0.01| under a₁ + a₂ = 0.03).
+    for T in (Float32, Float64)
+        new_act, needs_refit = SparseIdentification._prune_constrained_support(
+            trues(2), T[0.02, 0.01], T[1 1], T[0.03], T(0.05))
+        @test needs_refit === true
+        @test new_act == BitVector([true, false])
+    end
+
+    # `_scale_pow2` exact power-of-two scaling across zero, subnormal, extreme exponents, and complex types.
+    @test SparseIdentification._scale_pow2(0.0, Float64, 2126) === 0.0
+    @test SparseIdentification._scale_pow2(-0.0, Float64, 2126) === -0.0
+    @test SparseIdentification._scale_pow2(0.0f0, Float32, 300) === 0.0f0
+    @test SparseIdentification._scale_pow2(-0.0f0, Float32, 300) === -0.0f0
+    @test SparseIdentification._scale_pow2(ComplexF64(0.0, 0.0), Float64, 2126) ===
+          ComplexF64(0.0, 0.0)
+    @test SparseIdentification._scale_pow2(ComplexF32(0.0f0, 0.0f0), Float32, 300) ===
+          ComplexF32(0.0f0, 0.0f0)
+    @test SparseIdentification._scale_pow2(nextfloat(0.0), Float64, 2096) ==
+          ldexp(1.0, 1022)
+    @test SparseIdentification._scale_pow2(nextfloat(0.0), Float64, 2097) ==
+          ldexp(1.0, 1023)
+    @test SparseIdentification._scale_pow2(nextfloat(0.0), Float64, 2126) ==
+          nextfloat(0.0) * ldexp(1.0, 1022) * ldexp(1.0, 1022) * ldexp(1.0, 82)
+    @test SparseIdentification._scale_pow2(nextfloat(0.0f0), Float32, 275) ==
+          ldexp(1.0f0, 126)
+    @test SparseIdentification._scale_pow2(nextfloat(0.0f0), Float32, 276) ==
+          ldexp(1.0f0, 127)
+    @test SparseIdentification._scale_pow2(floatmax(Float64), Float64, -2096) ==
+          ldexp(floatmax(Float64), -2096)
+    @test SparseIdentification._scale_pow2(floatmax(Float32), Float32, -275) ==
+          ldexp(floatmax(Float32), -275)
+    @test SparseIdentification._scale_pow2(
+        ComplexF64(nextfloat(0.0), -nextfloat(0.0)), Float64, 2096) ==
+          ComplexF64(ldexp(1.0, 1022), -ldexp(1.0, 1022))
+    @test SparseIdentification._scale_pow2(
+        ComplexF32(nextfloat(0.0f0), -nextfloat(0.0f0)), Float32, 275) ==
+          ComplexF32(ldexp(1.0f0, 126), -ldexp(1.0f0, 126))
+
+    # `_constrained_parametrization`: scaled particular solution D * a_p overflow guard.
+    for (T, s_hi) in ((Float32, 1.0f38), (Float64, 1e308))
+        c_ov = fixed(2, 1 => T(10.0))
+        @test_throws r"^ArgumentError: scaled particular solution D \* a_p overflows" SparseIdentification._constrained_parametrization(
+            Matrix{T}(c_ov.C), Vector{T}(c_ov.d), T[s_hi, one(T)])
+    end
+
+    # `_constrained_parametrization`: dynamic row-norm pivoting stays well-conditioned across
+    # real and complex types and tiny-Z rows under extreme column scale ratios.
+    for (T, C_p, d_p, s_p) in (
+        (Float64, Float64[1e15 1.0 1.0], Float64[0.0], Float64[1e15, 1e15, 1.0]),
+        (Float64, Float64[1e300 1.0 1.0], Float64[0.0], Float64[1e300, 1e300, 1.0]),
+        (Float64, Float64[1e300 1.0 1.0], Float64[0.0], Float64[1e300, 1e-15, 1e-15]),
+        (Float32, Float32[1.0f6 1.0f0 1.0f0], Float32[0.0f0], Float32[1.0f6, 1.0f6, 1.0f0]),
+        (Float32, Float32[1.0f35 1.0f0 1.0f0],
+        Float32[0.0f0], Float32[1.0f35, 1.0f-7, 1.0f-7]),
+        (ComplexF64, ComplexF64[1e15 1+im 1-im], ComplexF64[0.0], Float64[1e15, 1e15, 1.0]),
+        (ComplexF32, ComplexF32[1.0f6 1+im 1-im],
+        ComplexF32[0.0f0], Float32[1.0f6, 1.0f6, 1.0f0]),
+        (ComplexF64, ComplexF64[1e300 1+im 1-im],
+        ComplexF64[0.0], Float64[1e300, 1e-15, 1e-15]),
+        (ComplexF32, ComplexF32[1.0f35 1+im 1-im],
+        ComplexF32[0.0f0], Float32[1.0f35, 1.0f-7, 1.0f-7])
+    )
+        R = real(T)
+        cp = SparseIdentification._constrained_parametrization(C_p, d_p, s_p)
+        @test cond(Matrix(cp.R_B)) < 1e2
+        @test norm(C_p * cp.Z_rot) ≤ 64 * eps(R) * norm(C_p)
+        @test cp.Z_rot' * cp.Z_rot ≈ Matrix{T}(I, 2, 2) rtol=(64 * eps(R))
+    end
+
+    # Extreme non-power-of-two scales (3.7 * 10^±8, near floatmax/floatmin, subnormals),
+    # empty/1-element constraints, and synthetic zero column norm in `_map_constrained_to_phys`.
+    for T in (Float32, Float64, ComplexF32, ComplexF64)
+        R = real(T)
+        for s_val in (R(3.7) * R(10)^(-8), R(3.7) * R(10)^8,
+            floatmin(R), floatmax(R) / R(8),
+            nextfloat(zero(R)), R(3) * nextfloat(zero(R)))
+            C_s = T[one(T) -one(T)]
+            d_s = T[zero(T)]
+            cp_s = SparseIdentification._constrained_parametrization(
+                C_s, d_s, R[s_val, s_val])
+            @test cond(Matrix(cp_s.R_B)) < 1e2
+            y_test = T[T(s_val)]
+            a_mapped = SparseIdentification._map_constrained_to_phys(y_test, cp_s, R)
+            @test eltype(a_mapped) === T
+            @test all(isfinite, a_mapped)
+            @test all(!iszero, a_mapped)
+            @test norm(C_s * a_mapped - d_s) ≤ 64 * eps(R) * (1 + norm(a_mapped))
+        end
+
+        # Empty 0 × 2 constraint and 1-element constraint.
+        cp_empty = SparseIdentification._constrained_parametrization(
+            Matrix{T}(undef, 0, 2), T[], R[R(3.7), R(1.0)])
+        @test size(cp_empty.Z_rot) == (2, 2)
+        @test cond(Matrix(cp_empty.R_B)) < 1e2
+
+        cp_one = SparseIdentification._constrained_parametrization(
+            reshape(T[one(T)], 1, 1), T[T(2)], R[R(3.7)])
+        @test size(cp_one.Z_rot) == (1, 0)
+        @test cp_one.a_p ≈ T[T(2)]
+
+        # Zero column norm guard in `_map_constrained_to_phys`.
+        cp_zero_col = (; a_p = zeros(T, 2), Z_rot = Matrix{T}(I, 2, 1),
+            R_B = UpperTriangular(ones(T, 1, 1)), col_norms = R[zero(R)],
+            col_exps = Int[0], c_proj = zeros(T, 1))
+        a_zero_col = SparseIdentification._map_constrained_to_phys(T[one(T)], cp_zero_col, R)
+        @test a_zero_col == zeros(T, 2)
+    end
+
+    # Row-local consistency checks: a large-magnitude row must not mask a contradiction in
+    # smaller-magnitude rows (both decoupled and coupled), while consistent controls pass.
+    @test_throws r"^ArgumentError: .*inconsistent" SparseIdentification._nullspace_parametrization(
+        Float64[1 0; 0 1; 0 1], Float64[1e16, 1.0, 2.0])
+    a_cons_dec, _ = SparseIdentification._nullspace_parametrization(
+        Float64[1 0; 0 1; 0 1], Float64[1e16, 1.0, 1.0])
+    @test a_cons_dec == Float64[1e16, 1.0]
+
+    @test_throws r"^ArgumentError: .*inconsistent" SparseIdentification._nullspace_parametrization(
+        Float64[1 1; 0 1; 0 1], Float64[1e16, 1.0, 2.0])
+    a_cons_cpl, _ = SparseIdentification._nullspace_parametrization(
+        Float64[1 1; 0 1; 0 1], Float64[1e16, 1.0, 1.0])
+    @test isapprox(a_cons_cpl[1], 1e16; rtol = 64 * eps(Float64))
+    @test isapprox(a_cons_cpl[2], 1.0; rtol = 64 * eps(Float64))
+
+    a_cons_zero, _ = SparseIdentification._nullspace_parametrization(
+        Float64[1 0; 1 1; 0 1], Float64[1.0, 1.0, 0.0])
+    @test isapprox(a_cons_zero, Float64[1.0, 0.0]; atol = 64 * eps(Float64))
+
+    # Extreme RHS exponent spans across decoupled constraints preserve small entries exactly.
+    c_span = fixed(2, 1 => 2.0^600, 2 => 2.0^-600)
+    a_span, Z_span = SparseIdentification._nullspace_parametrization(c_span.C, c_span.d)
+    @test size(Z_span) == (2, 0)
+    @test a_span == Float64[2.0 ^ 600, 2.0 ^ -600]
+
+    # Multi-scale coupled constraints in `_constrained_parametrization`:
+    # (a) two large-scale coordinates coupled to a unit-scale coordinate keep ã_p_perp accurate;
+    # (b) 9-row chain with 9 equal-scale 1e308 columns avoids spurious D * a_p overflow.
+    for (T, s_hi) in ((Float32, 1.0f9), (Float64, 1.0e20))
+        R = real(T)
+        C_c2 = T[1 -1 0; 0 1 -1]
+        d_c2 = T[0, -1]
+        s_c2 = R[s_hi, s_hi, one(R)]
+        cp_c2 = SparseIdentification._constrained_parametrization(C_c2, d_c2, s_c2)
+        ã_true = T[0, 0, 1] .- cp_c2.Q_B * (cp_c2.Q_B' * T[0, 0, 1])
+        @test isapprox(cp_c2.ã_p_perp, ã_true; atol = 64 * eps(R))
+    end
+    C_chain = zeros(Float64, 9, 10)
+    for i in 1:9
+        C_chain[i, i] = 1.0
+        C_chain[i, i + 1] = -1.0
+    end
+    d_chain = zeros(Float64, 9)
+    d_chain[9] = -100.0
+    s_chain = [fill(1e308, 9); 1.0]
+    cp_chain = SparseIdentification._constrained_parametrization(C_chain, d_chain, s_chain)
+    @test all(isfinite, cp_chain.ã_p_perp)
+    @test isapprox(cp_chain.a_p, [zeros(9); 100.0]; atol = 64 * eps(Float64))
+end

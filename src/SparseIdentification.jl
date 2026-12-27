@@ -16,7 +16,7 @@ import CommonSolve: init, solve, solve!
 
 using GeometricSolvers: GaussNewton, LeastSquaresProblem, LevenbergMarquardt,
                         LinearProblem, NonlinearMethod, Options, QRFactorization,
-                        SUCCESS, SVDFactorization
+                        STALLED, SUCCESS, SVDFactorization
 
 # The verbs this package answers. GeometricBase declares most of these as bare stubs and exports
 # only a handful, so they have to be imported by name before methods can be added, and re-exported
@@ -61,6 +61,7 @@ include("basis.jl")
 
 export AbstractSolver, JuliaLeastSquare, LinearLeastSquaresSolver,
        NonlinearLeastSquaresSolver
+export LinearConstraints, fixed, exclude
 # `solve` is re-exported rather than redefined: it is CommonSolve's generic, and this package
 # only adds methods to it. GeometricSolvers re-exports it the same way.
 export solve
