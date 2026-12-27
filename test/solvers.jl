@@ -797,6 +797,16 @@ end
         @test eltype(r_zero) === T
         @test all(iszero, r_zero)
 
+        r_zero_A = solve(zeros(T, 5, 2), zeros(T, 5), solver)
+        @test eltype(r_zero_A) === T
+        @test size(r_zero_A) == (2,)
+        @test all(iszero, r_zero_A)
+
+        R_zero_A = solve(zeros(T, 5, 2), zeros(T, 5, 2), solver)
+        @test eltype(R_zero_A) === T
+        @test size(R_zero_A) == (2, 2)
+        @test all(iszero, R_zero_A)
+
         # Scale extremes: multi-seed sweep at 3.7 * 10^±4 and 3.7 * 10^±8 (vector and matrix RHS).
         scale_rng = MersenneTwister(2026)
         bound = 10 * √eps(T)
@@ -830,13 +840,21 @@ end
         @test eltype(x_asym_b) === T
         @test isapprox(x_asym_b, A \ (s_small .* y); rtol = bound)
 
-        A_neg = -abs.(A) .* s_small
-        A_neg[1, 1] = zero(T)
-        y_neg = -abs.(y) .* s_small
-        y_neg[1] = zero(T)
-        x_neg = solve(A_neg, y_neg, solver)
+        se_neg = T(3.7) * T(10)^(T === Float32 ? -30 : -160)
+        A_neg0 = -abs.(A)
+        A_neg0[1, 1] = zero(T)
+        y_neg0 = -abs.(y)
+        y_neg0[1] = zero(T)
+        Y_neg0 = -abs.(Y)
+        Y_neg0[1, 1] = zero(T)
+        x_neg = solve(A_neg0 .* se_neg, y_neg0 .* se_neg, solver)
         @test eltype(x_neg) === T
-        @test isapprox(x_neg, A_neg \ y_neg; rtol = bound)
+        @test all(isfinite, x_neg)
+        @test isapprox(x_neg, A_neg0 \ y_neg0; rtol = bound)
+        X_neg = solve(A_neg0 .* se_neg, Y_neg0 .* se_neg, solver)
+        @test eltype(X_neg) === T
+        @test all(isfinite, X_neg)
+        @test isapprox(X_neg, A_neg0 \ Y_neg0; rtol = bound)
 
         # Extreme scales near floatmin / floatmax / subnormal where exact solution is finite.
         extreme_k = T === Float32 ? (-30, 30) : (-160, 160)
@@ -868,11 +886,56 @@ end
         @test eltype(xc) === Complex{T}
         @test isapprox(xc, Ac \ yc; rtol = bound)
 
-        # Explicit options path on both vector and matrix RHS.
+        # Purely imaginary extreme-scale system (exercises imag(z) in _abs_max).
+        se_im = T(3.7) * T(10)^(T === Float32 ? -30 : -160)
+        Ac_im = (im .* A) .* se_im
+        yc_im = (im .* y) .* se_im
+        Yc_im = (im .* Y) .* se_im
+        xc_im = solve(Ac_im, yc_im, solver)
+        @test eltype(xc_im) === Complex{T}
+        @test all(isfinite, xc_im)
+        @test isapprox(xc_im, A \ y; rtol = bound)
+        Xc_im = solve(Ac_im, Yc_im, solver)
+        @test eltype(Xc_im) === Complex{T}
+        @test all(isfinite, Xc_im)
+        @test isapprox(Xc_im, A \ Y; rtol = bound)
+
+        # Explicit options disable automatic power-of-two rescaling on both vector and matrix RHS.
         s_explicit = NonlinearLeastSquaresSolver(;
             options = Options(T; max_iterations = 50))
         @test isapprox(solve(A, y, s_explicit), A \ y; rtol = bound)
         @test isapprox(solve(A, Y, s_explicit), A \ Y; rtol = bound)
+
+        se_opt = T(3.7) * T(10)^(T === Float32 ? -30 : -160)
+        if T === Float64
+            err_opt_v = try
+                solve(se_opt .* A, se_opt .* y, s_explicit)
+                nothing
+            catch e
+                e
+            end
+            @test err_opt_v isa ErrorException
+            @test occursin(
+                r"^NonlinearLeastSquaresSolver did not converge: code = (MAXITERS|NONFINITE|STALLED|SINGULAR|LINESEARCH_FAILED), iterations = \d+, fnorm = \S+$",
+                err_opt_v.msg)
+            err_opt_m = try
+                solve(se_opt .* A, se_opt .* Y, s_explicit)
+                nothing
+            catch e
+                e
+            end
+            @test err_opt_m isa ErrorException
+            @test occursin(
+                r"^NonlinearLeastSquaresSolver did not converge: code = (MAXITERS|NONFINITE|STALLED|SINGULAR|LINESEARCH_FAILED), iterations = \d+, fnorm = \S+$",
+                err_opt_m.msg)
+        else
+            s_explicit_unchecked = NonlinearLeastSquaresSolver(;
+                options = Options(T; max_iterations = 50), check_convergence = false)
+            x_opt_v = solve(se_opt .* A, se_opt .* y, s_explicit_unchecked)
+            X_opt_m = solve(se_opt .* A, se_opt .* Y, s_explicit_unchecked)
+            @test !isapprox(x_opt_v, A \ y; rtol = bound)
+            @test !isapprox(X_opt_m, A \ Y; rtol = bound)
+        end
 
         # Empty dimensions with shared-fallback T.
         e1 = solve(Matrix{T}(undef, 5, 0), ones(T, 5), solver)
@@ -1025,6 +1088,34 @@ end
         A64, Matrix{Float64}(undef, 12, 0), s_opt32)
     @test size(solve(Matrix{Float32}(undef, 5, 0), zeros(Float32, 5), s_opt32)) == (0,)
     @test size(solve(Float32.(A64), Matrix{Float32}(undef, 12, 0), s_opt32)) == (4, 0)
+
+    # Complex iterates match real-type Options (R === real(T)) and reject mismatched real Options.
+    for (Tc, s_good, s_bad, bad_re) in (
+        (ComplexF32, s_opt32, s_opt64,
+        r"^ArgumentError: options are Options\{Float64\}, but the iterate has element type ComplexF32"),
+        (ComplexF64, s_opt64, s_opt32,
+        r"^ArgumentError: options are Options\{Float32\}, but the iterate has element type ComplexF64"))
+        Ac = Tc.(A64)
+        yc = Tc.(y64)
+        xc_opt = solve(Ac, yc, s_good)
+        @test eltype(xc_opt) === Tc
+        @test isapprox(xc_opt, Ac \ yc; rtol = 10 * √eps(real(Tc)))
+
+        ec_v = solve(Matrix{Tc}(undef, 5, 0), zeros(Tc, 5), s_good)
+        @test eltype(ec_v) === Tc
+        @test size(ec_v) == (0,)
+        ec_m1 = solve(Matrix{Tc}(undef, 5, 0), zeros(Tc, 5, 2), s_good)
+        @test eltype(ec_m1) === Tc
+        @test size(ec_m1) == (0, 2)
+        ec_m2 = solve(Ac, Matrix{Tc}(undef, 12, 0), s_good)
+        @test eltype(ec_m2) === Tc
+        @test size(ec_m2) == (4, 0)
+
+        @test_throws bad_re solve(Ac, yc, s_bad)
+        @test_throws bad_re solve(Matrix{Tc}(undef, 5, 0), zeros(Tc, 5), s_bad)
+        @test_throws bad_re solve(Matrix{Tc}(undef, 5, 0), zeros(Tc, 5, 2), s_bad)
+        @test_throws bad_re solve(Ac, Matrix{Tc}(undef, 12, 0), s_bad)
+    end
 end
 
 struct ZeroBasedArray{T, N, A <: AbstractArray{T, N}} <: AbstractArray{T, N}
