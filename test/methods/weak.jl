@@ -110,6 +110,7 @@ end
             SINDy(PolynomialBasis(1); λ = T(0.05)); test_basis = tb_min)
         @test eltype(parameters(res_min4_p2)) === T
         @test all(isfinite, parameters(res_min4_p2))
+        @test isapprox(parameters(res_min4_p2)[1, 1], T(10 * tanh(0.1)); rtol = T(1e-3))
 
         res_min4 = identify(WeakData(t_min4, X_min4),
             SINDy(PolynomialBasis(1); λ = T(0.05));
@@ -163,13 +164,20 @@ end
                 atol = T(5e-3))
         end
 
-        # Wide symmetric grid near ±0.6 * floatmax(T) where tb - ta overflows but h_m is finite.
+        # Wide symmetric grid near ±0.6 * floatmax(T) where tb - ta overflows but h_m is finite,
+        # and an asymmetric wide grid where prev_dt + next_dt overflows while their half-sum is finite.
         fm = floatmax(T)
         t_wide = T[-T(0.6) * fm, -T(0.2) * fm, T(0.2) * fm, T(0.6) * fm]
         _, _, wψ_w, wdψ_w = SparseIdentification._weak_quadrature(
             WeakTestBasis(; order = 4, points_per_subdomain = 4), t_wide, T)
         @test all(isfinite, wψ_w) && all(isfinite, wdψ_w)
         @test isapprox(sum(view(wψ_w, :, 1)), one(T); atol = 16 * eps(T))
+
+        t_wide_dt = T[-T(0.6) * fm, -T(0.45) * fm, T(0.45) * fm, T(0.6) * fm]
+        _, _, wψ_wdt, wdψ_wdt = SparseIdentification._weak_quadrature(
+            WeakTestBasis(; order = 4, points_per_subdomain = 4), t_wide_dt, T)
+        @test all(isfinite, wψ_wdt) && all(isfinite, wdψ_wdt)
+        @test isapprox(sum(view(wψ_wdt, :, 1)), one(T); atol = 16 * eps(T))
     end
 
     # Precision-sensitive order = 50, K = 5 throws in Float32 (s_dψ ≈ 7.55e-5 < √eps(Float32))
@@ -221,7 +229,8 @@ end
         @test isapprox(dψ_ov[2], expected_ov; rtol = 16 * eps(Float64))
     end
 
-    # Integer time grids exceeding 2^24 with Float32 states preserve exact local panel widths.
+    # `_weak_time_grid`: BigInt shift for built-in integers, guarded AbstractFloat shift,
+    # direct conversion fallback for Rational and overflowing spans, and extreme-scale probes.
     let
         t_big_int = [2^25, 2^25 + 2, 2^25 + 5, 2^25 + 10, 2^25 + 14]
         t_zero_int = t_big_int .- first(t_big_int)
@@ -231,6 +240,79 @@ end
             WeakTestBasis(; order = 4, points_per_subdomain = 5), t_zero_int, Float32)
         @test wψ_bi == wψ_zi
         @test wdψ_bi == wdψ_zi
+
+        g_i128 = SparseIdentification._weak_time_grid(
+            Int128[-1, 0, typemax(Int128) - 1, typemax(Int128)], Float64)
+        @test issorted(g_i128) && all(isfinite, g_i128)
+        @test g_i128[1] == 0.0 && g_i128[end] > 0.0
+
+        g_u128 = SparseIdentification._weak_time_grid(
+            UInt128[0, 1, 2, typemax(UInt128)], Float64)
+        @test all(isfinite, g_u128) && issorted(g_u128) && g_u128[end] > 0.0
+
+        g_bi = SparseIdentification._weak_time_grid(
+            BigInt[BigInt(10)^40 + k for k in 0:3], Float64)
+        @test g_bi == Float64[0, 1, 2, 3]
+
+        g_rat = SparseIdentification._weak_time_grid(
+            Rational{Int}[typemin(Int) // 1, 0 // 1, 1 // 1, typemax(Int) // 1], Float64)
+        @test all(isfinite, g_rat) && issorted(g_rat)
+
+        g_mix_int = SparseIdentification._weak_time_grid(
+            Real[Int64(2^25), UInt128(2^25 + 2), Int128(2^25 + 5), BigInt(2^25 + 9)],
+            Float32)
+        @test g_mix_int == Float32[0, 2, 5, 9]
+
+        for R in (Float32, Float64)
+            g_i64 = SparseIdentification._weak_time_grid(
+                Int64[typemin(Int64), 0, 1, typemax(Int64)], R)
+            @test g_i64[1] == zero(R) && issorted(g_i64) && all(isfinite, g_i64)
+        end
+
+        t_bi_ov = BigInt[0, 1, 2, BigInt(10) ^ 400]
+        g_bi_ov = SparseIdentification._weak_time_grid(t_bi_ov, Float64)
+        @test g_bi_ov == [0.0, 1.0, 2.0, Inf]
+        @test_throws r"^ArgumentError: weak subdomain has non-positive or non-finite half-width" SparseIdentification._weak_quadrature(
+            WeakTestBasis(; order = 4, points_per_subdomain = 4), t_bi_ov, Float64)
+
+        g_bool = SparseIdentification._weak_time_grid(Bool[false, true], Float32)
+        @test g_bool == Float32[0, 1]
+
+        # AbstractFloat shift preserves local panel widths when narrowing Float64 -> Float32.
+        t_f64_off = Float64[1.0e8, 1.0e8 + 0.3, 1.0e8 + 0.7, 1.0e8 + 1.1]
+        g_f64_off = SparseIdentification._weak_time_grid(t_f64_off, Float32)
+        @test isapprox(g_f64_off, Float32[0.0, 0.3, 0.7, 1.1]; rtol = 8 * eps(Float32))
+        @test all(>(0.0f0), diff(g_f64_off))
+
+        # Extreme-scale AbstractFloat probes on _weak_time_grid.
+        for sc in (3.7e-8, 3.7e8)
+            g_sc = SparseIdentification._weak_time_grid(
+                Float64[sc * k for k in 0:3], Float32)
+            @test isapprox(g_sc, Float32.(sc .* (0:3)); rtol = 8 * eps(Float32))
+        end
+
+        t_span_ov32 = Float64[-0.6 * floatmax(Float32), -0.2 * floatmax(Float32),
+            0.2 * floatmax(Float32), 0.6 * floatmax(Float32)]
+        g_span_ov32 = SparseIdentification._weak_time_grid(t_span_ov32, Float32)
+        @test all(isfinite, g_span_ov32) && issorted(g_span_ov32)
+        @test g_span_ov32[1] == -Float32(0.6 * floatmax(Float32))
+
+        t_span_ov64 = Vector{Real}(Float64[-0.6 * floatmax(Float64),
+            -0.2 * floatmax(Float64), 0.2 * floatmax(Float64), 0.6 * floatmax(Float64)])
+        g_span_ov64 = SparseIdentification._weak_time_grid(t_span_ov64, Float64)
+        @test all(isfinite, g_span_ov64) && issorted(g_span_ov64)
+        @test g_span_ov64[1] == -0.6 * floatmax(Float64)
+
+        t_fmin = Vector{Real}(Float64[0.0, floatmin(Float64), 2 * floatmin(Float64),
+            3 * floatmin(Float64)])
+        g_fmin64 = SparseIdentification._weak_time_grid(t_fmin, Float64)
+        @test g_fmin64 == Float64[0.0, floatmin(Float64), 2 * floatmin(Float64),
+            3 * floatmin(Float64)]
+        @test all(>(0.0), diff(g_fmin64))
+        g_fmin32 = SparseIdentification._weak_time_grid(t_fmin, Float32)
+        @test g_fmin32 == zeros(Float32, 4)
+        @test_throws r"^ArgumentError: weak subdomain has non-positive or non-finite half-width" SparseIdentification._weak_quadrature(
+            WeakTestBasis(; order = 4, points_per_subdomain = 4), t_fmin, Float32)
     end
 
     # Test function endpoint vanishing, analytic derivative, integration by parts,
@@ -876,6 +958,16 @@ end
         sol_rt = integrate(prob_rt, ImplicitMidpoint())
         @test all(n -> all(isfinite, sol_rt.q[n]) && all(isfinite, sol_rt.p[n]),
             eachindex(sol_rt.q))
+    end
+
+    # BigFloat ridge penalty stays BigFloat through Weak HamiltonianSINDy (unconstrained).
+    let
+        γ_big = big"1.2345678901234567890123456789"
+        m_big = HamiltonianSINDy(λ = 0.05, γ = γ_big, polyorder = 2)
+        res_wbig = identify(WeakData(t_ho64[1:25], X_ho64[:, 1:25]), m_big;
+            test_basis = WeakTestBasis(; nsubdomains = 6, points_per_subdomain = 5))
+        @test eltype(parameters(res_wbig)) === BigFloat
+        @test all(isfinite, parameters(res_wbig))
     end
 
     # Odd state dimension is rejected.

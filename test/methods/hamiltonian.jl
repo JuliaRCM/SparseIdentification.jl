@@ -987,6 +987,65 @@ end
         @test norm(a_r_sp) < norm(T[0, 0, 0.5, 0, 0.5])
     end
 
+    # `_linear_hamiltonian_ridge`: lossless Float64 -> Float32 recovery only; BigFloat,
+    # inexact Float64, and wider/non-Float32 targets return γ_raw untouched.
+    let
+        γ_big = big"1.2345678901234567890123456789"
+        m_big = HamiltonianSINDy(λ = 0.05, γ = γ_big, polyorder = 2)
+        @test SparseIdentification._linear_hamiltonian_ridge(m_big, Float64, nothing) ===
+              γ_big
+        @test SparseIdentification._linear_hamiltonian_ridge(m_big, Float32, nothing) ===
+              γ_big
+        # Exact dyadic BigFloat also stays BigFloat (catches dropping `γ_raw isa Float64`).
+        γ_big_exact = big"4.0"
+        m_big_exact = HamiltonianSINDy(λ = 0.05, γ = γ_big_exact, polyorder = 2)
+        @test SparseIdentification._linear_hamiltonian_ridge(
+            m_big_exact, Float32, nothing) === γ_big_exact
+
+        ż_ho64 = reduce(hcat, [[z_ho64[2, j], -z_ho64[1, j]] for j in axes(z_ho64, 2)])
+        res_big = identify(SINDyData(z_ho64, ż_ho64), m_big)
+        @test eltype(parameters(res_big)) === BigFloat
+        @test all(isfinite, parameters(res_big))
+
+        # real(T_work) === Float32 guard (Float64 target, Float64 constraint, ComplexF32, Float32).
+        @test SparseIdentification._linear_hamiltonian_ridge(
+            HamiltonianSINDy(λ = 0.05f0, γ = 4.0f0, polyorder = 2),
+            Float64, nothing) === 4.0
+        @test SparseIdentification._linear_hamiltonian_ridge(
+            HamiltonianSINDy(λ = 0.05f0, γ = 1.0f-3, polyorder = 2),
+            Float32, LinearConstraints(zeros(1, 5), zeros(1))) === Float64(1.0f-3)
+        @test SparseIdentification._linear_hamiltonian_ridge(
+            HamiltonianSINDy(λ = 0.05f0, γ = 1.0f-3, polyorder = 2),
+            ComplexF32, nothing) === 1.0f-3
+        @test SparseIdentification._linear_hamiltonian_ridge(
+            HamiltonianSINDy(λ = 0.05f0, γ = 1.0f-3, polyorder = 2),
+            Float32, nothing) === 1.0f-3
+
+        # Zero γ and scale extremes in Float32 and Float64.
+        for T in (Float32, Float64)
+            for γ_z in (0.0f0, 0.0, -0.0)
+                @test SparseIdentification._linear_hamiltonian_ridge(
+                    HamiltonianSINDy(λ = T(0.05), γ = γ_z, polyorder = 2),
+                    T, nothing) === zero(real(T))
+            end
+        end
+        for γ32 in (3.7f-8, 3.7f8, nextfloat(0.0f0), floatmax(Float32))
+            @test SparseIdentification._linear_hamiltonian_ridge(
+                HamiltonianSINDy(λ = 0.05f0, γ = γ32, polyorder = 2),
+                Float32, nothing) === γ32
+        end
+        for γ64 in (3.7e-8, 3.7e8, nextfloat(0.0), floatmax(Float64))
+            @test SparseIdentification._linear_hamiltonian_ridge(
+                HamiltonianSINDy(λ = 0.05, γ = γ64, polyorder = 2),
+                Float64, nothing) === γ64
+        end
+        for γ_inexact in (1.0e-3, 1.0e-46, 1.0e39)
+            @test SparseIdentification._linear_hamiltonian_ridge(
+                HamiltonianSINDy(λ = 0.05f0, γ = γ_inexact, polyorder = 2),
+                Float32, nothing) === γ_inexact
+        end
+    end
+
     # (d) LinearConstraints: fixed, exclude, exchange symmetry, below-threshold protection,
     #     combined normalize_columns + γ > 0 KKT identity, and validation errors.
     for T in (Float32, Float64)

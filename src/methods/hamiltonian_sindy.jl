@@ -152,8 +152,11 @@ function _linear_hamiltonian_ridge(
     iszero(γ_raw) && return zero(real(T))
     T_work = constraints isa LinearConstraints ?
              float(promote_type(T, eltype(constraints.C))) : T
-    γ_cast = real(T_work)(γ_raw)
-    return (isfinite(γ_cast) && !iszero(γ_cast)) ? γ_cast : γ_raw
+    if γ_raw isa Float64 && real(T_work) === Float32
+        γ_cast = Float32(γ_raw)
+        Float64(γ_cast) == γ_raw && return γ_cast
+    end
+    return γ_raw
 end
 
 function _validate_hamiltonian_constraints(constraints, nparam::Int)

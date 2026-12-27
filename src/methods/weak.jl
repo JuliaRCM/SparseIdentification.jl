@@ -85,19 +85,27 @@ function _trapezoidal_weights(t_sub::AbstractVector{R}) where {R <: AbstractFloa
     return w
 end
 
-# Convert time grid `t` to `Vector{R}`, shifting by `t[1]` in the input element type before
-# narrowing so large integer offsets (e.g. `Int > 2^24` with `Float32` states) keep exact local
-# panel widths.
+const _GridInt = Union{
+    Bool, Int8, Int16, Int32, Int64, Int128,
+    UInt8, UInt16, UInt32, UInt64, UInt128, BigInt
+}
+
+# Convert time grid `t` to `Vector{R}`, shifting built-in integer grids in `BigInt` and
+# finite-span `AbstractFloat` grids in their input type before narrowing so large offsets
+# preserve local panel widths without integer wrap or overflow.
 function _weak_time_grid(t::AbstractVector, ::Type{R}) where {R <: AbstractFloat}
     t isa Vector{R} && return t
     eltype(t) === R && return Vector{R}(t)
     t0 = first(t)
-    if t0 isa Integer && all(tk -> tk isa Integer, t)
-        return R[R(Int128(tk) - Int128(t0)) for tk in t]
+    if all(tk -> tk isa _GridInt, t)
+        t0_bi = BigInt(t0)
+        return R[R(BigInt(tk) - t0_bi) for tk in t]
     end
-    span = last(t) - t0
-    if isfinite(span) && isfinite(R(span))
-        return R[R(tk - t0) for tk in t]
+    if all(tk -> tk isa AbstractFloat, t)
+        span = last(t) - t0
+        if isfinite(span) && isfinite(R(span))
+            return R[R(tk - t0) for tk in t]
+        end
     end
     return R[R(tk) for tk in t]
 end
