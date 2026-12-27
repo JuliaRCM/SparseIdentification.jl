@@ -1,4 +1,4 @@
-using GeometricBase: interface_violations
+using GeometricBase: GeometricBase, interface_violations
 using GeometricEquations: GeometricEquations, HODEProblem, ODEProblem
 using GeometricIntegrators: ImplicitMidpoint, integrate
 using GeometricSolvers: LeastSquaresProblem, QRFactorization, SVDFactorization
@@ -1456,12 +1456,17 @@ end
                 T(0.5) * (z[3]^2 + z[4]^2) - T(0.5) * z[1]; rtol = 16 * eps(T))
         end
 
-        # Complex ConstantStructure compiles and evaluates cleanly.
+        # Complex ConstantStructure compiles, evaluates cleanly, and isolates post-construction B mutation.
         B_cmplx = ComplexF64[0 im; -im 0]
-        hf_cmplx = hamiltonian_functions(basis, 2; structure = ConstantStructure(B_cmplx))
+        cs_cmplx = ConstantStructure(B_cmplx)
+        hf_cmplx = hamiltonian_functions(basis, 2; structure = cs_cmplx)
         out_cmplx = zeros(ComplexF64, 2)
         hf_cmplx.ż(out_cmplx, ComplexF64[1.2, -0.7], ComplexF64[0, 0, 0.5, 0, 0.5])
         @test isapprox(out_cmplx, B_cmplx * ComplexF64[1.2, -0.7]; rtol = 16 * eps(Float64))
+        cs_cmplx.B[1, 2] = 99.0im
+        out_cmplx_after = zeros(ComplexF64, 2)
+        hf_cmplx.ż(out_cmplx_after, ComplexF64[1.2, -0.7], ComplexF64[0, 0, 0.5, 0, 0.5])
+        @test out_cmplx_after == out_cmplx
 
         # Dimension mismatch on ConstantStructure.
         @test_throws r"^DimensionMismatch: state dimension 3 does not match ConstantStructure matrix size \(4, 4\)$" hamiltonian_functions(
@@ -1534,6 +1539,18 @@ end
                                                ZeroBasedSkewMatrix(zeros(3, 3)))))
         @test_throws r"^ArgumentError: offset arrays are not supported" hf_num_off_sz.ż(
             zeros(2), ones(2), ones(hf_num_off_sz.nparam))
+
+        # Symbolic expressions containing non-finite literals (NaN * z[1], Inf * z[1], etc.)
+        # fall back to _NumericPoissonField rather than compiling into symbolic ż.
+        for B_nonfin in (
+            z -> [0 NaN * z[1]; -NaN * z[1] 0],
+            z -> [0 Inf * z[1]; -Inf * z[1] 0],
+            z -> [0 (-Inf) * z[1]; Inf * z[1] 0],
+            z -> [0 sin(Inf * z[1]); -sin(Inf * z[1]) 0]
+        )
+            hf_nf = hamiltonian_functions(basis, 2; structure = PoissonStructure(B_nonfin))
+            @test hf_nf.ż isa SparseIdentification._NumericPoissonField
+        end
     end
 
     # HamiltonianSINDy structure storage, traits, GeometricBase interface, accessors, and show.
@@ -1870,11 +1887,17 @@ end
             SINDyData(Z2_late, dZ2),
             HamiltonianSINDy(polyorder = 2; structure = ps_late_bad))
 
-        # PoissonStructure returning NaN at runtime.
+        # PoissonStructure returning NaN at runtime (both numeric-only and symbolic NaN/Inf * z[1]).
         ps_nan = PoissonStructure(z -> (z[1] > -Inf ? [0.0 NaN; -NaN 0.0] :
                                         [0.0 1.0; -1.0 0.0]))
-        @test_throws r"^ArgumentError: PoissonStructure B\(z\) at snapshot 1 contains non-finite entries$" identify(
-            sd2, HamiltonianSINDy(polyorder = 2; structure = ps_nan))
+        ps_sym_nan = PoissonStructure(z -> [0 NaN * z[1]; -NaN * z[1] 0])
+        ps_sym_inf = PoissonStructure(z -> [0 Inf * z[1]; -Inf * z[1] 0])
+        for ps_nf in (ps_nan, ps_sym_nan, ps_sym_inf)
+            @test_throws r"^ArgumentError: PoissonStructure B\(z\) at snapshot 1 contains non-finite entries$" identify(
+                sd2, HamiltonianSINDy(polyorder = 2; structure = ps_nf))
+            @test_throws r"^ArgumentError: PoissonStructure B\(z\) at snapshot 1 contains non-finite entries$" identify(
+                td2, HamiltonianSINDy(polyorder = 2; structure = ps_nf))
+        end
 
         # TrajectoryData with valid skew-symmetric B(x) on every x in xs, but non-skew or
         # non-finite B(y) at snapshot 3 in ys.
@@ -2017,5 +2040,221 @@ end
             res_fix)
         @test_throws r"^ArgumentError: HODEProblem requires a canonical HamiltonianSINDyResult" HODEProblem(
             res_fix, (zero(T), T(1.0)), T(0.01), L0, L0)
+    end
+end
+
+@testset "HamiltonianSINDyVectorField bounds and parameter updates" begin
+    basis2 = hamiltonian_basis(polyorder = 2)
+    B2_const = [0.0 1.0; -1.0 0.0]
+
+    for T in (Float32, Float64)
+        # Canonical 2D harmonic oscillator: H = 0.5 (q² + p²), rescaled via `similar`.
+        hf_can = hamiltonian_functions(basis2, 1)
+        m_can = HamiltonianSINDy(basis2; λ = T(0.05))
+        a_can = T[0.0, 0.0, 0.5, 0.0, 0.5]
+        res_can = HamiltonianSINDyResult(m_can, a_can, hf_can)
+
+        prob_can = ODEProblem(res_can, (zero(T), T(1.0)), T(0.01), T[1.0, 0.0])
+        a_new_can = T[0.0, 0.0, 2.0, 0.0, 2.0]
+        prob_can_sim = similar(prob_can; parameters = (a = a_new_can,))
+        dz_orig = zeros(T, 2)
+        dz_sim = zeros(T, 2)
+        z_probe = T[0.7, -0.4]
+        prob_can.functions.v(dz_orig, zero(T), z_probe, prob_can.parameters)
+        prob_can_sim.functions.v(dz_sim, zero(T), z_probe, prob_can_sim.parameters)
+        @test isapprox(dz_sim, T(4) .* dz_orig; rtol = 16 * eps(T))
+        sol_can_sim = integrate(prob_can_sim, ImplicitMidpoint())
+        # With H = 2(q² + p²), ω = 4 so (q(1), p(1)) = (cos(4), -sin(4)).
+        @test isapprox(sol_can_sim.q[end], T[cos(4.0), -sin(4.0)]; atol = T(1e-2))
+        inv_can = GeometricEquations.invariants(prob_can_sim)
+        H0_can = inv_can.H(zero(T), sol_can_sim.q[0], prob_can_sim.parameters)
+        @test isapprox(H0_can, T(2.0); rtol = 16 * eps(T))
+        H_drift_can = maximum(
+            abs(inv_can.H(sol_can_sim.t[n], sol_can_sim.q[n], prob_can_sim.parameters) -
+                H0_can) / abs(H0_can) for n in eachindex(sol_can_sim.q))
+        @test H_drift_can < T(1e-4)
+
+        # Noncanonical 3D rigid body: `similar` updates both dynamics and invariant H.
+        basis_rb = PolynomialBasis(2)
+        hf_rb = hamiltonian_functions(
+            basis_rb, 3; structure = PoissonStructure(_rigid_body_B))
+        m_rb = HamiltonianSINDy(
+            basis_rb; λ = T(0.05), structure = PoissonStructure(_rigid_body_B))
+        a_rb = T[0.5, 0.0, 0.0, 0.25, 0.0, 0.125]
+        res_rb = HamiltonianSINDyResult(m_rb, a_rb, hf_rb)
+        L0 = T[1.2, 0.7, -0.5]
+        prob_rb = ODEProblem(res_rb, (zero(T), T(1.0)), T(0.01), L0)
+        a_new_rb = T[1.0, 0.0, 0.0, 0.5, 0.0, 0.25]
+        prob_rb_sim = similar(prob_rb; parameters = (a = a_new_rb,))
+        dL_orig = zeros(T, 3)
+        dL_sim = zeros(T, 3)
+        prob_rb.functions.v(dL_orig, zero(T), L0, prob_rb.parameters)
+        prob_rb_sim.functions.v(dL_sim, zero(T), L0, prob_rb_sim.parameters)
+        @test isapprox(dL_sim, T(2) .* dL_orig; rtol = 16 * eps(T))
+        sol_rb_sim = integrate(prob_rb_sim, ImplicitMidpoint())
+        inv_rb = GeometricEquations.invariants(prob_rb_sim)
+        H0_rb = inv_rb.H(zero(T), sol_rb_sim.q[0], prob_rb_sim.parameters)
+        H0_rb_orig = GeometricEquations.invariants(prob_rb).H(
+            zero(T), L0, prob_rb.parameters)
+        @test isapprox(H0_rb, T(2) * H0_rb_orig; rtol = 16 * eps(T))
+        H_drift_rb = maximum(
+            abs(inv_rb.H(sol_rb_sim.t[n], sol_rb_sim.q[n], prob_rb_sim.parameters) -
+                H0_rb) /
+            abs(H0_rb) for n in eachindex(sol_rb_sim.q))
+        @test H_drift_rb < T(1e-4)
+
+        # 4-arg callback uses stored coefficients for `nothing` and `NullParameters()`,
+        # and validates non-null `params`.
+        vf_can = HamiltonianSINDyVectorField(res_can)
+        dz_2 = vf_can(zeros(T, 2), z_probe)
+        dz_nothing = vf_can(zeros(T, 2), zero(T), z_probe, nothing)
+        dz_null = vf_can(zeros(T, 2), zero(T), z_probe, GeometricBase.NullParameters())
+        @test dz_nothing == dz_2
+        @test dz_null == dz_2
+        @test_throws r"^ArgumentError: parameters must provide an AbstractVector field :a" vf_can(
+            zeros(T, 2), zero(T), z_probe, (b = one(T),))
+        @test_throws r"^DimensionMismatch: parameters\.a has length 2, expected 5$" vf_can(
+            zeros(T, 2), zero(T), z_probe, (a = T[1.0, 2.0],))
+        @test_throws r"^ArgumentError: offset arrays are not supported" vf_can(
+            zeros(T, 2), zero(T), z_probe, (a = ZeroBasedStateVector(a_can),))
+    end
+
+    # Bounds and 1-based indexing checks across canonical, constant, symbolic Poisson,
+    # and numeric Poisson vector fields (2-arg, 4-arg, and via ODEProblem).
+    let
+        hf_can = hamiltonian_functions(basis2, 1)
+        res_can = HamiltonianSINDyResult(
+            HamiltonianSINDy(basis2; λ = 0.05), [0.0, 0.0, 0.5, 0.0, 0.5], hf_can)
+
+        hf_cs = hamiltonian_functions(basis2, 2; structure = ConstantStructure(B2_const))
+        res_cs = HamiltonianSINDyResult(
+            HamiltonianSINDy(basis2; λ = 0.05, structure = ConstantStructure(B2_const)),
+            [0.0, 0.0, 0.5, 0.0, 0.5], hf_cs)
+
+        basis_rb = PolynomialBasis(2)
+        hf_psym = hamiltonian_functions(
+            basis_rb, 3; structure = PoissonStructure(_rigid_body_B))
+        res_psym = HamiltonianSINDyResult(
+            HamiltonianSINDy(basis_rb; λ = 0.05, structure = PoissonStructure(_rigid_body_B)),
+            [0.5, 0.0, 0.0, 0.25, 0.0, 0.125], hf_psym)
+
+        hf_pnum = hamiltonian_functions(
+            basis_rb, 3; structure = PoissonStructure(_rigid_body_B_numeric))
+        res_pnum = HamiltonianSINDyResult(
+            HamiltonianSINDy(
+                basis_rb; λ = 0.05, structure = PoissonStructure(_rigid_body_B_numeric)),
+            [0.5, 0.0, 0.0, 0.25, 0.0, 0.125], hf_pnum)
+
+        for (res, nd) in ((res_can, 2), (res_cs, 2), (res_psym, 3), (res_pnum, 3))
+            vf = HamiltonianSINDyVectorField(res)
+            z_ok = ones(Float64, nd)
+            dz_ok = zeros(Float64, nd)
+            z_short = ones(Float64, nd - 1)
+            z_long = ones(Float64, nd + 1)
+            dz_short = zeros(Float64, nd - 1)
+            dz_long = zeros(Float64, nd + 1)
+            params = (a = parameters(res),)
+
+            z_short_rx = Regex(
+                "^DimensionMismatch: HamiltonianSINDyVectorField expects state vector z of length $nd, got $(nd - 1)\$")
+            z_long_rx = Regex(
+                "^DimensionMismatch: HamiltonianSINDyVectorField expects state vector z of length $nd, got $(nd + 1)\$")
+            dz_short_rx = Regex(
+                "^DimensionMismatch: HamiltonianSINDyVectorField expects output vector dz of length $nd, got $(nd - 1)\$")
+            dz_long_rx = Regex(
+                "^DimensionMismatch: HamiltonianSINDyVectorField expects output vector dz of length $nd, got $(nd + 1)\$")
+
+            # 2-argument and 4-argument length checks.
+            @test_throws z_short_rx vf(dz_ok, z_short)
+            @test_throws z_long_rx vf(dz_ok, z_long)
+            @test_throws dz_short_rx vf(dz_short, z_ok)
+            @test_throws dz_long_rx vf(dz_long, z_ok)
+            @test_throws z_short_rx vf(dz_ok, 0.0, z_short, params)
+            @test_throws z_long_rx vf(dz_ok, 0.0, z_long, params)
+            @test_throws dz_short_rx vf(dz_short, 0.0, z_ok, params)
+            @test_throws dz_long_rx vf(dz_long, 0.0, z_ok, params)
+
+            # 1-based indexing checks on z and dz.
+            @test_throws r"^ArgumentError: offset arrays are not supported" vf(
+                dz_ok, ZeroBasedStateVector(z_ok))
+            @test_throws r"^ArgumentError: offset arrays are not supported" vf(
+                ZeroBasedStateVector(dz_ok), z_ok)
+            @test_throws r"^ArgumentError: offset arrays are not supported" vf(
+                dz_ok, 0.0, ZeroBasedStateVector(z_ok), params)
+            @test_throws r"^ArgumentError: offset arrays are not supported" vf(
+                ZeroBasedStateVector(dz_ok), 0.0, z_ok, params)
+
+            # Short initial condition via ODEProblem throws DimensionMismatch instead of OOB.
+            prob_short = ODEProblem(res, (0.0, 0.05), 0.01, z_short)
+            @test_throws z_short_rx prob_short.functions.v(
+                zeros(Float64, nd - 1), 0.0, z_short, prob_short.parameters)
+            @test_throws z_short_rx integrate(prob_short, ImplicitMidpoint())
+        end
+
+        # Constructor guards for invalid statedim, offset coefficients, or mismatched result coefficients.
+        @test_throws r"^ArgumentError: HamiltonianSINDyVectorField state dimension must be ≥ 2, got 1$" HamiltonianSINDyVectorField(
+            parameters(res_can), hf_can.ż, 1)
+        @test_throws r"^ArgumentError: offset arrays are not supported" HamiltonianSINDyVectorField(
+            ZeroBasedStateVector(parameters(res_can)), hf_can.ż, 2)
+        res_bad_coeffs = HamiltonianSINDyResult(
+            HamiltonianSINDy(basis2; λ = 0.05), [0.5, 0.5], hf_can)
+        @test_throws r"^DimensionMismatch: result\.coefficients has length 2, expected 5$" HamiltonianSINDyVectorField(
+            res_bad_coeffs)
+    end
+end
+
+@testset "Complex ConstantStructure with real data and Float32 precision" begin
+    rng = MersenneTwister(5301)
+    X64 = randn(rng, 2, 50)
+    dX64 = reduce(hcat, [[X64[2, j], -X64[1, j]] for j in 1:50])
+    Δt64 = 0.01
+    xs64 = [randn(rng, 2) for _ in 1:50]
+    ys64 = [_noncanon_midpoint_step(z -> [z[2], -z[1]], x, Δt64, 4) for x in xs64]
+
+    # For B = [0 im; -im 0] and H = -0.5im (q² + p²), B ∇H = [p, -q] (real dynamics).
+    # Complex ConstantStructure promotes T to complex(T) while preserving real precision T.
+    for (T_real, T_struct, T_exp) in (
+        (Float64, ComplexF64, ComplexF64),
+        (Float32, ComplexF32, ComplexF32),
+        (Float32, ComplexF64, ComplexF32)
+    )
+        B_c = T_struct[0 im; -im 0]
+        a_expected = T_exp[0, 0, -T_exp(0.5im), 0, -T_exp(0.5im)]
+        atol_lin = T_real === Float32 ? 1.0f-3 : 1e-6
+        atol_flow = T_real === Float32 ? 1.0f-2 : 1e-4
+
+        sd = SINDyData(T_real.(X64), T_real.(dX64))
+        res_sd = identify(sd,
+            HamiltonianSINDy(λ = T_real(0.05), polyorder = 2;
+                structure = ConstantStructure(B_c)))
+        @test eltype(parameters(res_sd)) === T_exp
+        @test isapprox(parameters(res_sd), a_expected; atol = atol_lin)
+
+        Δt = T_real(Δt64)
+        td = TrajectoryData([T_real.(x) for x in xs64], [T_real.(y) for y in ys64], Δt)
+        res_td = identify(td,
+            HamiltonianSINDy(λ = T_real(0.05), integrator_timestep = Δt, polyorder = 2;
+                structure = ConstantStructure(B_c)))
+        @test eltype(parameters(res_td)) === T_exp
+        @test isapprox(parameters(res_td), a_expected; atol = atol_flow)
+    end
+
+    # Real Float64 or Int ConstantStructure on Float32 data MUST preserve Float32 precision.
+    sd32 = SINDyData(Float32.(X64), Float32.(dX64))
+    td32 = TrajectoryData(
+        [Float32.(x) for x in xs64], [Float32.(y) for y in ys64], 0.01f0)
+    a32_expected = Float32[0.0, 0.0, 0.5, 0.0, 0.5]
+    for B_real in (Float64[0 1; -1 0], Int[0 1; -1 0])
+        res_sd32 = identify(sd32,
+            HamiltonianSINDy(λ = 0.05f0, polyorder = 2;
+                structure = ConstantStructure(B_real)))
+        @test eltype(parameters(res_sd32)) === Float32
+        @test isapprox(parameters(res_sd32), a32_expected; atol = 1.0f-3)
+
+        res_td32 = identify(td32,
+            HamiltonianSINDy(λ = 0.05f0, integrator_timestep = 0.01f0, polyorder = 2;
+                structure = ConstantStructure(B_real)))
+        @test eltype(parameters(res_td32)) === Float32
+        @test isapprox(parameters(res_td32), a32_expected; atol = 1.0f-2)
     end
 end

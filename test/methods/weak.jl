@@ -1328,4 +1328,34 @@ end
         wd_err,
         HamiltonianSINDy(polyorder = 2;
             structure = ConstantStructure([0.0 1.0 0.0; -1.0 0.0 0.0; 0.0 0.0 0.0])))
+
+    # Complex ConstantStructure with real WeakData, plus Float32 precision preservation with
+    # real Float64/Int ConstantStructure.
+    t_ho64 = collect(range(0.0, 4.0; length = 101))
+    X_ho64 = reduce(hcat, [[cos(tk), -sin(tk)] for tk in t_ho64])
+    for (T_real, T_struct, T_exp) in (
+        (Float64, ComplexF64, ComplexF64),
+        (Float32, ComplexF32, ComplexF32),
+        (Float32, ComplexF64, ComplexF32)
+    )
+        B_c = T_struct[0 im; -im 0]
+        a_expected = T_exp[0, 0, -T_exp(0.5im), 0, -T_exp(0.5im)]
+        wd_c = WeakData(T_real.(t_ho64), T_real.(X_ho64))
+        res_c = identify(wd_c,
+            HamiltonianSINDy(λ = T_real(0.05), polyorder = 2;
+                structure = ConstantStructure(B_c)))
+        @test eltype(parameters(res_c)) === T_exp
+        @test isapprox(
+            parameters(res_c), a_expected; atol = T_real === Float32 ? 2.0f-3 : 1e-3)
+    end
+
+    wd_ho32 = WeakData(Float32.(t_ho64), Float32.(X_ho64))
+    a32_ho = Float32[0.0, 0.0, 0.5, 0.0, 0.5]
+    for B_real in (Float64[0 1; -1 0], Int[0 1; -1 0])
+        res_r32 = identify(wd_ho32,
+            HamiltonianSINDy(λ = 0.05f0, polyorder = 2;
+                structure = ConstantStructure(B_real)))
+        @test eltype(parameters(res_r32)) === Float32
+        @test isapprox(parameters(res_r32), a32_ho; atol = 2.0f-3)
+    end
 end
