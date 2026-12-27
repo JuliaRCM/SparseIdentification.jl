@@ -46,7 +46,7 @@ function anharmonic_ham_rhs(z)
     return [1.2 * p, -1.7 * q - 1.2 * q^3]
 end
 
-# ── 1. Ensemble validation and guards (MU1, MU2, MU5) ────────────────────────────────────────
+# ── 1. Ensemble validation and guards ────────────────────────────────────────────────────────
 
 @testset "ensemble_identify validation and guards" begin
     rng_data = MersenneTwister(101)
@@ -55,20 +55,20 @@ end
     prob = SINDyData(X, A * X)
     method = SINDy(CompoundBasis(polyorder = 2); λ = 0.05)
 
-    # MU1: nmodels ≥ 1 guard (including Bool rejection).
+    # nmodels ≥ 1 guard (including Bool rejection).
     for bad_n in (0, -1, -10, false, true)
         @test_throws r"^ArgumentError: nmodels must be an integer ≥ 1" ensemble_identify(
             prob, method; nmodels = bad_n)
     end
 
-    # MU2: finite 0 < fraction ≤ 1 guard.
+    # Finite 0 < fraction ≤ 1 guard.
     for bad_f in (0.0, -0.0, -0.2, 1.1, NaN, Inf, -Inf, 0.0f0, nextfloat(1.0f0), false,
         true)
         @test_throws r"^ArgumentError: fraction must be finite with 0 < fraction ≤ 1" ensemble_identify(
             prob, method; nmodels = 3, fraction = bad_f)
     end
 
-    # MU2: finite 0 ≤ inclusion_threshold ≤ 1 guard.
+    # Finite 0 ≤ inclusion_threshold ≤ 1 guard.
     for bad_t in (-0.1, -nextfloat(0.0), 1.1, NaN, Inf, -Inf, -eps(Float32),
         nextfloat(1.0f0), false, true)
         @test_throws r"^ArgumentError: inclusion_threshold must be finite with 0 ≤ inclusion_threshold ≤ 1" ensemble_identify(
@@ -79,7 +79,7 @@ end
     @test_throws r"^ArgumentError: rng must be a Random\.AbstractRNG" ensemble_identify(
         prob, method; nmodels = 3, rng = 42)
 
-    # MU5: WeakData subsample size k < 4 rejected cleanly.
+    # WeakData subsample size k < 4 rejected cleanly.
     t6 = collect(range(0.0, 1.0; length = 6))
     wprob6 = WeakData(t6, [cos.(t6)'; -sin.(t6)'])
     @test_throws r"^ArgumentError: WeakData ensemble subsampling requires at least 4 samples" ensemble_identify(
@@ -119,7 +119,7 @@ end
         prob_vec = SINDyData([X[:, j] for j in axes(X, 2)], [dX[:, j] for j in axes(dX, 2)])
         method_s = SINDy(CompoundBasis(polyorder = 2); λ = T(0.08))
 
-        # MU4: deterministic seeded reproducibility, independent of default_rng state.
+        # Deterministic seeded reproducibility, independent of default_rng state.
         er1 = ensemble_identify(prob_mat, method_s; nmodels = 12, fraction = 0.75,
             inclusion_threshold = 0.5, rng = MersenneTwister(42))
         rand(Random.default_rng(), 17)
@@ -137,7 +137,7 @@ end
         @test er1.samples == er2.samples
         @test er1.samples != er3.samples
 
-        # Precision and accessor checks (§V).
+        # Precision and accessor checks.
         @test eltype(parameters(er1)) === T
         @test parameters(er1) === er1.coefficients
         @test datatype(er1) === T
@@ -196,7 +196,7 @@ end
         @test eltype(parameters(er_h1.result)) === T
         @test nterms(er_h1) == 3
 
-        # WeakData + SINDy and WeakData + HamiltonianSINDy on a non-uniform grid (MU5).
+        # WeakData + SINDy and WeakData + HamiltonianSINDy on a non-uniform grid.
         t_nu64 = nonuniform_grid(4.0, 150)
         X_w64 = rk4_integrate(
             x -> [-0.2 * x[1] + 1.7 * x[2], -1.7 * x[1] - 0.2 * x[2]], [1.1, -0.4], t_nu64)
@@ -236,7 +236,7 @@ end
     end
 end
 
-# ── 3. ensemble_identify edge cases, thresholding (MU3), constraints, STRidge, non-concrete ──
+# ── 3. ensemble_identify edge cases, thresholding, constraints, STRidge, non-concrete ────────
 
 @testset "ensemble_identify edge cases and consensus thresholding" begin
     rng_d = MersenneTwister(303)
@@ -246,7 +246,7 @@ end
     prob = SINDyData(X64, dX64)
     method = SINDy(CompoundBasis(polyorder = 2); λ = 0.04)
 
-    # MU3: explicit test where at least one entry has 0 < p_inc < inclusion_threshold AND
+    # Explicit test where at least one entry has 0 < p_inc < inclusion_threshold AND
     # median != 0, so unthresholded median_coefficients differs from thresholded coefficients.
     er_base = ensemble_identify(prob, method; nmodels = 30, fraction = 0.5,
         inclusion_threshold = 0.95, rng = MersenneTwister(304))
@@ -309,7 +309,7 @@ end
         @test all(iszero, s[n_basis, :])
     end
 
-    # Non-concrete Matrix{Real} inputs (§L).
+    # Non-concrete Matrix{Real} inputs.
     prob_real = SINDyData(Matrix{Real}(X64), Matrix{Real}(A64 * X64))
     er_real = ensemble_identify(prob_real, SINDy(CompoundBasis(polyorder = 2); λ = 0.08);
         nmodels = 6, fraction = 0.8, rng = MersenneTwister(44))
@@ -331,7 +331,7 @@ end
     @test isapprox(parameters(er_cplx), transpose(Ac); rtol = 0.05)
 end
 
-# ── 4. 10% noise benchmark: ensemble_identify vs single-shot SINDy (MU3) ─────────────────────
+# ── 4. 10% noise benchmark: ensemble_identify vs single-shot SINDy ───────────────────────────
 
 @testset "ensemble_identify improves support precision at 10% noise" begin
     for T in (Float32, Float64)
@@ -382,7 +382,7 @@ end
     end
 end
 
-# ── 5. pareto_sweep validation and guards (MU6, MU7) ─────────────────────────────────────────
+# ── 5. pareto_sweep validation and guards ────────────────────────────────────────────────────
 
 @testset "pareto_sweep validation and guards" begin
     rng_d = MersenneTwister(505)
@@ -391,30 +391,30 @@ end
     prob = SINDyData(X, A * X)
     method = SINDy(CompoundBasis(polyorder = 2); λ = 0.05)
 
-    # MU6: empty λs rejected.
+    # Empty λs rejected.
     @test_throws r"^ArgumentError: λs must be non-empty" pareto_sweep(
         prob, method, Float64[])
     @test_throws r"^ArgumentError: λs must be non-empty" pareto_sweep(
         prob, method, Float32[])
 
-    # MU6: negative, non-finite, or Bool λ rejected.
+    # Negative, non-finite, or Bool λ rejected.
     for bad_λs in ([-0.1, 0.1], [0.0, NaN], [0.0, Inf], [0.0, -Inf], [true, false],
         Any[0.0, "bad"])
         @test_throws r"^ArgumentError: every λ in λs must be a finite non-negative real number" pareto_sweep(
             prob, method, bad_λs)
     end
 
-    # MU7: unknown criterion rejected.
+    # Unknown criterion rejected.
     for bad_crit in (:bad, :aic, :l2, :mse)
         @test_throws r"^ArgumentError: criterion must be :aicc, :bic, or :rollout" pareto_sweep(
             prob, method, [0.0, 0.1]; criterion = bad_crit)
     end
 
-    # MU7: criterion = :rollout without validation rejected.
+    # criterion = :rollout without validation rejected.
     @test_throws r"^ArgumentError: criterion = :rollout requires a validation dataset" pareto_sweep(
         prob, method, [0.0, 0.1]; criterion = :rollout)
 
-    # MU7: criterion = :rollout with SINDyData validation rejected (no time grid).
+    # criterion = :rollout with SINDyData validation rejected (no time grid).
     @test_throws r"^ArgumentError: criterion = :rollout requires validation to be WeakData or TrajectoryData" pareto_sweep(
         prob, method, [0.0, 0.1]; criterion = :rollout, validation = prob)
 
@@ -437,7 +437,7 @@ end
         prob, method, [0.0, 0.1]; criterion = :aicc, validation = tprob)
 end
 
-# ── 6. pareto_sweep :aicc and :bic analytic formulas, model selection, and MU8/MU9 ───────────
+# ── 6. pareto_sweep :aicc and :bic analytic formulas, model selection, and options ───────────
 
 @testset "pareto_sweep :aicc and :bic formulas, selection, and method preservation" begin
     for T in (Float32, Float64)
@@ -476,7 +476,7 @@ end
             @test nterms(psr) == psr.nterms[psr.best_index]
             @test occursin("ParetoSweepResult", sprint(show, psr))
 
-            # Verify analytic formula for each λ to 64 * eps(T) (kills MU8).
+            # Verify analytic formula for each λ to 64 * eps(T).
             for i in eachindex(λs)
                 res_i = psr.results[i]
                 k_i = nterms(res_i)
@@ -494,7 +494,7 @@ end
                 @test isapprox(psr.scores[i], expected_score; rtol = 64 * eps(T))
             end
 
-            # Model selection rejects both overfit (λ = 0) and empty (λ = 10.0) (kills MU8).
+            # Model selection rejects both overfit (λ = 0) and empty (λ = 10.0).
             @test psr.best_index in (3, 4)
             @test psr.nterms[psr.best_index] == 5
             @test psr.nterms[2] > 5   # λ = 0 is overfit
@@ -591,7 +591,7 @@ end
     @test isfinite(psr_n1.scores[2])                       # k = 0, n_obs = 1 => finite
     @test psr_n1.best_index == 2
 
-    # MU9: _with_lambda preserves normalize_columns and γ for both SINDy and HamiltonianSINDy.
+    # _with_lambda preserves normalize_columns and γ for both SINDy and HamiltonianSINDy.
     rng_ms = MersenneTwister(609)
     # Multi-scale states: x₁ ~ O(1e-2), x₂ ~ O(1e2) so column norms differ by ~1e4.
     X_ms = vcat(1e-2 .* randn(rng_ms, 1, 100), 1e2 .* randn(rng_ms, 1, 100))
@@ -643,14 +643,14 @@ end
         @test all(iszero, parameters(r)[1, :])
     end
 
-    # Non-concrete Matrix{Real} in pareto_sweep (§L).
+    # Non-concrete Matrix{Real} in pareto_sweep.
     prob_real = SINDyData(Matrix{Real}(X_ms), Matrix{Real}(dX_ms))
     psr_real = pareto_sweep(prob_real, SINDy(PolynomialBasis(1); λ = 0.05),
         [0.0, 0.05, 10.0]; criterion = :bic)
     @test all(r -> eltype(parameters(r)) === Float64, psr_real.results)
 end
 
-# ── 7. pareto_sweep :rollout on WeakData & TrajectoryData + divergence guard (MU10) ──────────
+# ── 7. pareto_sweep :rollout on WeakData & TrajectoryData + divergence guard ─────────────────
 
 @testset "pareto_sweep :rollout on WeakData, TrajectoryData, and divergence guard" begin
     for T in (Float32, Float64)
@@ -715,7 +715,7 @@ end
         @test psr_hr.best_index == 2
         @test psr_hr.scores[2] < psr_hr.scores[3]
 
-        # MU10: Unstable / diverging model returns +Inf without crashing.
+        # Unstable / diverging model returns +Inf without crashing.
         # Training points on [-0.2, 0.2] fit ẋ = -1.5 x + 15 x³ at λ = 0 (explodes on x₀ = 1.5
         # -> +Inf), prune x³ to keep stable -1.5 x at λ = 0.6, and return empty model at λ = 10.
         x_small = reshape(collect(range(-0.2, 0.2; length = 60)), 1, :)
@@ -809,4 +809,24 @@ end
     psr_mix = pareto_sweep(prob32, SINDy(PolynomialBasis(1); λ = 0.05),
         [0.0, 0.05, 10.0]; criterion = :bic)
     @test all(r -> eltype(parameters(r)) === Float32, psr_mix.results)
+
+    # Non-dyadic Float64 inclusion_threshold (0.7) on Float32 data must retain terms whose
+    # empirical inclusion probability equals 7/10 = 0.7f0 (no Float32→Float64 rounding drop).
+    rng_f32t = MersenneTwister(42)
+    X32_t = Float32.(randn(rng_f32t, 2, 80))
+    dX32_t = Float32[-0.2 1.7; -1.7 -0.2] * X32_t .+
+             0.22f0 .* Float32.(randn(rng_f32t, 2, 80))
+    er_f32t = ensemble_identify(SINDyData(X32_t, dX32_t),
+        SINDy(CompoundBasis(polyorder = 2); λ = 0.04f0);
+        nmodels = 10, fraction = 0.5, inclusion_threshold = 0.7, rng = MersenneTwister(304))
+    counts_f32t = [count(!iszero, [s[i] for s in er_f32t.samples])
+                   for i in eachindex(er_f32t.coefficients)]
+    @test any(==(7), counts_f32t)
+    for i in eachindex(er_f32t.coefficients)
+        if counts_f32t[i] == 7
+            @test er_f32t.inclusion_probabilities[i] == 0.7f0
+            @test er_f32t.coefficients[i] == er_f32t.median_coefficients[i]
+            @test !iszero(er_f32t.coefficients[i])
+        end
+    end
 end

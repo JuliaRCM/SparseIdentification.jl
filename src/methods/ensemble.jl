@@ -291,16 +291,19 @@ function ensemble_identify(problem::IdentificationProblem, method::Sparsificatio
     end
 
     T = eltype(CT)
+    R = real(T)
+    fraction_r = R(fraction_ft)
+    threshold_r = R(threshold_ft)
     med = _ensemble_median(samples)
     μ = _ensemble_mean(samples)
     σ = _ensemble_std(samples, μ)
     probs = _inclusion_probabilities(samples)
-    consensus = ifelse.(probs .>= threshold_ft, med, zero(T))
+    consensus = ifelse.(probs .>= threshold_r, med, zero(T))
     cons_res = _consensus_result(first_res, consensus)
 
     return EnsembleResult(
         method, consensus, med, μ, σ, probs, samples,
-        nmodels_int, fraction_ft, threshold_ft, cons_res)
+        nmodels_int, fraction_r, threshold_r, cons_res)
 end
 
 # ── ParetoSweepResult and pareto_sweep ───────────────────────────────────────────────────────
@@ -377,12 +380,12 @@ function _prepare_residual_eval(
     dX_mat = _as_typed_matrix(eval_problem.ẋ, T)
     (all(isfinite, X_mat) && all(isfinite, dX_mat)) ||
         throw(ArgumentError("evaluation SINDyData contains non-finite values"))
-    Θ = Matrix{T}(evaluate(X_mat, basis(first_res)))
+    Θ = convert(Matrix{T}, evaluate(X_mat, basis(first_res)))::Matrix{T}
     target = Matrix{T}(transpose(dX_mat))
     n_obs = length(target)
     target_scale = _mean_sq_norm(target, R)
     return function (res::SINDyResult)
-        res_mat = Θ * Matrix{T}(parameters(res)) .- target
+        res_mat = Θ * convert(Matrix{T}, parameters(res)) .- target
         return (_mean_sq_norm(res_mat, R), n_obs, target_scale)
     end
 end
@@ -400,7 +403,7 @@ function _prepare_residual_eval(
     n_obs = length(b_H)
     target_scale = _mean_sq_norm(b_H, R)
     return function (res::HamiltonianSINDyResult)
-        r = Θ_H * Vector{T}(parameters(res)) .- b_H
+        r = Θ_H * convert(Vector{T}, parameters(res)) .- b_H
         return (_mean_sq_norm(r, R), n_obs, target_scale)
     end
 end
@@ -422,7 +425,7 @@ function _prepare_residual_eval(
     n_obs = length(target)
     target_scale = _mean_sq_norm(target, R)
     return function (res::SINDyResult)
-        res_mat = G * Matrix{T}(parameters(res)) .- target
+        res_mat = G * convert(Matrix{T}, parameters(res)) .- target
         return (_mean_sq_norm(res_mat, R), n_obs, target_scale)
     end
 end
@@ -439,7 +442,7 @@ function _prepare_residual_eval(
     n_obs = length(b_H)
     target_scale = _mean_sq_norm(b_H, R)
     return function (res::HamiltonianSINDyResult)
-        r = G_H * Vector{T}(parameters(res)) .- b_H
+        r = G_H * convert(Vector{T}, parameters(res)) .- b_H
         return (_mean_sq_norm(r, R), n_obs, target_scale)
     end
 end
@@ -461,7 +464,7 @@ function _prepare_residual_eval(
     diffs = Y_mat .- X_mat
     target_scale = _mean_sq_norm(diffs, R)
     return function (res::HamiltonianSINDyResult)
-        a = Vector{T}(parameters(res))
+        a = convert(Vector{T}, parameters(res))
         r = Vector{T}(undef, n_obs)
         x̄ = Vector{T}(undef, nd)
         f = Vector{T}(undef, nd)
@@ -696,6 +699,12 @@ function _collect_lambdas(λs)
     return convert(Vector{LT}, vals)
 end
 
+_eval_problem_eltype(p::SINDyData) = promote_type(_data_eltype(p.x), _data_eltype(p.ẋ))
+function _eval_problem_eltype(p::TrajectoryData)
+    promote_type(_data_eltype(p.x), _data_eltype(p.y))
+end
+_eval_problem_eltype(p::WeakData) = _data_eltype(p.x)
+
 """
     pareto_sweep(problem, method, λs;
         criterion = :aicc, validation = nothing, kwargs...) -> ParetoSweepResult
@@ -730,12 +739,6 @@ julia> psr.nterms[psr.best_index]
 4
 ```
 """
-_eval_problem_eltype(p::SINDyData) = promote_type(_data_eltype(p.x), _data_eltype(p.ẋ))
-function _eval_problem_eltype(p::TrajectoryData)
-    promote_type(_data_eltype(p.x), _data_eltype(p.y))
-end
-_eval_problem_eltype(p::WeakData) = _data_eltype(p.x)
-
 function pareto_sweep(problem::IdentificationProblem, method::SparsificationMethod, λs;
         criterion::Symbol = :aicc,
         validation = nothing,
