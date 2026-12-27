@@ -63,7 +63,7 @@ end
     @test arrtype(data) <: AbstractMatrix
     @test arrtype(weak) <: AbstractMatrix
 
-    # `HamiltonianSINDy` accepts `SINDyData` (linear vector-field matching), while `SINDy` still
+    # `HamiltonianSINDy` accepts `SINDyData` (linear vector-field matching), while `SINDy`
     # refuses `TrajectoryData` with an `ArgumentError`.
     @test identify(data, HamiltonianSINDy(λ = 0.05, polyorder = 2)) isa
           HamiltonianSINDyResult

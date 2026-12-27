@@ -454,17 +454,18 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
 
     T = _concrete_numeric_float_type(
         promote_type(_data_eltype(problem.x), _data_eltype(problem.ẋ)))
-    xs = [Vector{T}(x) for x in _as_vector_of_states(problem.x)]
-    b_H = vec(Matrix{T}(_as_matrix_of_states(problem.ẋ)))
-    all(x -> all(isfinite, x), xs) ||
+    X_mat = _as_typed_matrix(problem.x, T)
+    dX_mat = _as_typed_matrix(problem.ẋ, T)
+    all(isfinite, X_mat) ||
         throw(ArgumentError("state data x contains non-finite values"))
-    all(isfinite, b_H) ||
+    all(isfinite, dX_mat) ||
         throw(ArgumentError("derivative data ẋ contains non-finite values"))
 
-    Θ_H = _hamiltonian_design_matrix(hfuns, xs, T)
+    Θ_H = _hamiltonian_design_matrix(hfuns, eachcol(X_mat), T)
     all(isfinite, Θ_H) || throw(ArgumentError(
         "symplectic-gradient design matrix Θ_H contains non-finite values"))
 
+    b_H = vec(dX_mat)
     coeffs = vec(_linear_sparsify(
         Θ_H, reshape(b_H, 1, :), sparsity_threshold(method), nloops(method),
         normalize_columns(method), ridge_penalty(method), solver, constraints))

@@ -161,30 +161,11 @@ function _weak_integrate_rhs(X_mat::Matrix{T}, starts::Vector{Int}, K::Int,
     return B
 end
 
-function identify(problem::WeakData, method::SINDy;
-        solver::AbstractSolver = JuliaLeastSquare(),
-        test_basis = WeakTestBasis(),
-        constraints = nothing)
-    test_basis isa WeakTestBasis || throw(ArgumentError(
-        "test_basis must be a WeakTestBasis, got $(typeof(test_basis))"))
-
-    T = _weak_work_type(problem)
-    R = real(T)
-    X_mat = Matrix{T}(_as_matrix_of_states(problem.x))
-    all(isfinite, X_mat) ||
-        throw(ArgumentError("WeakData state data x contains non-finite values"))
-
-    starts, K, w_ψ, w_dψ = _weak_quadrature(test_basis, problem.t, R)
-    Θ = evaluate(X_mat, method.basis)
-    all(isfinite, Θ) ||
-        throw(ArgumentError("basis evaluation on WeakData produced non-finite values"))
-
-    T_eff = float(promote_type(T, _element_type(Θ)))
+# Integrate `∫ ψ_m(t) Θ(z(t)) dt / L_m` for every library column and subdomain.
+function _weak_integrate_basis(Θ::AbstractMatrix, starts::Vector{Int}, K::Int,
+        w_ψ::Matrix{R}, ::Type{T_eff}) where {R <: AbstractFloat, T_eff}
     n_cols = size(Θ, 2)
     M = length(starts)
-    d = size(X_mat, 1)
-    _validate_sindy_constraints(constraints, n_cols, d)
-
     G = Matrix{T_eff}(undef, M, n_cols)
     @inbounds for k in 1:n_cols
         for m in 1:M
@@ -196,7 +177,24 @@ function identify(problem::WeakData, method::SINDy;
             G[m, k] = acc
         end
     end
+    return G
+end
 
+# Function barrier after `evaluate` (whose return type is `Any`) so weak quadrature and sparse
+# regression run with concrete `Θ` and `T_eff`.
+function _weak_sindy_solve(
+        Θ::AbstractMatrix, X_mat::Matrix{T}, starts::Vector{Int}, K::Int,
+        w_ψ::Matrix{R}, w_dψ::Matrix{R}, method::SINDy, solver, constraints) where {
+        T, R <: AbstractFloat}
+    all(isfinite, Θ) ||
+        throw(ArgumentError("basis evaluation on WeakData produced non-finite values"))
+
+    T_eff = float(promote_type(T, _element_type(Θ)))
+    n_cols = size(Θ, 2)
+    d = size(X_mat, 1)
+    _validate_sindy_constraints(constraints, n_cols, d)
+
+    G = _weak_integrate_basis(Θ, starts, K, w_ψ, T_eff)
     B_raw = _weak_integrate_rhs(X_mat, starts, K, w_dψ)
     B = T_eff === T ? B_raw : Matrix{T_eff}(B_raw)
     (all(isfinite, G) && all(isfinite, B)) ||
@@ -205,6 +203,24 @@ function identify(problem::WeakData, method::SINDy;
     Ξ = _linear_sparsify(G, B, sparsity_threshold(method), nloops(method),
         normalize_columns(method), ridge_penalty(method), solver, constraints)
     return SINDyResult(method, Ξ)
+end
+
+function identify(problem::WeakData, method::SINDy;
+        solver::AbstractSolver = JuliaLeastSquare(),
+        test_basis = WeakTestBasis(),
+        constraints = nothing)
+    test_basis isa WeakTestBasis || throw(ArgumentError(
+        "test_basis must be a WeakTestBasis, got $(typeof(test_basis))"))
+
+    T = _weak_work_type(problem)
+    R = real(T)
+    X_mat = _as_typed_matrix(problem.x, T)
+    all(isfinite, X_mat) ||
+        throw(ArgumentError("WeakData state data x contains non-finite values"))
+
+    starts, K, w_ψ, w_dψ = _weak_quadrature(test_basis, problem.t, R)
+    Θ = evaluate(X_mat, method.basis)
+    return _weak_sindy_solve(Θ, X_mat, starts, K, w_ψ, w_dψ, method, solver, constraints)
 end
 
 function identify(problem::WeakData, method::HamiltonianSINDy;
@@ -222,13 +238,12 @@ function identify(problem::WeakData, method::HamiltonianSINDy;
 
     T = _weak_work_type(problem)
     R = real(T)
-    X_mat = Matrix{T}(_as_matrix_of_states(problem.x))
+    X_mat = _as_typed_matrix(problem.x, T)
     all(isfinite, X_mat) ||
         throw(ArgumentError("WeakData state data x contains non-finite values"))
 
     starts, K, w_ψ, w_dψ = _weak_quadrature(test_basis, problem.t, R)
-    xs_T = [X_mat[:, j] for j in axes(X_mat, 2)]
-    Θ_H = _hamiltonian_design_matrix(hfuns, xs_T, T)
+    Θ_H = _hamiltonian_design_matrix(hfuns, eachcol(X_mat), T)
     all(isfinite, Θ_H) || throw(ArgumentError(
         "symplectic-gradient design matrix Θ_H contains non-finite values"))
 

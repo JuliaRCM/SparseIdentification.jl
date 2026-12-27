@@ -245,6 +245,11 @@ _as_vector_of_states(x::AbstractVector{<:AbstractVector}) = x
 _as_matrix_of_states(x::AbstractMatrix) = x
 _as_matrix_of_states(x::AbstractVector{<:AbstractVector}) = reduce(hcat, x)
 
+function _as_typed_matrix(x, ::Type{T}) where {T}
+    X = _as_matrix_of_states(x)
+    return X isa Matrix{T} ? X : Matrix{T}(X)
+end
+
 function Base.show(io::IO, problem::SINDyData)
     print(io, "SINDyData with ", nsamples(problem), " snapshots of dimension ",
         statedimension(problem))
