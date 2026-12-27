@@ -305,3 +305,85 @@ end
     @test_throws r"^ArgumentError: SINDy cannot be applied to TrainingData\. " identify(
         canonical_data(zs), SINDy(CompoundBasis(polyorder = 2); λ = 0.05))
 end
+
+struct ZeroBasedRCM3D{T, A <: AbstractArray{T, 3}} <: AbstractArray{T, 3}
+    parent::A
+end
+Base.size(a::ZeroBasedRCM3D) = size(a.parent)
+Base.axes(a::ZeroBasedRCM3D) = map(n -> 0:(n - 1), size(a.parent))
+Base.getindex(a::ZeroBasedRCM3D, i::Int, j::Int, k::Int) = a.parent[i + 1, j + 1, k + 1]
+
+@testset "WeakData from ReducedComplexityModeling.TrainingData" begin
+    # 2D (d × N) and single-member 3D (d × 1 × N) layouts succeed on both uniform and non-uniform
+    # grids in Float32 and Float64; multi-member 3D and other ranks are refused.
+    A64 = [-0.1 2.0; -2.0 -0.1]
+    x0_64 = [1.4, -0.7]
+    for T in (Float32, Float64)
+        n = 121
+        t_unif = T.(collect(range(0.0, 4.0; length = n)))
+        t_nonunif = T.(collect(0.0:(1.0 / (n - 1)):1.0) .^ 1.25 .* 4.0)
+        for t in (t_unif, t_nonunif)
+            X = reduce(hcat, [T.(exp(Float64(tk) .* A64) * x0_64) for tk in t])
+
+            td2 = TrainingData{IntrinsicSpace, StateData, CanonicalHamiltonianSystem}(t, X)
+            wd2 = WeakData(td2)
+            @test wd2 isa WeakData
+            @test nsamples(wd2) == n
+            @test statedimension(wd2) == 2
+            @test datatype(wd2) === T
+
+            res2 = identify(wd2, SINDy(CompoundBasis(polyorder = 2); λ = T(0.05)))
+            Ξ2 = parameters(res2)
+            @test eltype(Ξ2) === T
+            @test isapprox(Ξ2[2:3, :], T.(A64'); atol = T === Float32 ? 2.0f-2 : 5e-3)
+
+            td3 = TrainingData{IntrinsicSpace, StateData, CanonicalHamiltonianSystem}(
+                t, reshape(X, 2, 1, n))
+            wd3 = WeakData(td3)
+            @test wd3 isa WeakData
+            @test nsamples(wd3) == n
+            @test statedimension(wd3) == 2
+            @test datatype(wd3) === T
+            res3 = identify(wd3, SINDy(CompoundBasis(polyorder = 2); λ = T(0.05)))
+            @test parameters(res3) == Ξ2
+        end
+    end
+
+    # Multi-member 3D (d × M × N with M ≠ 1) and non-2D/3D ranks are refused.
+    t_small = collect(range(0.0, 1.0; length = 10))
+    @test_throws r"^ArgumentError: WeakData\(TrainingData\) requires a single trajectory" WeakData(
+        TrainingData{IntrinsicSpace, StateData, CanonicalHamiltonianSystem}(
+        t_small, zeros(2, 2, 10)))
+    @test_throws r"^ArgumentError: WeakData\(TrainingData\) requires a single trajectory" WeakData(
+        TrainingData{IntrinsicSpace, StateData, CanonicalHamiltonianSystem}(
+        t_small, zeros(2, 0, 10)))
+    @test_throws r"^ArgumentError: WeakData\(TrainingData\) expects 2D \(d×N\) or single-member 3D" WeakData(
+        TrainingData{IntrinsicSpace, StateData, CanonicalHamiltonianSystem}(
+        t_small, zeros(10)))
+    @test_throws r"^ArgumentError: WeakData\(TrainingData\) expects 2D \(d×N\) or single-member 3D" WeakData(
+        TrainingData{IntrinsicSpace, StateData, CanonicalHamiltonianSystem}(
+        t_small, zeros(2, 1, 1, 10)))
+
+    # Invalid time grid in TrainingData is caught by WeakData validation.
+    @test_throws r"^ArgumentError: WeakData time grid t must be strictly increasing" WeakData(
+        TrainingData{IntrinsicSpace, StateData, CanonicalHamiltonianSystem}(
+        [0.0, 0.5, 0.5, 1.0], zeros(2, 4)))
+
+    # 0-based 3D (d × 1 × N) offset array is refused by require_one_based_indexing.
+    td_off = TrainingData{IntrinsicSpace, StateData, CanonicalHamiltonianSystem}(
+        [0.0, 0.5, 1.0, 1.5], ZeroBasedRCM3D(zeros(2, 1, 4)))
+    @test_throws r"^ArgumentError: offset arrays are not supported" WeakData(td_off)
+
+    # Non-StateData kinds (such as VectorFieldData) are rejected with the TrainingData tags.
+    @test_throws r"^ArgumentError: WeakData\(TrainingData\) requires StateData, got TrainingData\{.*VectorFieldData" WeakData(
+        TrainingData{IntrinsicSpace, VectorFieldData, CanonicalHamiltonianSystem}(
+        t_small, zeros(2, 10)))
+
+    # Non-canonical StateData remains usable with plain Weak SINDy.
+    t_nc = collect(range(0.0, 4.0; length = 121))
+    X_nc = reduce(hcat, [exp(tk .* A64) * x0_64 for tk in t_nc])
+    td_nc = TrainingData{ObservableSpace, StateData, NoncanonicalHamiltonianSystem}(
+        t_nc, X_nc)
+    res_nc = identify(WeakData(td_nc), SINDy(CompoundBasis(polyorder = 2); λ = 0.05))
+    @test isapprox(parameters(res_nc)[2:3, :], A64'; atol = 5e-3)
+end

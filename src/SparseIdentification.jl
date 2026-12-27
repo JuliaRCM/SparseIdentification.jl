@@ -68,7 +68,7 @@ export solve
 
 include("solvers.jl")
 
-export IdentificationProblem, SINDyData, TrajectoryData
+export IdentificationProblem, SINDyData, TrajectoryData, WeakData
 export statedimension
 
 include("trainingdata.jl")
@@ -89,6 +89,10 @@ export strip_constants, degreesoffreedom
 
 include("methods/hamiltonian.jl")
 include("methods/hamiltonian_sindy.jl")
+
+export WeakTestBasis
+
+include("methods/weak.jl")
 
 include("geometricequations.jl")
 

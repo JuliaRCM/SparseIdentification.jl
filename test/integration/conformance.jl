@@ -44,21 +44,29 @@ end
 @testset "Problems are GeometricBase problems" begin
     data = SINDyData(randn(2, 20), randn(2, 20))
     traj = TrajectoryData([randn(2) for _ in 1:8], [randn(2) for _ in 1:8], 0.01)
+    weak = WeakData(collect(range(0.0, 1.0; length = 20)), randn(2, 20))
 
     @test data isa GeometricBase.AbstractProblem
     @test traj isa GeometricBase.AbstractProblem
+    @test weak isa GeometricBase.AbstractProblem
     @test data isa IdentificationProblem
+    @test weak isa IdentificationProblem
 
     @test nsamples(data) == 20
     @test nsamples(traj) == 8
+    @test nsamples(weak) == 20
     @test statedimension(data) == 2
+    @test statedimension(weak) == 2
     @test timestep(traj) == 0.01
     @test datatype(data) == Float64
+    @test datatype(weak) == Float64
     @test arrtype(data) <: AbstractMatrix
+    @test arrtype(weak) <: AbstractMatrix
 
-    # An unimplemented (problem, method) pair names what is missing rather than raising a
-    # MethodError from several layers down.
-    @test_throws ArgumentError identify(data, HamiltonianSINDy(λ = 0.05, polyorder = 2))
+    # `HamiltonianSINDy` accepts `SINDyData` (linear vector-field matching), while `SINDy`
+    # refuses `TrajectoryData` with an `ArgumentError`.
+    @test identify(data, HamiltonianSINDy(λ = 0.05, polyorder = 2)) isa
+          HamiltonianSINDyResult
     @test_throws ArgumentError identify(traj, SINDy(CompoundBasis(polyorder = 2); λ = 0.05))
 end
 
