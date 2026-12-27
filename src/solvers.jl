@@ -419,13 +419,19 @@ Uses `Int` entries so passing `exclude` to a `Float32` problem preserves `Float3
 exclude(n::Integer, inds::Integer...) = _exclude(n, inds)
 exclude(n::Integer, inds::AbstractVector{<:Integer}) = _exclude(n, inds)
 
-# Exact power-of-two scaling that splits large exponents across two normal factors so it works
+# Exact power-of-two scaling that peels large exponents in normal-range steps so it works
 # identically on hardware floats, complex numbers, and ForwardDiff.Dual numbers without overflow.
 @inline function _scale_pow2(x, ::Type{R}, k::Int) where {R <: AbstractFloat}
-    k == 0 && return x
-    k1 = k ÷ 2
-    k2 = k - k1
-    return (x * ldexp(one(R), k1)) * ldexp(one(R), k2)
+    (k == 0 || iszero(x)) && return x
+    step_max = exponent(floatmax(R)) - 1
+    y = x
+    rem = k
+    while rem != 0
+        s = clamp(rem, -step_max, step_max)
+        y = y * ldexp(one(R), s)
+        rem -= s
+    end
+    return y
 end
 
 # Compute the minimum-norm particular solution `a_p = C⁺ d` and an orthonormal nullspace basis
@@ -509,7 +515,7 @@ function _nullspace_parametrization(
     d_s = ed == 0 ? d_eq : _ldexp.(d_eq, -ed)
 
     u_d = F.U' * d_s
-    a_p_nz_s = k == 0 ? zeros(T, n_nz) : F.V[:, 1:k] * (u_d[1:k] ./ F.S[1:k])
+    a_p_nz_s = F.V[:, 1:k] * (u_d[1:k] ./ F.S[1:k])
 
     res = LinearAlgebra.norm(C_eq * a_p_nz_s - d_s)
     scale = LinearAlgebra.norm(d_s) + σmax * LinearAlgebra.norm(a_p_nz_s)
@@ -594,8 +600,9 @@ end
 
 # Build a well-conditioned nullspace parameterisation for `C * a = d` with optional column
 # normalisation `ã = diag(s_sub) * a`. Working from the physical nullspace `(a_p, Z)` and
-# grading `Z` by descending scale avoids both `C / s_j` overflow/underflow and the
-# `O(eps * s_max / s_min)` accuracy loss of `svd(C * D⁻¹)` on multi-scale columns.
+# rotating `Z` with dynamic row-norm pivoting on `s_sub[i] * ‖Z_rot[i, col:p]‖₂` avoids both
+# `C / s_j` overflow/underflow and the `O(eps * s_max / s_min)` accuracy loss of `svd(C * D⁻¹)`
+# on multi-scale columns.
 function _constrained_parametrization(
         C_sub::AbstractMatrix{T}, d::AbstractVector{T},
         s_sub::Union{Nothing, AbstractVector}) where {T}
@@ -608,15 +615,40 @@ function _constrained_parametrization(
             c_proj = zeros(T, p), ã_p_perp = a_p)
     end
 
-    perm = sortperm(s_sub; rev = true)
     Z_rot = copy(Z)
+    used = falses(n)
     pivots = Int[]
     col = 1
-    for row in perm
-        col > p && break
-        v = conj.(view(Z_rot, row, col:p))
+    while col ≤ p
+        best_row = 0
+        best_e = typemin(Int)
+        best_m = zero(R)
+        best_ez = 0
+        for i in 1:n
+            used[i] && continue
+            si = R(s_sub[i])
+            iszero(si) && continue
+            nv = LinearAlgebra.norm(view(Z_rot, i, col:p))
+            iszero(nv) && continue
+            es = exponent(si)
+            ez = exponent(nv)
+            e = es + ez
+            m = ldexp(si, -es) * ldexp(nv, -ez)
+            if m ≥ R(2)
+                m = ldexp(m, -1)
+                e += 1
+            end
+            if best_row == 0 || e > best_e || (e == best_e && m > best_m)
+                best_row = i
+                best_e = e
+                best_m = m
+                best_ez = ez
+            end
+        end
+        best_row == 0 && break
+        used[best_row] = true
+        v = _ldexp.(conj.(view(Z_rot, best_row, col:p)), -best_ez)
         nv = LinearAlgebra.norm(v)
-        nv ≤ eps(R) && continue
         α = v[1]
         β = iszero(α) ? -T(nv) : -sign(α) * nv
         u = copy(v)
@@ -629,9 +661,9 @@ function _constrained_parametrization(
             Z_sub .-= 2 .* (w * u')
         end
         @inbounds for c in (col + 1):p
-            Z_rot[row, c] = zero(T)
+            Z_rot[best_row, c] = zero(T)
         end
-        push!(pivots, row)
+        push!(pivots, best_row)
         col += 1
     end
 
@@ -643,7 +675,7 @@ function _constrained_parametrization(
         ej = typemin(Int)
         for i in 1:n
             zi = Z_rot[i, j]
-            si = s_sub[i]
+            si = R(s_sub[i])
             if !iszero(zi) && !iszero(si)
                 e_ij = exponent(si) + exponent(_abs_max(zi))
                 e_ij > ej && (ej = e_ij)
@@ -653,7 +685,7 @@ function _constrained_parametrization(
         col_exps[j] = ej
         for i in 1:n
             zi = Z_rot[i, j]
-            si = s_sub[i]
+            si = R(s_sub[i])
             if iszero(zi) || iszero(si)
                 col_shifted[i] = zero(T)
             else
@@ -702,8 +734,21 @@ function _map_constrained_to_phys(y::AbstractVector, cp, ::Type{R}) where {R <:
     w = cp.R_B \ (y .- cp.c_proj)
     p = length(w)
     u_phys = Vector{eltype(w)}(undef, p)
+    step_max = exponent(floatmax(R)) - 1
     @inbounds for j in 1:p
-        u_phys[j] = _scale_pow2(w[j] / cp.col_norms[j], R, -cp.col_exps[j])
+        nj = cp.col_norms[j]
+        if iszero(nj)
+            u_phys[j] = zero(eltype(w))
+        else
+            k = -cp.col_exps[j]
+            wj = w[j]
+            if k > 0 && abs(wj) < one(R)
+                k1 = min(k, step_max)
+                u_phys[j] = _scale_pow2(_scale_pow2(wj, R, k1) / nj, R, k - k1)
+            else
+                u_phys[j] = _scale_pow2(wj / nj, R, k)
+            end
+        end
     end
     return cp.a_p .+ cp.Z_rot * u_phys
 end

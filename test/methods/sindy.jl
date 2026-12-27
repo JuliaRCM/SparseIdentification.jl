@@ -641,6 +641,96 @@ end
     g_ms3 = Θ_ms3_w' * (Θ_ms3_w * ã_ms3 - b_ms3) + 4.0 * ã_ms3
     @test norm(cp_ms3.Q_B' * g_ms3) ≤ 64 * eps(Float64) * norm(g_ms3)
 
+    # Dynamic row-norm pivoting keeps `cond(R_B)` O(1) and matches 256-bit BigFloat KKT even when
+    # a large-scale row has a tiny-but-nonzero entry in `Z` alongside another large-scale row.
+    for (T, C_c, d_c, s_c, γ_c, tol_c) in (
+        (
+        Float64, Float64[1e15 1.0 1.0], Float64[0.0], Float64[1e15, 1e15, 1.0], 1.0, 1e-10),
+        (
+        Float64, Float64[1e15 1.0 1.0], Float64[0.0], Float64[1e15, 1e15, 1.0], 0.0, 1e-10),
+        (
+        Float64, Float64[1e14 1.0 1.0], Float64[0.0], Float64[1e13, 1e12, 1.0], 1.0, 1e-10),
+        (Float32, Float32[1.0f6 1.0f0 1.0f0], Float32[0.0f0],
+        Float32[1.0f6, 1.0f6, 1.0f0], 1.0f0, 1.0f-4),
+        (Float32, Float32[1.0f7 1.0f0 1.0f0], Float32[0.0f0],
+        Float32[1.0f7, 1.0f7, 1.0f0], 1.0f0, 1.0f-4),
+        (Float64, Float64[1e300 1.0 1.0], Float64[0.0],
+        Float64[1e300, 1e-15, 1e-15], 1.0, 1e-10),
+        (Float32, Float32[1.0f35 1.0f0 1.0f0], Float32[0.0f0],
+        Float32[1.0f35, 1.0f-7, 1.0f-7], 1.0f0, 1.0f-4)
+    )
+        rng_cp = MersenneTwister(77)
+        Θ_cp = hcat(s_c[1] .* T.(randn(rng_cp, 60)), s_c[2] .* T.(randn(rng_cp, 60)),
+            s_c[3] .* T.(randn(rng_cp, 60)))
+        s_eff_cp = [norm(view(Θ_cp, :, k)) for k in 1:3]
+        Θ_cp_n = Θ_cp ./ transpose(s_eff_cp)
+        b_cp = Θ_cp_n * T[1.0, -2.0, 0.5] .+ T(0.1) .* T.(randn(rng_cp, 60))
+
+        Ξ_cp = SparseIdentification.sparsify(
+            SINDy(CompoundBasis(polyorder = 1); λ = T(0.05), nloops = 0,
+                normalize_columns = true, γ = γ_c),
+            Θ_cp, reshape(b_cp, 1, 60), JuliaLeastSquare();
+            constraints = LinearConstraints(C_c, d_c))
+        a_cp = Ξ_cp[:, 1]
+        cp_check = SparseIdentification._constrained_parametrization(C_c, d_c, s_eff_cp)
+        @test eltype(a_cp) === T
+        @test cond(Matrix(cp_check.R_B)) < 1e2
+        err_cp = setprecision(BigFloat, 256) do
+            Cb = big.(C_c)
+            db = big.(d_c)
+            sb = big.(s_eff_cp)
+            Θwb = big.(Θ_cp_n)
+            bb = big.(b_cp)
+            γb = big(γ_c)
+            Cnb = Cb ./ transpose(sb)
+            H = Θwb' * Θwb + γb * I
+            sol = [H Cnb'; Cnb zeros(BigFloat, 1, 1)] \ vcat(Θwb' * bb, db)
+            a_ex = sol[1:3] ./ sb
+            Float64(norm(big.(a_cp) - a_ex) / norm(a_ex))
+        end
+        @test err_cp ≤ tol_c
+    end
+
+    # Subnormal exchange-symmetric columns: scaling before dividing by `col_norms` prevents
+    # flushing `nextfloat(zero(T))` to zero and preserves accuracy at `3 * nextfloat(zero(T))`.
+    for T in (Float32, Float64)
+        s_min = nextfloat(zero(T))
+        Θ_sub1 = T[s_min zero(T); zero(T) s_min; s_min s_min]
+        ẋ_sub1 = T[s_min s_min T(2) * s_min]
+        Ξ_sub1 = SparseIdentification.sparsify(
+            SINDy(CompoundBasis(polyorder = 1); λ = T(0.05), nloops = 0,
+                normalize_columns = true),
+            Θ_sub1, ẋ_sub1, JuliaLeastSquare();
+            constraints = LinearConstraints(T[1 -1], T[0]))
+        @test eltype(Ξ_sub1) === T
+        @test all(!iszero, Ξ_sub1)
+        # `nextfloat(zero(T))` has 1 mantissa bit, so `y_sol` rounds `√2 * s_min` to `s_min`,
+        # mapping back to `1 / √2` rather than flushing to `0`.
+        @test isapprox(Ξ_sub1[:, 1], fill(inv(sqrt(T(2))), 2); rtol = 64 * eps(T))
+
+        s_sub3 = T(3) * s_min
+        Θ_sub3 = T[s_sub3 zero(T); zero(T) s_sub3; s_sub3 s_sub3]
+        ẋ_sub3 = T[s_sub3 s_sub3 T(2) * s_sub3]
+        Ξ_sub3 = SparseIdentification.sparsify(
+            SINDy(CompoundBasis(polyorder = 1); λ = T(0.05), nloops = 0,
+                normalize_columns = true),
+            Θ_sub3, ẋ_sub3, JuliaLeastSquare();
+            constraints = LinearConstraints(T[1 -1], T[0]))
+        @test eltype(Ξ_sub3) === T
+        @test all(!iszero, Ξ_sub3)
+        @test norm(Ξ_sub3[:, 1] .- T[1, 1]) / norm(T[1, 1]) < T(0.25)
+    end
+
+    # Scaled particular solution `D * a_p` overflow throws ArgumentError cleanly.
+    for (T, s_hi) in ((Float32, 1.0f38), (Float64, 1e308))
+        @test_throws r"^ArgumentError: scaled particular solution D \* a_p overflows" SparseIdentification.sparsify(
+            SINDy(CompoundBasis(polyorder = 1); λ = T(0.05), nloops = 0,
+                normalize_columns = true),
+            T[s_hi zero(T); zero(T) one(T); zero(T) one(T)],
+            T[one(T) one(T) one(T)], JuliaLeastSquare();
+            constraints = fixed(2, 1 => T(10.0)))
+    end
+
     # Subnormal column norm and huge column norm (1e308) with normalize_columns = true + constraints.
     for T in (Float32, Float64)
         s_tiny = T === Float32 ? Float32(1.0f-40) : 1e-320
@@ -733,6 +823,12 @@ end
     @test_throws r"^ArgumentError: offset arrays are not supported" SparseIdentification.sparsify(
         SINDy(CompoundBasis(polyorder = 1); λ = 0.05, normalize_columns = true),
         ZeroBasedSINDyArray(Θ_ok), ẋ_ok, JuliaLeastSquare())
+    @test_throws r"^ArgumentError: offset arrays are not supported" SparseIdentification.sparsify(
+        SINDy(CompoundBasis(polyorder = 1); λ = 0.05),
+        Θ_ok, ZeroBasedSINDyArray(ẋ_ok), JuliaLeastSquare())
+    @test_throws r"^ArgumentError: offset arrays are not supported" SparseIdentification.sparsify(
+        SINDy(CompoundBasis(polyorder = 1); λ = 0.05, normalize_columns = true),
+        Θ_ok, ZeroBasedSINDyArray(ẋ_ok), JuliaLeastSquare())
     @test_throws r"^ArgumentError: offset arrays are not supported" SparseIdentification.sparsify(
         SINDy(CompoundBasis(polyorder = 1); λ = 0.05),
         Θ_ok, ẋ_ok, JuliaLeastSquare(); constraints = c_off)

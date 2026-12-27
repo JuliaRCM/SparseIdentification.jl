@@ -576,13 +576,18 @@ end
         @test isapprox(a_nr, a_nr_exact; atol = 16 * √eps(T))
         @test norm(C_nr * a_nr - d_nr) ≤ 64 * eps(T) * (1 + norm(d_nr))
 
-        # Underdetermined snapshots (m = 2 < n_free = 5) regularised by γ > 0.
+        # Underdetermined snapshots (m = 2 < n_free = 5) regularised by γ > 0 match exact ridge.
         data_under = TrajectoryData(x[1:1], y[1:1], Δt)
+        M_under = M[1:2, :]
+        rhs_under = rhs[1:2]
+        a_under_exact = (M_under' * M_under + γ_exact * I) \ (M_under' * rhs_under)
         res_under = identify(data_under,
             HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
                 nloops = 0, picard_iterations = 0, γ = γ_exact))
-        @test eltype(parameters(res_under)) === T
-        @test all(isfinite, parameters(res_under))
+        a_under = parameters(res_under)
+        @test eltype(a_under) === T
+        @test all(isfinite, a_under)
+        @test isapprox(a_under, a_under_exact; atol = 16 * √eps(T))
 
         # Constrained STRidge exact linear-residual KKT identity (picard_iterations = 0, nloops = 0).
         y_euler = [v .+ Δt .* T[v[2], -v[1]] for v in x]
@@ -733,6 +738,16 @@ end
         @test isapprox(C_comb * a_comb, d_comb; atol = tol * (1 + norm(d_comb)))
         @test isapprox(a_comb[3], T(0.5); atol = tol)
         @test isapprox(a_comb[5], T(0.5); atol = tol)
+
+        # Non-finite target on exact-midpoint data (all other residuals at 0): `_residual_at_roundoff_floor`
+        # must reject `Inf` instead of passing `Inf ≤ tol * Inf` and silently returning `a_p`.
+        y_mid_inf = copy(y_mid)
+        y_mid_inf[1] = T[T(Inf), y_mid[1][2]]
+        @test_throws r"NonlinearLeastSquaresSolver did not converge: code = NONFINITE" identify(
+            TrajectoryData(x_sc, y_mid_inf, Δt),
+            HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
+                normalize_columns = true, γ = T(1e-7));
+            constraints = LinearConstraints(C_comb, d_comb))
 
         # Exchange symmetry under normalize_columns = true with extreme column scale ratio (q ~ 100, p ~ 0.01).
         x_ex = [T[T(100.0) * v[1], T(0.01) * v[2]] for v in x64]

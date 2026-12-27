@@ -173,8 +173,7 @@ function _scatter_active(active::BitVector, vals::AbstractVector{ET},
 end
 
 function _residual_at_roundoff_floor(
-        r0::AbstractVector{T}, xs::Vector{Vector{T}}, ys::Vector{Vector{T}},
-        m::Int) where {T}
+        r0::AbstractVector{T}, xs::Vector{Vector{T}}, ys::Vector{Vector{T}}) where {T}
     R = real(T)
     tol = 8 * eps(R)
     offset = 0
@@ -187,9 +186,6 @@ function _residual_at_roundoff_floor(
             abs(rk) ≤ tol * max(abs(xk0), abs(xk1)) || return false
         end
         offset += length(x₀)
-    end
-    @inbounds for i in (m + 1):length(r0)
-        (isfinite(r0[i]) && iszero(r0[i])) || return false
     end
     return true
 end
@@ -251,13 +247,13 @@ function _solve_hamiltonian_pass(
     end
 
     # When `y = 0` already matches every snapshot coordinate to its own floating-point
-    # cancellation floor (and has zero ridge tail), `y = 0` is already optimal; invoking a
-    # relative-tolerance nonlinear solver from a round-off-floor residual would stall.
+    # cancellation floor, `y = 0` is already optimal (its ridge tail `sγ * y0` is identically zero);
+    # invoking a relative-tolerance nonlinear solver from a round-off-floor residual would stall.
     if out_len ≥ n_free
         r0 = Vector{T}(undef, out_len)
         y0 = zeros(T, n_free)
         constrained_residual!(r0, y0, nothing)
-        if _residual_at_roundoff_floor(r0, xs_T, ys_T, m)
+        if _residual_at_roundoff_floor(r0, xs_T, ys_T)
             a = zeros(T, nparam)
             a[active] .= _map_constrained_to_phys(y0, cp, R)
             return a

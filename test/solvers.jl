@@ -1387,4 +1387,104 @@ end
         @test needs_refit === true
         @test new_act == BitVector([true, false])
     end
+
+    # `_scale_pow2` exact power-of-two scaling across zero, subnormal, extreme exponents, and complex types.
+    @test SparseIdentification._scale_pow2(0.0, Float64, 2126) === 0.0
+    @test SparseIdentification._scale_pow2(-0.0, Float64, 2126) === -0.0
+    @test SparseIdentification._scale_pow2(0.0f0, Float32, 300) === 0.0f0
+    @test SparseIdentification._scale_pow2(-0.0f0, Float32, 300) === -0.0f0
+    @test SparseIdentification._scale_pow2(ComplexF64(0.0, 0.0), Float64, 2126) ===
+          ComplexF64(0.0, 0.0)
+    @test SparseIdentification._scale_pow2(ComplexF32(0.0f0, 0.0f0), Float32, 300) ===
+          ComplexF32(0.0f0, 0.0f0)
+    @test SparseIdentification._scale_pow2(nextfloat(0.0), Float64, 2096) ==
+          ldexp(1.0, 1022)
+    @test SparseIdentification._scale_pow2(nextfloat(0.0), Float64, 2097) ==
+          ldexp(1.0, 1023)
+    @test SparseIdentification._scale_pow2(nextfloat(0.0), Float64, 2126) ==
+          nextfloat(0.0) * ldexp(1.0, 1022) * ldexp(1.0, 1022) * ldexp(1.0, 82)
+    @test SparseIdentification._scale_pow2(nextfloat(0.0f0), Float32, 275) ==
+          ldexp(1.0f0, 126)
+    @test SparseIdentification._scale_pow2(nextfloat(0.0f0), Float32, 276) ==
+          ldexp(1.0f0, 127)
+    @test SparseIdentification._scale_pow2(floatmax(Float64), Float64, -2096) ==
+          ldexp(floatmax(Float64), -2096)
+    @test SparseIdentification._scale_pow2(floatmax(Float32), Float32, -275) ==
+          ldexp(floatmax(Float32), -275)
+    @test SparseIdentification._scale_pow2(
+        ComplexF64(nextfloat(0.0), -nextfloat(0.0)), Float64, 2096) ==
+          ComplexF64(ldexp(1.0, 1022), -ldexp(1.0, 1022))
+    @test SparseIdentification._scale_pow2(
+        ComplexF32(nextfloat(0.0f0), -nextfloat(0.0f0)), Float32, 275) ==
+          ComplexF32(ldexp(1.0f0, 126), -ldexp(1.0f0, 126))
+
+    # `_constrained_parametrization`: scaled particular solution D * a_p overflow guard.
+    for (T, s_hi) in ((Float32, 1.0f38), (Float64, 1e308))
+        c_ov = fixed(2, 1 => T(10.0))
+        @test_throws r"^ArgumentError: scaled particular solution D \* a_p overflows" SparseIdentification._constrained_parametrization(
+            Matrix{T}(c_ov.C), Vector{T}(c_ov.d), T[s_hi, one(T)])
+    end
+
+    # `_constrained_parametrization`: dynamic row-norm pivoting stays well-conditioned across
+    # real and complex types, tiny-Z rows, extreme non-power-of-two scales, empty/1-element, and zero scale.
+    for (T, C_p, d_p, s_p) in (
+        (Float64, Float64[1e15 1.0 1.0], Float64[0.0], Float64[1e15, 1e15, 1.0]),
+        (Float64, Float64[1e300 1.0 1.0], Float64[0.0], Float64[1e300, 1e300, 1.0]),
+        (Float64, Float64[1e300 1.0 1.0], Float64[0.0], Float64[1e300, 1e-15, 1e-15]),
+        (Float32, Float32[1.0f6 1.0f0 1.0f0], Float32[0.0f0], Float32[1.0f6, 1.0f6, 1.0f0]),
+        (Float32, Float32[1.0f35 1.0f0 1.0f0],
+        Float32[0.0f0], Float32[1.0f35, 1.0f-7, 1.0f-7]),
+        (ComplexF64, ComplexF64[1e15 1+im 1-im], ComplexF64[0.0], Float64[1e15, 1e15, 1.0]),
+        (ComplexF32, ComplexF32[1.0f6 1+im 1-im],
+        ComplexF32[0.0f0], Float32[1.0f6, 1.0f6, 1.0f0]),
+        (ComplexF64, ComplexF64[1e300 1+im 1-im],
+        ComplexF64[0.0], Float64[1e300, 1e-15, 1e-15]),
+        (ComplexF32, ComplexF32[1.0f35 1+im 1-im],
+        ComplexF32[0.0f0], Float32[1.0f35, 1.0f-7, 1.0f-7])
+    )
+        R = real(T)
+        cp = SparseIdentification._constrained_parametrization(C_p, d_p, s_p)
+        @test cond(Matrix(cp.R_B)) < 1e2
+        @test norm(C_p * cp.Z_rot) ≤ 64 * eps(R) * norm(C_p)
+        @test cp.Z_rot' * cp.Z_rot ≈ Matrix{T}(I, 2, 2) rtol=(64 * eps(R))
+    end
+
+    # Extreme scales (3.7 * 10^±8, near floatmax/floatmin, subnormals, exact zero, empty, 1-element)
+    # on `_constrained_parametrization` and `_map_constrained_to_phys`.
+    for T in (Float32, Float64, ComplexF32, ComplexF64)
+        R = real(T)
+        for s_val in (R(3.7) * R(10)^(-8), R(3.7) * R(10)^8,
+            floatmin(R), floatmax(R) / R(8),
+            nextfloat(zero(R)), R(3) * nextfloat(zero(R)))
+            C_s = T[one(T) -one(T)]
+            d_s = T[zero(T)]
+            cp_s = SparseIdentification._constrained_parametrization(
+                C_s, d_s, R[s_val, s_val])
+            @test cond(Matrix(cp_s.R_B)) < 1e2
+            y_test = T[T(s_val)]
+            a_mapped = SparseIdentification._map_constrained_to_phys(y_test, cp_s, R)
+            @test eltype(a_mapped) === T
+            @test all(isfinite, a_mapped)
+            @test all(!iszero, a_mapped)
+            @test norm(C_s * a_mapped - d_s) ≤ 64 * eps(R) * (1 + norm(a_mapped))
+        end
+
+        # Empty 0 × 2 constraint and 1-element constraint.
+        cp_empty = SparseIdentification._constrained_parametrization(
+            Matrix{T}(undef, 0, 2), T[], R[R(3.7), R(1.0)])
+        @test size(cp_empty.Z_rot) == (2, 2)
+        @test cond(Matrix(cp_empty.R_B)) < 1e2
+
+        cp_one = SparseIdentification._constrained_parametrization(
+            reshape(T[one(T)], 1, 1), T[T(2)], R[R(3.7)])
+        @test size(cp_one.Z_rot) == (1, 0)
+        @test cp_one.a_p ≈ T[T(2)]
+
+        # Zero column norm guard in `_map_constrained_to_phys`.
+        cp_zero_col = (; a_p = zeros(T, 2), Z_rot = Matrix{T}(I, 2, 1),
+            R_B = UpperTriangular(ones(T, 1, 1)), col_norms = R[zero(R)],
+            col_exps = Int[0], c_proj = zeros(T, 1))
+        a_zero_col = SparseIdentification._map_constrained_to_phys(T[one(T)], cp_zero_col, R)
+        @test a_zero_col == zeros(T, 2)
+    end
 end
