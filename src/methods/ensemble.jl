@@ -11,6 +11,7 @@
 # ── pure-Julia ensemble statistics (avoids adding Statistics to [deps]) ──────────────────────
 
 function _median_real!(buf::Vector{R}) where {R <: Real}
+    any(isnan, buf) && return R(NaN)
     sort!(buf)
     n = length(buf)
     mid = n ÷ 2
@@ -84,23 +85,44 @@ function _ensemble_std(samples::Vector{CT}, μ::CT) where {CT}
         return out
     end
     denom = R(n - 1)
+    hi_thresh = floatmax(R) / R(4)
     @inbounds for i in eachindex(out)
         μi = μ[i]
-        max_d = zero(R)
+        has_nonfinite = !isfinite(μi)
+        v1 = samples[1][i]
+        all_equal = true
+        max_a = max(abs(R(real(μi))), abs(R(imag(μi))))
         for s in samples
-            d = abs(s[i] - μi)
-            d > max_d && (max_d = d)
-        end
-        if iszero(max_d)
-            out[i] = zero(R)
-        elseif !isfinite(max_d)
-            out[i] = R(Inf)
-        else
-            acc = zero(R)
-            for s in samples
-                acc += abs2((s[i] - μi) / max_d)
+            si = s[i]
+            if !isfinite(si)
+                has_nonfinite = true
+                break
             end
-            out[i] = max_d * sqrt(acc / denom)
+            si == v1 || (all_equal = false)
+            a = max(abs(R(real(si))), abs(R(imag(si))))
+            a > max_a && (max_a = a)
+        end
+        if has_nonfinite
+            out[i] = R(NaN)
+        elseif all_equal
+            out[i] = zero(R)
+        else
+            scale = max_a > hi_thresh ? R(4) : one(R)
+            μs = μi / scale
+            max_d = zero(R)
+            for s in samples
+                d = abs(s[i] / scale - μs)
+                d > max_d && (max_d = d)
+            end
+            if iszero(max_d)
+                out[i] = zero(R)
+            else
+                acc = zero(R)
+                for s in samples
+                    acc += abs2((s[i] / scale - μs) / max_d)
+                end
+                out[i] = scale * (max_d * sqrt(acc / denom))
+            end
         end
     end
     return out
@@ -113,15 +135,39 @@ function _inclusion_probabilities(samples::Vector{CT}) where {CT}
     probs = similar(samples[1], R)
     @inbounds for i in eachindex(probs)
         c = 0
+        has_nan = false
         for s in samples
-            iszero(s[i]) || (c += 1)
+            si = s[i]
+            if isnan(si)
+                has_nan = true
+                break
+            end
+            iszero(si) || (c += 1)
         end
-        probs[i] = R(c) / n_R
+        probs[i] = has_nan ? R(NaN) : (R(c) / n_R)
     end
     return probs
 end
 
 # ── subsampling helpers ──────────────────────────────────────────────────────────────────────
+
+_all_states_finite(x::AbstractMatrix) = all(isfinite, x)
+_all_states_finite(x::AbstractVector{<:AbstractVector}) = all(v -> all(isfinite, v), x)
+
+function _check_problem_finite(problem::SINDyData)
+    (_all_states_finite(problem.x) && _all_states_finite(problem.ẋ)) ||
+        throw(ArgumentError("SINDyData contains non-finite values"))
+end
+
+function _check_problem_finite(problem::TrajectoryData)
+    (_all_states_finite(problem.x) && _all_states_finite(problem.y)) ||
+        throw(ArgumentError("TrajectoryData contains non-finite values"))
+end
+
+function _check_problem_finite(problem::WeakData)
+    _all_states_finite(problem.x) ||
+        throw(ArgumentError("WeakData state data x contains non-finite values"))
+end
 
 _slice_states(x::AbstractMatrix, idx::Vector{Int}) = x[:, idx]
 _slice_states(x::AbstractVector{<:AbstractVector}, idx::Vector{Int}) = x[idx]
@@ -137,12 +183,6 @@ end
 
 function _subsample_problem(problem::WeakData, idx::Vector{Int})
     return WeakData(problem.t[idx], _slice_states(problem.x, idx))
-end
-
-function _subsample_problem(problem, ::Vector{Int})
-    throw(ArgumentError(
-        "ensemble_identify supports SINDyData, TrajectoryData, and WeakData, " *
-        "got $(typeof(problem))"))
 end
 
 function _draw_indices(
@@ -190,7 +230,7 @@ struct EnsembleResult{
     samples::Vector{CT}
     nmodels::Int
     fraction::FT
-    inclusion_threshold::FT
+    inclusion_threshold::RT
     result::RES
 end
 
@@ -245,8 +285,12 @@ function ensemble_identify(problem::IdentificationProblem, method::Sparsificatio
         inclusion_threshold = 0.5,
         rng = Random.default_rng(),
         kwargs...)
-    (nmodels isa Integer && !(nmodels isa Bool) && nmodels ≥ 1) ||
-        throw(ArgumentError("nmodels must be an integer ≥ 1, got $(repr(nmodels))"))
+    problem isa Union{SINDyData, TrajectoryData, WeakData} || throw(ArgumentError(
+        "ensemble_identify supports SINDyData, TrajectoryData, and WeakData, " *
+        "got $(typeof(problem))"))
+    (nmodels isa Integer && !(nmodels isa Bool) && nmodels ≥ 1 && nmodels ≤ typemax(Int)) ||
+        throw(ArgumentError(
+            "nmodels must be an integer ≥ 1 and ≤ typemax(Int), got $(repr(nmodels))"))
     (fraction isa Real && !(fraction isa Bool) && isfinite(fraction) &&
      zero(fraction) < fraction ≤ one(fraction)) ||
         throw(ArgumentError(
@@ -259,14 +303,15 @@ function ensemble_identify(problem::IdentificationProblem, method::Sparsificatio
             "got $(repr(inclusion_threshold))"))
     rng isa Random.AbstractRNG ||
         throw(ArgumentError("rng must be a Random.AbstractRNG, got $(typeof(rng))"))
+    _check_problem_finite(problem)
 
     nmodels_int = Int(nmodels)
-    FT = float(promote_type(typeof(fraction), typeof(inclusion_threshold)))
+    FT = float(typeof(fraction))
     fraction_ft = FT(fraction)
-    threshold_ft = FT(inclusion_threshold)
+    threshold_ft = float(typeof(inclusion_threshold))(inclusion_threshold)
 
     N = nsamples(problem)
-    k = clamp(round(Int, Float64(fraction_ft) * N), 1, N)
+    k = clamp(round(Int, fraction_ft * N), 1, N)
     if problem isa WeakData && k < 4
         throw(ArgumentError(
             "WeakData ensemble subsampling requires at least 4 samples, got $k " *
@@ -282,28 +327,46 @@ function ensemble_identify(problem::IdentificationProblem, method::Sparsificatio
     CT = typeof(p1)
     samples = Vector{CT}(undef, nmodels_int)
     samples[1] = p1
+    res_template = first_res
 
     for m in 2:nmodels_int
         idx = _draw_indices(N, k, with_replacement, rng)
         sub = _subsample_problem(problem, idx)
         res_m = identify(sub, method; kwargs...)
-        samples[m] = copy(parameters(res_m))
+        pm = copy(parameters(res_m))
+        if pm isa eltype(samples)
+            samples[m] = pm
+        else
+            T_new = promote_type(eltype(eltype(samples)), eltype(pm))
+            pm_conv = convert(Array{T_new}, pm)
+            CT_new = typeof(pm_conv)
+            widened = Vector{CT_new}(undef, nmodels_int)
+            for j in 1:(m - 1)
+                widened[j] = convert(CT_new, samples[j])
+            end
+            widened[m] = pm_conv
+            samples = widened
+            if eltype(parameters(res_m)) === T_new
+                res_template = res_m
+            end
+        end
     end
 
-    T = eltype(CT)
+    T = eltype(eltype(samples))
     R = real(T)
-    fraction_r = R(fraction_ft)
     threshold_r = R(threshold_ft)
     med = _ensemble_median(samples)
     μ = _ensemble_mean(samples)
     σ = _ensemble_std(samples, μ)
     probs = _inclusion_probabilities(samples)
-    consensus = ifelse.(probs .>= threshold_r, med, zero(T))
-    cons_res = _consensus_result(first_res, consensus)
+    consensus = map(probs, med) do p, m
+        (isnan(p) || isnan(m)) ? T(NaN) : (p ≥ threshold_r ? m : zero(T))
+    end
+    cons_res = _consensus_result(res_template, consensus)
 
     return EnsembleResult(
         method, consensus, med, μ, σ, probs, samples,
-        nmodels_int, fraction_r, threshold_r, cons_res)
+        nmodels_int, fraction_ft, threshold_r, cons_res)
 end
 
 # ── ParetoSweepResult and pareto_sweep ───────────────────────────────────────────────────────
@@ -330,13 +393,22 @@ function _with_lambda(method::SparsificationMethod, _)
     throw(ArgumentError("pareto_sweep does not support method type $(typeof(method))"))
 end
 
-# Overflow-safe mean squared norm of an array in concrete real precision R.
-function _mean_sq_norm(arr::AbstractArray, ::Type{R}) where {R <: AbstractFloat}
+# Overflow- and underflow-safe root-mean-square norm in concrete real precision R.
+function _rms_norm(arr::AbstractArray, ::Type{R}) where {R <: AbstractFloat}
     n = length(arr)
     n == 0 && return zero(R)
-    all(isfinite, arr) || return R(Inf)
-    v = LinearAlgebra.norm(arr) / sqrt(R(n))
-    return isfinite(v) ? v * v : R(Inf)
+    max_a = zero(R)
+    @inbounds for x in arr
+        a = max(abs(R(real(x))), abs(R(imag(x))))
+        isfinite(a) || return R(Inf)
+        a > max_a && (max_a = a)
+    end
+    iszero(max_a) && return zero(R)
+    acc = zero(R)
+    @inbounds for x in arr
+        acc += abs2(R(real(x)) / max_a) + abs2(R(imag(x)) / max_a)
+    end
+    return max_a * sqrt(acc / R(n))
 end
 
 function _eval_weak_hamiltonian_system(
@@ -383,10 +455,10 @@ function _prepare_residual_eval(
     Θ = convert(Matrix{T}, evaluate(X_mat, basis(first_res)))::Matrix{T}
     target = Matrix{T}(transpose(dX_mat))
     n_obs = length(target)
-    target_scale = _mean_sq_norm(target, R)
+    target_rms = _rms_norm(target, R)
     return function (res::SINDyResult)
         res_mat = Θ * convert(Matrix{T}, parameters(res)) .- target
-        return (_mean_sq_norm(res_mat, R), n_obs, target_scale)
+        return (_rms_norm(res_mat, R), n_obs, target_rms)
     end
 end
 
@@ -401,10 +473,10 @@ function _prepare_residual_eval(
     Θ_H = _hamiltonian_design_matrix(first_res.hamiltonian, eachcol(X_mat), T)
     b_H = vec(dX_mat)
     n_obs = length(b_H)
-    target_scale = _mean_sq_norm(b_H, R)
+    target_rms = _rms_norm(b_H, R)
     return function (res::HamiltonianSINDyResult)
         r = Θ_H * convert(Vector{T}, parameters(res)) .- b_H
-        return (_mean_sq_norm(r, R), n_obs, target_scale)
+        return (_rms_norm(r, R), n_obs, target_rms)
     end
 end
 
@@ -423,10 +495,10 @@ function _prepare_residual_eval(
     B = _weak_integrate_rhs(X_mat, starts, K, w_dψ)
     target = Matrix{T}(transpose(B))
     n_obs = length(target)
-    target_scale = _mean_sq_norm(target, R)
+    target_rms = _rms_norm(target, R)
     return function (res::SINDyResult)
         res_mat = G * convert(Matrix{T}, parameters(res)) .- target
-        return (_mean_sq_norm(res_mat, R), n_obs, target_scale)
+        return (_rms_norm(res_mat, R), n_obs, target_rms)
     end
 end
 
@@ -440,10 +512,10 @@ function _prepare_residual_eval(
     G_H, b_H = _eval_weak_hamiltonian_system(
         eval_problem, first_res.hamiltonian, test_basis, T)
     n_obs = length(b_H)
-    target_scale = _mean_sq_norm(b_H, R)
+    target_rms = _rms_norm(b_H, R)
     return function (res::HamiltonianSINDyResult)
         r = G_H * convert(Vector{T}, parameters(res)) .- b_H
-        return (_mean_sq_norm(r, R), n_obs, target_scale)
+        return (_rms_norm(r, R), n_obs, target_rms)
     end
 end
 
@@ -462,7 +534,7 @@ function _prepare_residual_eval(
     npicard = first_res.method.picard_iterations
     n_obs = nd * N
     diffs = Y_mat .- X_mat
-    target_scale = _mean_sq_norm(diffs, R)
+    target_rms = _rms_norm(diffs, R)
     return function (res::HamiltonianSINDyResult)
         a = convert(Vector{T}, parameters(res))
         r = Vector{T}(undef, n_obs)
@@ -486,7 +558,7 @@ function _prepare_residual_eval(
             end
             offset += nd
         end
-        return (_mean_sq_norm(r, R), n_obs, target_scale)
+        return (_rms_norm(r, R), n_obs, target_rms)
     end
 end
 
@@ -529,6 +601,11 @@ end
 _result_vector_field(res::SINDyResult) = SINDyVectorField(res)
 _result_vector_field(res::HamiltonianSINDyResult) = HamiltonianSINDyVectorField(res)
 
+function _rk4_workspace(::Type{T}, d::Int) where {T}
+    return (Vector{T}(undef, d), Vector{T}(undef, d), Vector{T}(undef, d),
+        Vector{T}(undef, d), Vector{T}(undef, d))
+end
+
 function _rollout_mse(validation::WeakData, res, ::Type{T}) where {T}
     R = real(T)
     X = _as_typed_matrix(validation.x, T)
@@ -545,11 +622,7 @@ function _rollout_mse(validation::WeakData, res, ::Type{T}) where {T}
 
     vf = _result_vector_field(res)
     u = Vector{T}(view(X, :, 1))
-    k1 = Vector{T}(undef, d)
-    k2 = Vector{T}(undef, d)
-    k3 = Vector{T}(undef, d)
-    k4 = Vector{T}(undef, d)
-    tmp = Vector{T}(undef, d)
+    k1, k2, k3, k4, tmp = _rk4_workspace(T, d)
 
     sq_err = zero(R)
     for j in 1:(N - 1)
@@ -587,18 +660,15 @@ function _rollout_mse(validation::TrajectoryData, res, ::Type{T}) where {T}
     end
     div_bound = R(1e6) * max(one(R), max_val_norm)
 
+    atol_c = isfinite(max_val_norm) ? sqrt(eps(R)) * max_val_norm : zero(R)
     is_contiguous = N ≥ 2 && all(1:(N - 1)) do j
         isapprox(view(X, :, j + 1), view(Y, :, j);
-            rtol = sqrt(eps(R)), atol = sqrt(eps(R)))
+            rtol = sqrt(eps(R)), atol = atol_c)
     end
 
     vf = _result_vector_field(res)
     u = Vector{T}(view(X, :, 1))
-    k1 = Vector{T}(undef, d)
-    k2 = Vector{T}(undef, d)
-    k3 = Vector{T}(undef, d)
-    k4 = Vector{T}(undef, d)
-    tmp = Vector{T}(undef, d)
+    k1, k2, k3, k4, tmp = _rk4_workspace(T, d)
 
     sq_err = zero(R)
     for j in 1:N
@@ -617,24 +687,25 @@ function _rollout_mse(validation::TrajectoryData, res, ::Type{T}) where {T}
 end
 
 function _information_criterion(
-        criterion::Symbol, mse::R, k::Int, n_obs::Int, target_scale::R) where {
+        criterion::Symbol, res_rms::R, k::Int, n_obs::Int, target_rms::R) where {
         R <: AbstractFloat}
-    isfinite(mse) || return R(Inf)
+    (isfinite(res_rms) && isfinite(target_rms)) || return R(Inf)
     n_eff = max(1, n_obs)
-    mse_floor = eps(R)^2 * max(one(R), target_scale)
-    mse_eff = max(mse, mse_floor)
+    log_rms_floor = iszero(target_rms) ? log(eps(R)) : log(eps(R)) + log(target_rms)
+    log_mse_eff = R(2) *
+                  (iszero(res_rms) ? log_rms_floor : max(log(res_rms), log_rms_floor))
     n_R = R(n_eff)
     k_R = R(k)
     if criterion === :aicc
         if k == 0
-            return n_R * log(mse_eff)
+            return n_R * log_mse_eff
         end
         denom = n_eff - k - 1
         denom ≤ 0 && return R(Inf)
-        return n_R * log(mse_eff) + R(2) * k_R +
+        return n_R * log_mse_eff + R(2) * k_R +
                (R(2) * k_R * (k_R + one(R))) / R(denom)
     else
-        return n_R * log(mse_eff) + k_R * log(n_R)
+        return n_R * log_mse_eff + k_R * log(n_R)
     end
 end
 
@@ -685,6 +756,10 @@ function Base.show(io::IO, r::ParetoSweepResult)
 end
 
 function _collect_lambdas(λs)
+    if λs isa AbstractArray && ndims(λs) != 1
+        throw(ArgumentError(
+            "λs must be a 1-dimensional collection, got $(ndims(λs))-dimensional array"))
+    end
     isempty(λs) && throw(ArgumentError("λs must be non-empty"))
     vals = collect(λs)
     for λ in vals
@@ -703,7 +778,7 @@ _eval_problem_eltype(p::SINDyData) = promote_type(_data_eltype(p.x), _data_eltyp
 function _eval_problem_eltype(p::TrajectoryData)
     promote_type(_data_eltype(p.x), _data_eltype(p.y))
 end
-_eval_problem_eltype(p::WeakData) = _data_eltype(p.x)
+_eval_problem_eltype(p::WeakData) = promote_type(_element_type(p.t), _data_eltype(p.x))
 
 """
     pareto_sweep(problem, method, λs;
@@ -717,11 +792,21 @@ For each `λ ∈ λs`, reconstructs `method` with threshold `λ` while preservin
 the fitted model using `criterion`:
 
   - `:aicc`: corrected Akaike information criterion
-    `n_obs * log(mse_eff) + 2k + 2k(k + 1) / (n_obs - k - 1)` (returning `+Inf` when
-    `k > 0` and `n_obs ≤ k + 1`), with `mse_eff = max(mse, eps(R)^2 * max(one(R), target_scale))`;
-  - `:bic`: Bayesian information criterion `n_obs * log(mse_eff) + k * log(n_obs)`;
+    `n_obs * log_mse_eff + 2k + 2k(k + 1) / (n_obs - k - 1)` (`n_obs * log_mse_eff` when
+    `k == 0`, returning `+Inf` when `k > 0` and `n_obs ≤ k + 1`), evaluated in log-RMS space as
+    `log_mse_eff = 2 * max(log(res_rms), log_rms_floor)` with
+    `log_rms_floor = iszero(target_rms) ? log(eps(R)) : log(eps(R)) + log(target_rms)` (using
+    `log_rms_floor` when `res_rms == 0` and returning `+Inf` when `res_rms` or `target_rms` is
+    non-finite);
+  - `:bic`: Bayesian information criterion `n_obs * log_mse_eff + k * log(n_obs)` using the
+    same log-RMS `log_mse_eff`;
   - `:rollout`: mean-squared RK4 trajectory rollout error against `validation` (`WeakData` or
     `TrajectoryData`), returning `+Inf` if the rollout diverges or becomes non-finite.
+
+When `test_basis` is passed in `kwargs`, it is forwarded to `identify` and also applied to
+`validation` when `validation` is a [`WeakData`](@ref) dataset (or to `problem` when
+`validation === nothing`). To preserve `Float32` working precision when `γ > 0` or on
+[`TrajectoryData`](@ref), pass `λs` in `Float32` matching the data precision.
 
 Selects `best_index` minimising `scores` and breaking ties by fewest `nterms`.
 
@@ -740,12 +825,13 @@ julia> psr.nterms[psr.best_index]
 ```
 """
 function pareto_sweep(problem::IdentificationProblem, method::SparsificationMethod, λs;
-        criterion::Symbol = :aicc,
+        criterion = :aicc,
         validation = nothing,
         kwargs...)
     lambdas = _collect_lambdas(λs)
-    criterion in (:aicc, :bic, :rollout) || throw(ArgumentError(
-        "criterion must be :aicc, :bic, or :rollout, got $(repr(criterion))"))
+    (criterion === :aicc || criterion === :bic || criterion === :rollout) ||
+        throw(ArgumentError(
+            "criterion must be :aicc, :bic, or :rollout, got $(repr(criterion))"))
 
     if criterion === :rollout
         validation === nothing && throw(ArgumentError(
@@ -799,10 +885,10 @@ function pareto_sweep(problem::IdentificationProblem, method::SparsificationMeth
     else
         eval_fn = _prepare_residual_eval(eval_problem, first_res, T_eval, kwargs)
         for i in 1:nλ
-            mse, n_obs, target_scale = eval_fn(results[i])
-            losses[i] = mse
+            res_rms, n_obs, target_rms = eval_fn(results[i])
+            losses[i] = isfinite(res_rms) ? res_rms * res_rms : R(Inf)
             scores[i] = _information_criterion(
-                criterion, mse, nterms_vec[i], n_obs, target_scale)
+                criterion, res_rms, nterms_vec[i], n_obs, target_rms)
         end
     end
 
