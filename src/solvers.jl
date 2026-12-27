@@ -114,10 +114,10 @@ Solve a nonlinear least-squares problem via `GeometricSolvers.LeastSquaresProble
 
 When `options === nothing`, `GeometricSolvers.solve` selects `Options(eltype(x₀))` automatically,
 preserving `Float32` and `Float64` precision; for linear `solve(Θ, ẋ, solver)` calls, `Θ` and
-`ẋ` are also rescaled by exact powers of two before solving and rescaled back afterwards,
-whereas explicit `options` leave them unscaled. When `check_convergence == true`, any return
-status other than `GeometricSolvers.SUCCESS` throws an `ErrorException` naming the status code,
-iteration count, and final residual norm.
+`ẋ` are also rescaled by exact powers of two before solving and rescaled back afterwards when
+the scaling is lossless, whereas explicit `options` leave them unscaled. When
+`check_convergence == true`, any return status other than `GeometricSolvers.SUCCESS` throws an
+`ErrorException` naming the status code, iteration count, and final residual norm.
 
 Prefer [`JuliaLeastSquare`](@ref) or [`LinearLeastSquaresSolver`](@ref) wherever the model is
 linear in its coefficients.
@@ -172,14 +172,28 @@ function _ldexp(z::Complex{<:AbstractFloat}, k::Integer)
     Complex(ldexp(real(z), k), ldexp(imag(z), k))
 end
 
-# Scale linear least-squares data by exact powers of two when default options are active so
-# unscaled tolerances and Levenberg-Marquardt damping operate at O(1) magnitude without
-# introducing rounding error or intermediate overflow.
+# Return `(e, true)` when scaling every entry of `arr` by `2^(-e)` is finite, nonzero, and
+# lossless (no entry underflows to zero or loses mantissa bits into subnormals); otherwise
+# return `(0, false)` so callers leave `arr` unscaled.
+function _safe_scale_exponent(arr::AbstractArray)
+    maxval = maximum(_abs_max, arr)
+    (isfinite(maxval) && !iszero(maxval)) || return (0, false)
+    e = exponent(maxval)
+    if e > 0
+        for x in arr
+            _ldexp(_ldexp(x, -e), e) == x || return (0, false)
+        end
+    end
+    return (e, true)
+end
+
+# Scale linear least-squares data by exact powers of two when default options are active and
+# scaling is lossless so unscaled tolerances and Levenberg-Marquardt damping operate at O(1)
+# magnitude without introducing rounding error, underflow erasure, or intermediate overflow.
 function _scale_nls_matrix(A::Matrix{T}, options) where {T}
     options === nothing || return (A, 0, false)
-    maxA = maximum(_abs_max, A)
-    (isfinite(maxA) && !iszero(maxA)) || return (A, 0, false)
-    eA = exponent(maxA)
+    eA, scale_A = _safe_scale_exponent(A)
+    scale_A || return (A, 0, false)
     A_s = eA == 0 ? A : _ldexp.(A, -eA)
     return (A_s, eA, true)
 end
@@ -211,14 +225,12 @@ function solve(Θ::AbstractMatrix, ẋ::AbstractVector, solver::NonlinearLeastSq
     A = Θ isa Matrix{T} ? Θ : Matrix{T}(Θ)
     b = ẋ isa Vector{T} ? ẋ : Vector{T}(ẋ)
     A_s, eA, scale_A = _scale_nls_matrix(A, solver.options)
-    maxb = scale_A ? maximum(_abs_max, b) : zero(real(T))
-    scale_b = scale_A && isfinite(maxb) && !iszero(maxb)
-    eb = scale_b ? exponent(maxb) : 0
+    eb, scale_b = scale_A ? _safe_scale_exponent(b) : (0, false)
     b_s = (scale_b && eb != 0) ? _ldexp.(b, -eb) : b
     prob = _linear_nls_problem(A_s, b_s)
     z = solve(prob, zeros(T, n), solver)
     shift = eb - eA
-    return (scale_b && shift != 0) ? _ldexp.(z, shift) : z
+    return shift != 0 ? _ldexp.(z, shift) : z
 end
 
 # The nonlinear solver operates on a vector, so a matrix right-hand side is solved column by
@@ -246,23 +258,14 @@ function solve(Θ::AbstractMatrix, ẋ::AbstractMatrix, solver::NonlinearLeastSq
         for i in 1:m
             b[i] = T(ẋ[i, j])
         end
-        if scale_A
-            maxb = maximum(_abs_max, b)
-            if isfinite(maxb) && !iszero(maxb)
-                eb = exponent(maxb)
-                eb != 0 && (b .= _ldexp.(b, -eb))
-                z = solve(prob, x₀, solver)
-                shift = eb - eA
-                if shift != 0
-                    X[:, j] .= _ldexp.(z, shift)
-                else
-                    X[:, j] .= z
-                end
-            else
-                X[:, j] .= solve(prob, x₀, solver)
-            end
+        eb, scale_b = scale_A ? _safe_scale_exponent(b) : (0, false)
+        (scale_b && eb != 0) && (b .= _ldexp.(b, -eb))
+        z = solve(prob, x₀, solver)
+        shift = eb - eA
+        if shift != 0
+            X[:, j] .= _ldexp.(z, shift)
         else
-            X[:, j] .= solve(prob, x₀, solver)
+            X[:, j] .= z
         end
     end
     return X

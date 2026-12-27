@@ -1150,3 +1150,45 @@ end
     @test_throws r"^ArgumentError: offset arrays are not supported" solve(
         prob_off, ZeroBasedArray(zeros(3)), NonlinearLeastSquaresSolver())
 end
+
+@testset "NonlinearLeastSquaresSolver skips lossy power-of-two scaling" begin
+    # Extreme dynamic-range RHS and matrix inputs where power-of-two scaling would erase
+    # nonzero entries are left unscaled instead of silently zeroing small components.
+    a64 = ldexp(1.0, -600)
+    b_lossy = [a64, ldexp(1.0, 500)]
+    @test SparseIdentification._safe_scale_exponent(b_lossy) == (0, false)
+
+    A_lossy = [ldexp(1.0, 500) 0.0; 0.0 a64]
+    @test SparseIdentification._safe_scale_exponent(A_lossy) == (0, false)
+    A_unsc, eA_unsc, scaled_A = SparseIdentification._scale_nls_matrix(A_lossy, nothing)
+    @test A_unsc === A_lossy
+    @test eA_unsc == 0
+    @test !scaled_A
+
+    # Complex dynamic-range loss is also detected.
+    @test SparseIdentification._safe_scale_exponent(
+        ComplexF64[Complex(a64, ldexp(1.0, 500))]) == (0, false)
+
+    # Subnormal-erasing positive shift on an O(1) matrix skips scaling and solves accurately.
+    A_sub = [2.0 0.0; 0.0 nextfloat(0.0)]
+    b_sub = [2.0, 0.0]
+    @test SparseIdentification._safe_scale_exponent(A_sub) == (0, false)
+    x_sub = solve(A_sub, b_sub, NonlinearLeastSquaresSolver())
+    @test isapprox(x_sub, [1.0, 0.0]; atol = 1e-12, rtol = 1e-12)
+
+    # Lossless extreme scales (all entries within normal exponent span) still scale cleanly.
+    @test SparseIdentification._safe_scale_exponent([ldexp(1.0, -600), ldexp(1.0, -590)]) ==
+          (-590, true)
+    @test SparseIdentification._safe_scale_exponent([ldexp(1.0, 500), ldexp(1.0, 490)]) ==
+          (500, true)
+
+    # Float32 extreme-span diagonal system does not silently drop the small diagonal entry
+    # and report convergence to a corrupted solution (vector and matrix RHS).
+    A_f32_lossy = Float32[ldexp(1.0f0, 120) 0.0f0; 0.0f0 ldexp(1.0f0, -30)]
+    b_f32_lossy = Float32[ldexp(1.0f0, 120), ldexp(1.0f0, -30)]
+    B_f32_lossy = hcat(b_f32_lossy, b_f32_lossy)
+    @test_throws r"^NonlinearLeastSquaresSolver did not converge:" solve(
+        A_f32_lossy, b_f32_lossy, NonlinearLeastSquaresSolver())
+    @test_throws r"^NonlinearLeastSquaresSolver did not converge:" solve(
+        A_f32_lossy, B_f32_lossy, NonlinearLeastSquaresSolver())
+end
