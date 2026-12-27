@@ -373,4 +373,17 @@ Base.getindex(a::ZeroBasedRCM3D, i::Int, j::Int, k::Int) = a.parent[i + 1, j + 1
     td_off = TrainingData{IntrinsicSpace, StateData, CanonicalHamiltonianSystem}(
         [0.0, 0.5, 1.0, 1.5], ZeroBasedRCM3D(zeros(2, 1, 4)))
     @test_throws r"^ArgumentError: offset arrays are not supported" WeakData(td_off)
+
+    # Non-StateData kinds (such as VectorFieldData) are rejected with the TrainingData tags.
+    @test_throws r"^ArgumentError: WeakData\(TrainingData\) requires StateData, got TrainingData\{.*VectorFieldData" WeakData(
+        TrainingData{IntrinsicSpace, VectorFieldData, CanonicalHamiltonianSystem}(
+        t_small, zeros(2, 10)))
+
+    # Non-canonical StateData remains usable with plain Weak SINDy.
+    t_nc = collect(range(0.0, 4.0; length = 121))
+    X_nc = reduce(hcat, [exp(tk .* A64) * x0_64 for tk in t_nc])
+    td_nc = TrainingData{ObservableSpace, StateData, NoncanonicalHamiltonianSystem}(
+        t_nc, X_nc)
+    res_nc = identify(WeakData(td_nc), SINDy(CompoundBasis(polyorder = 2); λ = 0.05))
+    @test isapprox(parameters(res_nc)[2:3, :], A64'; atol = 5e-3)
 end

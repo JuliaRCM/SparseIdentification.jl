@@ -15,7 +15,10 @@ considers is a symplectic gradient field, whatever the coefficients happen to be
 When `normalize_columns = true`, coefficients are scaled by the Euclidean norms of the design
 columns (`[J∇φₖ(z₁); …; J∇φₖ(zₙ)]` or their weak-form integrals) during regression and
 thresholding, then un-rescaled back to physical coordinates. When `γ > 0`, each pass adds an
-ℓ² ridge penalty `γ ‖a‖₂²` via stacked `√γ` augmentation.
+ℓ² ridge penalty via stacked `√γ` augmentation: `γ ‖a‖₂²` without normalisation or constraints,
+`γ ‖diag(s) a‖₂²` when `normalize_columns = true` (where `s` holds the Euclidean column norms,
+with `1` for zero columns), and `γ ‖y‖₂²` on the free coordinates `y` of the constrained
+nullspace parametrisation when `constraints` are supplied.
 
 Apply it to [`SINDyData`](@ref) (linear vector-field matching against measured derivatives,
 defaulting to [`JuliaLeastSquare`](@ref) and ignoring `integrator_timestep`),
