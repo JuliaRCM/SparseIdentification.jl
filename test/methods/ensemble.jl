@@ -85,9 +85,29 @@ struct _UnsupportedEnsembleProblem <: SparseIdentification.IdentificationProblem
             TrajectoryData(X_bad[:, 1:10], X[:, 2:11], 0.01),
             HamiltonianSINDy(polyorder = 2, λ = 0.05, integrator_timestep = 0.01);
             nmodels = 2, rng = MersenneTwister(1))
+        Y_bad = copy(X[:, 2:11])
+        Y_bad[2, 4] = bad_val
+        @test_throws r"^ArgumentError: TrajectoryData contains non-finite values" ensemble_identify(
+            TrajectoryData(X[:, 1:10], Y_bad, 0.01),
+            HamiltonianSINDy(polyorder = 2, λ = 0.05, integrator_timestep = 0.01);
+            nmodels = 2, rng = MersenneTwister(1))
+        @test_throws r"^ArgumentError: TrajectoryData contains non-finite values" ensemble_identify(
+            TrajectoryData([X[:, j] for j in 1:10], [Y_bad[:, j] for j in 1:10], 0.01),
+            HamiltonianSINDy(polyorder = 2, λ = 0.05, integrator_timestep = 0.01);
+            nmodels = 2, rng = MersenneTwister(1))
         t10 = collect(range(0.0, 1.0; length = 10))
-        @test_throws r"^ArgumentError: WeakData state data x contains non-finite values" ensemble_identify(
+        @test_throws r"^ArgumentError: WeakData contains non-finite values" ensemble_identify(
             WeakData(t10, X_bad[:, 1:10]), method; nmodels = 2, rng = MersenneTwister(1))
+        # Single-draw WeakData case where the draw omits the non-finite column so only
+        # _check_problem_finite(::WeakData) can reject it.
+        draw_w = SparseIdentification._draw_indices(10, 6, false, MersenneTwister(1))
+        omitted_col = findfirst(j -> !(j in draw_w), 1:10)
+        @test omitted_col !== nothing && !(omitted_col in draw_w)
+        X_weak_omit = copy(X[:, 1:10])
+        X_weak_omit[1, omitted_col] = bad_val
+        @test_throws r"^ArgumentError: WeakData contains non-finite values" ensemble_identify(
+            WeakData(t10, X_weak_omit), method;
+            nmodels = 1, fraction = 0.6, rng = MersenneTwister(1))
     end
 
     # Finite 0 < fraction ≤ 1 guard.
@@ -386,6 +406,35 @@ end
     @test all(s -> eltype(s) === Float64, er_het.samples)
     @test nterms(er_het) == 4
 
+    # HamiltonianSINDy heterogeneous Matrix{Real} widening check (Float32 first draw -> Float64).
+    dZ_het64 = vcat(1.2 .* X64[2:2, 1:40], -1.7 .* X64[1:1, 1:40])
+    dZ_het = Matrix{Real}(undef, 2, 40)
+    for j in 1:39
+        dZ_het[:, j] .= Float32.(dZ_het64[:, j])
+    end
+    dZ_het[:, 40] .= dZ_het64[:, 40]
+    draw1_het = SparseIdentification._draw_indices(40, 10, false, MersenneTwister(333))
+    @test !(40 in draw1_het)
+    er_het_h = ensemble_identify(SINDyData(X_het, dZ_het),
+        HamiltonianSINDy(polyorder = 2, λ = 0.05f0);
+        nmodels = 15, fraction = 0.25, rng = MersenneTwister(333))
+    @test eltype(parameters(er_het_h)) === Float64
+    @test er_het_h.result isa HamiltonianSINDyResult
+    @test eltype(parameters(er_het_h.result)) === Float64
+    @test all(s -> eltype(s) === Float64, er_het_h.samples)
+    @test nterms(er_het_h) == 2
+
+    # Finite overflowing inputs produce NaN fits; consensus and inclusion probabilities must
+    # propagate NaN rather than collapsing NaN entries to zero.
+    for (T_ov, scale_ov) in ((Float32, 1.0f25), (Float64, 1.0e200))
+        er_ov = ensemble_identify(
+            SINDyData(fill(scale_ov, 2, 10), fill(scale_ov, 2, 10)),
+            SINDy(CompoundBasis(polyorder = 2); λ = T_ov(0.05));
+            nmodels = 3, fraction = 0.8, rng = MersenneTwister(1))
+        @test all(isnan, er_ov.inclusion_probabilities)
+        @test all(isnan, er_ov.coefficients)
+    end
+
     # Generic BigFloat precision in ensemble_identify.
     prob_bf = SINDyData(BigFloat.(X64[:, 1:25]), BigFloat.((A64 * X64)[:, 1:25]))
     er_bf = ensemble_identify(prob_bf, SINDy(PolynomialBasis(1); λ = big"0.05");
@@ -417,7 +466,71 @@ end
         @test isfinite(σ_big[1])
         @test isapprox(σ_big[1], R(0.8) * sqrt(R(4) / R(3)) * floatmax(R); rtol = 16 *
                                                                                   eps(R))
+
+        # Overflow-safe component-wise _ensemble_mean extreme probes.
+        s_pos_max = [R[floatmax(R)] for _ in 1:3]
+        μ_pos_max = SparseIdentification._ensemble_mean(s_pos_max)
+        @test eltype(μ_pos_max) === R
+        @test μ_pos_max == R[floatmax(R)]
+        @test SparseIdentification._ensemble_std(s_pos_max, μ_pos_max) == R[zero(R)]
+
+        s_neg_max = [R[-floatmax(R)] for _ in 1:3]
+        μ_neg_max = SparseIdentification._ensemble_mean(s_neg_max)
+        @test μ_neg_max == R[-floatmax(R)]
+        @test SparseIdentification._ensemble_std(s_neg_max, μ_neg_max) == R[zero(R)]
+
+        s_09_max = [R[R(0.9) * floatmax(R)] for _ in 1:3]
+        μ_09_max = SparseIdentification._ensemble_mean(s_09_max)
+        @test isapprox(μ_09_max[1], R(0.9) * floatmax(R); rtol = 16 * eps(R))
+
+        s_signed_max = [R[floatmax(R)], R[floatmax(R)], R[-floatmax(R)]]
+        μ_signed_max = SparseIdentification._ensemble_mean(s_signed_max)
+        @test isapprox(μ_signed_max[1], floatmax(R) / R(3); rtol = 16 * eps(R))
+
+        s_cplx_imag = [Complex{R}[Complex{R}(zero(R), floatmax(R))] for _ in 1:3]
+        μ_cplx_imag = SparseIdentification._ensemble_mean(s_cplx_imag)
+        @test eltype(μ_cplx_imag) === Complex{R}
+        @test μ_cplx_imag == Complex{R}[Complex{R}(zero(R), floatmax(R))]
+        @test SparseIdentification._ensemble_std(s_cplx_imag, μ_cplx_imag) == R[zero(R)]
+
+        s_cplx_mix = [Complex{R}[Complex{R}(floatmax(R), one(R))] for _ in 1:3]
+        μ_cplx_mix = SparseIdentification._ensemble_mean(s_cplx_mix)
+        @test eltype(μ_cplx_mix) === Complex{R}
+        @test μ_cplx_mix == Complex{R}[Complex{R}(floatmax(R), one(R))]
+        @test SparseIdentification._ensemble_std(s_cplx_mix, μ_cplx_mix) == R[zero(R)]
+
+        s_cplx_inf = [Complex{R}[Complex{R}(one(R), R(Inf))],
+            Complex{R}[Complex{R}(one(R), zero(R))],
+            Complex{R}[Complex{R}(one(R), zero(R))]]
+        μ_cplx_inf = SparseIdentification._ensemble_mean(s_cplx_inf)
+        @test eltype(μ_cplx_inf) === Complex{R}
+        @test μ_cplx_inf == Complex{R}[Complex{R}(one(R), R(Inf))]
+
+        for p in (-8, 8)
+            val_sc = R(3) * R(10)^p
+            μ_sc = SparseIdentification._ensemble_mean([R[val_sc] for _ in 1:3])
+            @test isapprox(μ_sc[1], val_sc; rtol = 16 * eps(R))
+        end
+
+        @test SparseIdentification._ensemble_mean([R[floatmin(R)] for _ in 1:3]) ==
+              R[floatmin(R)]
+        @test SparseIdentification._ensemble_mean([R[zero(R)] for _ in 1:3]) == R[zero(R)]
+        @test all(isnan, SparseIdentification._ensemble_mean([R[R(NaN)], R[one(R)]]))
+        @test SparseIdentification._ensemble_mean([R[R(Inf)], R[one(R)]]) == R[R(Inf)]
+        @test all(isnan, SparseIdentification._ensemble_mean([R[R(Inf)], R[R(-Inf)]]))
+        @test SparseIdentification._ensemble_mean([R[floatmax(R)]]) == R[floatmax(R)]
+        μ_empty = SparseIdentification._ensemble_mean(Vector{R}[R[], R[]])
+        @test isempty(μ_empty) && eltype(μ_empty) === R
     end
+
+    # BigFloat eltype preservation in _ensemble_mean.
+    μ_bf_m = SparseIdentification._ensemble_mean([BigFloat[1], BigFloat[2], BigFloat[3]])
+    @test eltype(μ_bf_m) === BigFloat
+    @test μ_bf_m == BigFloat[2]
+    μ_cbf_m = SparseIdentification._ensemble_mean(
+        [Complex{BigFloat}[1 + 2im], Complex{BigFloat}[3 + 4im]])
+    @test eltype(μ_cbf_m) === Complex{BigFloat}
+    @test μ_cbf_m == Complex{BigFloat}[2 + 3im]
 
     # ComplexF64 inputs exercise component-wise median and complex std.
     Xc = complex.(randn(MersenneTwister(50), 2, 60), randn(MersenneTwister(51), 2, 60))
@@ -815,6 +928,8 @@ end
         @test isapprox(SparseIdentification._rms_norm(R[3, 4], R),
             sqrt(R(12.5)); rtol = 8 * eps(R))
         @test SparseIdentification._rms_norm(Complex{R}[Complex{R}(3, 4)], R) == R(5)
+        @test SparseIdentification._rms_norm(Complex{R}[Complex{R}(0, 4)], R) == R(4)
+        @test SparseIdentification._rms_norm(Complex{R}[Complex{R}(0, Inf)], R) == R(Inf)
         for p in (-8, 8)
             val = R(3) * R(10)^p
             @test isapprox(SparseIdentification._rms_norm(fill(val, 4), R), val;
@@ -952,7 +1067,7 @@ end
         @test psr_rs.scores[2] < T(1e-3)
         @test psr_rs.scores[2] < psr_rs.scores[3]
 
-        # Small-scale scattered TrajectoryData must stay non-contiguous (scale-invariant atol).
+        # Small-scale scattered TrajectoryData must stay non-contiguous (zero atol, relative rtol).
         small_scales = T === Float32 ? (1.0f-4, 1.0f-8) : (1.0e-8, 1.0e-9)
         A_lin = T[-0.5 1.7; -1.7 -0.5]
         X_lin_tr = T.(randn(MersenneTwister(711), 2, 60))
@@ -976,6 +1091,64 @@ end
             @test psr_sm.scores[1] < s_sc^2 * T(1e-4)
             @test psr_sm.best_index == 1
         end
+
+        # Orthogonal small-scale scattered pairs must remain non-contiguous.
+        X_dec = T[1 -0.5 -0.3 0.7; -0.5 0.8 0.4 -0.2]
+        prob_dec = SINDyData(X_dec, T(-2) .* X_dec)
+        s_orth = T === Float32 ? 1.0f-4 : 1.0e-8
+        X_orth = hcat(T[1, 0] .* s_orth, T[0, 1] .* s_orth)
+        Y_orth = exp(T(-2) * T(0.05)) .* X_orth
+        psr_orth = pareto_sweep(prob_dec, SINDy(PolynomialBasis(1); λ = T(0.05)), T[0.0];
+            criterion = :rollout, validation = TrajectoryData(X_orth, Y_orth, T(0.05)))
+        @test psr_orth.losses[1] / s_orth^2 < T(1e-6)
+
+        # Mixed-scale scattered pairs (large outlier + unit state) must remain non-contiguous
+        # (per-pair relative comparison with atol = zero(R) avoids large-norm spillover).
+        big_out = T === Float32 ? 1.0f4 : 1.0e9
+        dt_ms2 = T(0.05)
+        X_ms2 = T[big_out one(T); zero(T) zero(T)]
+        Y_ms2 = T[zero(T) exp(T(-2) * dt_ms2); zero(T) zero(T)]
+        psr_ms2 = pareto_sweep(prob_dec, SINDy(PolynomialBasis(1); λ = T(0.05)),
+            T[0.0, 10.0]; criterion = :rollout,
+            validation = TrajectoryData(X_ms2, Y_ms2, dt_ms2))
+        expected_ms2 = (big_out^2 + (one(T) - exp(T(-2) * dt_ms2))^2) / T(4)
+        @test isapprox(psr_ms2.losses[2], expected_ms2; rtol = 64 * eps(T))
+
+        # Contiguous rollout scaled by 3 * 10^±8 stays contiguous and matches multi-step RK4.
+        for p_sc in (-8, 8)
+            s_c = T(3) * T(10)^p_sc
+            X_cs = s_c .* X_vt
+            val_cs = TrajectoryData(X_cs[:, 1:(end - 1)], X_cs[:, 2:end], T(0.02))
+            psr_cs = pareto_sweep(prob_lin_tr,
+                SINDy(PolynomialBasis(1); λ = T(0.05)), T[0.05, 10.0];
+                criterion = :rollout, validation = val_cs)
+            empty_cs_mse = sum(abs2, X_cs[:, 1] .- X_cs[:, 2:end]) /
+                           T(2 * (size(X_cs, 2) - 1))
+            @test isapprox(psr_cs.losses[2], empty_cs_mse; rtol = 64 * eps(T))
+        end
+
+        # Exact-zero contiguous pair, floatmin/floatmax pair, and N = 1 single-pair checks.
+        val_zero_t = TrajectoryData(zeros(T, 2, 2), zeros(T, 2, 2), T(0.05))
+        psr_zero_t = pareto_sweep(prob_dec, SINDy(PolynomialBasis(1); λ = T(0.05)),
+            T[0.0, 10.0]; criterion = :rollout, validation = val_zero_t)
+        @test psr_zero_t.losses == zeros(T, 2)
+
+        for ext_v in (floatmin(T), floatmax(T))
+            X_ext_t = T[ext_v ext_v; zero(T) zero(T)]
+            val_ext_t = TrajectoryData(X_ext_t, copy(X_ext_t), T(0.05))
+            psr_ext_t = pareto_sweep(prob_dec, SINDy(PolynomialBasis(1); λ = T(0.05)),
+                T[0.0, 10.0]; criterion = :rollout, validation = val_ext_t)
+            @test all(s -> isfinite(s) || (isinf(s) && s > 0), psr_ext_t.scores)
+        end
+
+        X_n1 = reshape(T[1.2, -0.7], 2, 1)
+        Y_n1 = exp(T(-2) * T(0.05)) .* X_n1
+        psr_n1_t = pareto_sweep(prob_dec, SINDy(PolynomialBasis(1); λ = T(0.05)),
+            T[0.0, 10.0]; criterion = :rollout,
+            validation = TrajectoryData(X_n1, Y_n1, T(0.05)))
+        @test psr_n1_t.losses[1] < T(1e-6)
+        @test isapprox(psr_n1_t.losses[2], sum(abs2, X_n1 .- Y_n1) / T(2);
+            rtol = 64 * eps(T))
 
         # HamiltonianSINDy with :rollout on held-out WeakData and TrajectoryData.
         Z_tr64 = randn(MersenneTwister(709), 2, 120)

@@ -24,25 +24,49 @@ function _median_real!(buf::Vector{R}) where {R <: Real}
     return isfinite(s) ? s / R(2) : (a / R(2) + b / R(2))
 end
 
+function _mean_real(buf::Vector{R}) where {R <: Real}
+    n_R = R(length(buf))
+    acc = zero(R)
+    @inbounds for v in buf
+        acc += v
+    end
+    isfinite(acc) && return acc / n_R
+    max_a = zero(R)
+    @inbounds for v in buf
+        a = abs(v)
+        isfinite(a) || return acc / n_R
+        a > max_a && (max_a = a)
+    end
+    scaled = zero(R)
+    @inbounds for v in buf
+        scaled += v / max_a
+    end
+    return max_a * (scaled / n_R)
+end
+
 function _ensemble_mean(samples::Vector{CT}) where {CT}
     n = length(samples)
     T = eltype(CT)
-    R = real(T)
-    n_R = R(n)
     μ = similar(samples[1])
-    @inbounds for i in eachindex(μ)
-        acc = zero(T)
-        for s in samples
-            acc += s[i]
-        end
-        if isfinite(acc)
-            μ[i] = acc / n_R
-        else
-            scaled = zero(T)
-            for s in samples
-                scaled += s[i] / n_R
+    if T <: Real
+        buf = Vector{T}(undef, n)
+        @inbounds for i in eachindex(μ)
+            for m in 1:n
+                buf[m] = samples[m][i]
             end
-            μ[i] = scaled
+            μ[i] = _mean_real(buf)
+        end
+    else
+        R = real(T)
+        rbuf = Vector{R}(undef, n)
+        ibuf = Vector{R}(undef, n)
+        @inbounds for i in eachindex(μ)
+            for m in 1:n
+                v = samples[m][i]
+                rbuf[m] = real(v)
+                ibuf[m] = imag(v)
+            end
+            μ[i] = complex(_mean_real(rbuf), _mean_real(ibuf))
         end
     end
     return μ
@@ -166,7 +190,7 @@ end
 
 function _check_problem_finite(problem::WeakData)
     _all_states_finite(problem.x) ||
-        throw(ArgumentError("WeakData state data x contains non-finite values"))
+        throw(ArgumentError("WeakData contains non-finite values"))
 end
 
 _slice_states(x::AbstractMatrix, idx::Vector{Int}) = x[:, idx]
@@ -660,10 +684,9 @@ function _rollout_mse(validation::TrajectoryData, res, ::Type{T}) where {T}
     end
     div_bound = R(1e6) * max(one(R), max_val_norm)
 
-    atol_c = isfinite(max_val_norm) ? sqrt(eps(R)) * max_val_norm : zero(R)
     is_contiguous = N ≥ 2 && all(1:(N - 1)) do j
         isapprox(view(X, :, j + 1), view(Y, :, j);
-            rtol = sqrt(eps(R)), atol = atol_c)
+            rtol = sqrt(eps(R)), atol = zero(R))
     end
 
     vf = _result_vector_field(res)
