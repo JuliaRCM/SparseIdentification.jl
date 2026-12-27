@@ -1,13 +1,114 @@
 
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+# Symplectic flow-map steppers for TrajectoryData regression
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+
+function _is_valid_stepper_linsolve(
+        ::Union{LUFactorization{TF}, QRFactorization{TF}, SVDFactorization{TF}}) where {TF}
+    TF === Nothing || (isconcretetype(TF) && TF <: AbstractFloat)
+end
+_is_valid_stepper_linsolve(_) = false
+
+_is_valid_stepper_solver(::Picard) = true
+_is_valid_stepper_solver(m::Newton) = _is_valid_stepper_linsolve(m.linsolve)
+_is_valid_stepper_solver(_) = false
+
+function _validate_stepper_args(nsubsteps::Int, abstol, maxiter::Int, solver)
+    nsubsteps ≥ 1 ||
+        throw(ArgumentError("nsubsteps must be ≥ 1, got $nsubsteps"))
+    (abstol isa Real && !(abstol isa Bool) && isfinite(abstol) && abstol > 0) ||
+        throw(ArgumentError("abstol must be finite and > 0, got $abstol"))
+    maxiter ≥ 1 ||
+        throw(ArgumentError("maxiter must be ≥ 1, got $maxiter"))
+    _is_valid_stepper_solver(solver) || throw(ArgumentError(
+        "stepper solver must be Picard or Newton with a dense general factorisation " *
+        "(LUFactorization, QRFactorization, or SVDFactorization), got $(repr(solver))"))
+    return nothing
+end
+
+"""
+    AbstractFlowMapStepper
+
+Supertype of symplectic Runge–Kutta steppers used by [`HamiltonianSINDy`](@ref) to evaluate
+the discrete flow map `Φ_Δt(z; a)` on [`TrajectoryData`](@ref) problems.
+
+Concrete subtypes are [`ImplicitMidpointStep`](@ref) (1-stage, order 2) and
+[`Gauss2Step`](@ref) (2-stage Gauss–Legendre, order 4).
+"""
+abstract type AbstractFlowMapStepper end
+
+"""
+    ImplicitMidpointStep(; nsubsteps = 1, abstol = 1e-12, maxiter = 50, solver = Newton())
+
+Converged 1-stage, 2nd-order symplectic implicit midpoint stepper for [`HamiltonianSINDy`](@ref)
+flow-map regression.
+
+Each substep of width `h = Δt / nsubsteps` solves `k₁ - f_θ(x + (h / 2) k₁, a) = 0` via
+`GeometricSolvers.NonlinearProblem` with increment `Δx = h k₁`. `solver` must be `Picard` or
+`Newton` with a dense general factorisation (`LUFactorization`, `QRFactorization`, or
+`SVDFactorization`).
+"""
+struct ImplicitMidpointStep{AT <: Real, MT <: NonlinearMethod} <: AbstractFlowMapStepper
+    nsubsteps::Int
+    abstol::AT
+    maxiter::Int
+    solver::MT
+
+    function ImplicitMidpointStep(nsubsteps::Int, abstol, maxiter::Int, solver)
+        _validate_stepper_args(nsubsteps, abstol, maxiter, solver)
+        return new{typeof(abstol), typeof(solver)}(nsubsteps, abstol, maxiter, solver)
+    end
+end
+
+function ImplicitMidpointStep(;
+        nsubsteps::Int = 1,
+        abstol = 1e-12,
+        maxiter::Int = 50,
+        solver = Newton())
+    return ImplicitMidpointStep(nsubsteps, abstol, maxiter, solver)
+end
+
+"""
+    Gauss2Step(; nsubsteps = 1, abstol = 1e-12, maxiter = 50, solver = Newton())
+
+Converged 2-stage, 4th-order symplectic Gauss–Legendre stepper for [`HamiltonianSINDy`](@ref)
+flow-map regression.
+
+Each substep of width `h = Δt / nsubsteps` solves the coupled stage equations
+`kᵢ - f_θ(x + h Σⱼ aᵢⱼ kⱼ, a) = 0` (`i = 1, 2`) with Butcher coefficients
+`a₁₁ = a₂₂ = 1/4`, `a₁₂ = 1/4 - √3/6`, `a₂₁ = 1/4 + √3/6`, and increment
+`Δx = (h / 2)(k₁ + k₂)`. `solver` must be `Picard` or `Newton` with a dense general
+factorisation (`LUFactorization`, `QRFactorization`, or `SVDFactorization`).
+"""
+struct Gauss2Step{AT <: Real, MT <: NonlinearMethod} <: AbstractFlowMapStepper
+    nsubsteps::Int
+    abstol::AT
+    maxiter::Int
+    solver::MT
+
+    function Gauss2Step(nsubsteps::Int, abstol, maxiter::Int, solver)
+        _validate_stepper_args(nsubsteps, abstol, maxiter, solver)
+        return new{typeof(abstol), typeof(solver)}(nsubsteps, abstol, maxiter, solver)
+    end
+end
+
+function Gauss2Step(;
+        nsubsteps::Int = 1,
+        abstol = 1e-12,
+        maxiter::Int = 50,
+        solver = Newton())
+    return Gauss2Step(nsubsteps, abstol, maxiter, solver)
+end
+
 """
     HamiltonianSINDy(basis; λ = 0.05, integrator_timestep = 0.01, nloops = 10,
-                     picard_iterations = 4, normalize_columns = false, γ = zero(λ),
-                     structure = CanonicalSymplectic())
+                     normalize_columns = false, γ = zero(λ),
+                     structure = CanonicalSymplectic(), stepper = ImplicitMidpointStep())
     HamiltonianSINDy(; polyorder = 3, trigonometric = 0, kwargs...)
 
 Sparse identification of a *Hamiltonian* or *Poisson* system (Khan 2023) with optional
-column normalisation, STRidge ℓ² regularisation, and pluggable skew-symmetric structure
-matrix `B(z)`.
+column normalisation, STRidge ℓ² regularisation, pluggable skew-symmetric structure
+matrix `B(z)`, and converged symplectic flow-map steppers.
 
 A scalar Hamiltonian is parametrised over a library of candidate functions,
 `H(z; a) = Σₖ aₖ φₖ(z)`, and the vector field is obtained as `ż = B(z) ∇H(z)`. Because
@@ -18,18 +119,20 @@ whatever the coefficients happen to be. The `structure` keyword accepts
 [`PoissonStructure`](@ref) for state-dependent brackets (including odd-dimensional phase
 spaces).
 
-When `normalize_columns = true`, coefficients are scaled by the Euclidean norms of the design
-columns (`[B(z₁)∇φₖ(z₁); …; B(zₙ)∇φₖ(zₙ)]` or their weak-form integrals) during regression and
-thresholding, then un-rescaled back to physical coordinates. When `γ > 0`, each pass adds an
-ℓ² ridge penalty `γ ‖a‖₂²` via stacked `√γ` augmentation.
+When `normalize_columns = true`, coefficients are scaled by the norms of the design
+columns (`[B(z₁)∇φₖ(z₁); …; B(zₙ)∇φₖ(zₙ)]`, scaled by `1 / √N` on [`TrajectoryData`](@ref),
+or their weak-form integrals) during regression and thresholding, then un-rescaled back to
+physical coordinates. When `γ > 0`, each pass adds an ℓ² ridge penalty `γ ‖a‖₂²` via stacked
+`√γ` augmentation.
 
 Apply it to [`SINDyData`](@ref) (linear vector-field matching against measured derivatives,
 defaulting to [`JuliaLeastSquare`](@ref) and ignoring `integrator_timestep`),
-[`TrajectoryData`](@ref) (nonlinear flow-map matching minimising `Σⱼ ‖Φ_Δt(zⱼ; a) − zⱼ₊₁‖²`
-over an implicit-midpoint step, where `Δt` must match `integrator_timestep` to `√eps`), or
-[`WeakData`](@ref) (Galerkin weak-form linear regression on uniform or non-uniform trajectories)
-with [`identify`](@ref), optionally passing structural equality constraints via
-`constraints::LinearConstraints`.
+[`TrajectoryData`](@ref) (nonlinear flow-map matching minimising
+`(1 / N) Σⱼ ‖Φ_Δt(zⱼ; a) − zⱼ₊₁‖²` over the converged symplectic `stepper` —
+[`ImplicitMidpointStep`](@ref) by default, or [`Gauss2Step`](@ref) — where `Δt` must match
+`integrator_timestep` to `√eps`), or [`WeakData`](@ref) (Galerkin weak-form linear regression
+on uniform or non-uniform trajectories) with [`identify`](@ref), optionally passing structural
+equality constraints via `constraints::LinearConstraints`.
 
 The basis may be given directly, which is what the systems the thesis treats require — a Toda
 lattice needs `exp` of a *difference* of positions, a point vortex `log` of one:
@@ -42,29 +145,29 @@ HamiltonianSINDy(hamiltonian_basis(polyorder = 2) ⊕
 The keyword form `HamiltonianSINDy(; polyorder, trigonometric)` builds the polynomial and
 trigonometric library and is equivalent to passing [`hamiltonian_basis`](@ref).
 """
-struct HamiltonianSINDy{T, BT <: AbstractBasis, ST <: AbstractSymplecticStructure} <:
-       SparsificationMethod
+struct HamiltonianSINDy{T, BT <: AbstractBasis, ST <: AbstractSymplecticStructure,
+    FMS <: AbstractFlowMapStepper} <: SparsificationMethod
     basis::BT
 
     λ::T
     integrator_timestep::T
 
     nloops::Int
-    picard_iterations::Int
 
     normalize_columns::Bool
     γ::T
 
     structure::ST
+    stepper::FMS
 
     function HamiltonianSINDy(basis::BT;
             λ = DEFAULT_LAMBDA,
             integrator_timestep = DEFAULT_INTEGRATOR_TIMESTEP,
             nloops::Int = DEFAULT_NLOOPS,
-            picard_iterations::Int = DEFAULT_PICARD_ITERATIONS,
             normalize_columns::Bool = false,
             γ = zero(λ),
-            structure = CanonicalSymplectic()) where {BT <: AbstractBasis}
+            structure = CanonicalSymplectic(),
+            stepper = ImplicitMidpointStep()) where {BT <: AbstractBasis}
         (isfinite(λ) && λ ≥ 0) ||
             throw(ArgumentError("sparsity threshold λ must be finite and ≥ 0, got $λ"))
         (isfinite(integrator_timestep) && integrator_timestep > 0) ||
@@ -74,13 +177,14 @@ struct HamiltonianSINDy{T, BT <: AbstractBasis, ST <: AbstractSymplecticStructur
             throw(ArgumentError("ridge penalty γ must be finite and ≥ 0, got $γ"))
         nloops ≥ 0 ||
             throw(ArgumentError("nloops must be ≥ 0, got $nloops"))
-        picard_iterations ≥ 0 ||
-            throw(ArgumentError("picard_iterations must be ≥ 0, got $picard_iterations"))
+        stepper isa AbstractFlowMapStepper ||
+            throw(ArgumentError(
+                "stepper must be an AbstractFlowMapStepper, got $(typeof(stepper))"))
         s = _normalize_structure(structure)
         T = promote_type(typeof(λ), typeof(integrator_timestep), typeof(γ))
-        new{T, BT, typeof(s)}(
+        new{T, BT, typeof(s), typeof(stepper)}(
             basis, convert(T, λ), convert(T, integrator_timestep), nloops,
-            picard_iterations, normalize_columns, convert(T, γ), s)
+            normalize_columns, convert(T, γ), s, stepper)
     end
 end
 
@@ -104,7 +208,7 @@ end
 # symplecticity holds specifically for `CanonicalSymplectic`.
 issymplectic(method::HamiltonianSINDy) = method.structure isa CanonicalSymplectic
 isenergypreserving(::HamiltonianSINDy) = true
-# The regression goes through an implicit-midpoint step, so it is not a direct solve.
+# The flow-map regression goes through an implicit symplectic stepper, so it is not a direct solve.
 isexplicit(::HamiltonianSINDy) = false
 isimplicit(::HamiltonianSINDy) = true
 
@@ -270,8 +374,9 @@ end
 
 function _residual_at_roundoff_floor(
         r0::AbstractVector{T}, xs::Vector{Vector{T}}, ys::Vector{Vector{T}}) where {T}
+    isempty(xs) && return true
     R = real(T)
-    tol = 8 * eps(R)
+    tol = 8 * eps(R) * inv(sqrt(R(length(xs))))
     offset = 0
     @inbounds for (x₀, x₁) in zip(xs, ys)
         for k in eachindex(x₀, x₁)
@@ -284,6 +389,274 @@ function _residual_at_roundoff_floor(
         offset += length(x₀)
     end
     return true
+end
+
+@inline function _get_dual_scratch(
+        cache::Dict{DataType, Any}, ::Type{ET}, nd::Int) where {ET}
+    bufs = get(cache, ET, nothing)
+    if bufs === nothing
+        new_bufs = (Vector{ET}(undef, nd), Vector{ET}(undef, nd))
+        cache[ET] = new_bufs
+        return new_bufs
+    end
+    return bufs::Tuple{Vector{ET}, Vector{ET}}
+end
+
+@inline function _fill_nan_range!(r, m::Int, ::Type{ET}) where {ET}
+    nan_val = zero(ET) / zero(ET)
+    @inbounds for j in 1:m
+        r[j] = nan_val
+    end
+    return r
+end
+
+function _stepper_options(stepper::AbstractFlowMapStepper, ::Type{R}) where {R}
+    abstol_R = R(stepper.abstol)
+    tol_eff = isfinite(abstol_R) ? max(abstol_R, R(16) * eps(R)) : floatmax(R)
+    return Options(R;
+        f_abstol = tol_eff,
+        f_reltol = tol_eff,
+        x_abstol = tol_eff,
+        max_iterations = stepper.maxiter)
+end
+
+function _flow_map_residual(stepper::ImplicitMidpointStep, fθ::FT,
+        xs_T::Vector{Vector{T}}, ys_T::Vector{Vector{T}}, Δt::T, nparam::Int,
+        ::Type{T}) where {FT, T}
+    R = real(T)
+    nd = length(first(xs_T))
+    m = length(xs_T) * nd
+    inv_sqrt_N = inv(sqrt(R(length(xs_T))))
+    nsub = stepper.nsubsteps
+    h = Δt / R(nsub)
+    half_h = h / R(2)
+    nl_method = stepper.solver
+    nl_options = _stepper_options(stepper, R)
+
+    z_primal = Vector{T}(undef, nd)
+    f_primal = Vector{T}(undef, nd)
+    dual_cache = Dict{DataType, Any}()
+
+    function stage_residual!(res, k, p)
+        a_p, x_p = p
+        ET = eltype(res)
+        z_buf, f_buf = ET === T ? (z_primal, f_primal) :
+                       _get_dual_scratch(dual_cache, ET, nd)
+        @inbounds for i in 1:nd
+            z_buf[i] = x_p[i] + half_h * k[i]
+        end
+        fθ(f_buf, z_buf, a_p)
+        @inbounds for i in 1:nd
+            res[i] = k[i] - f_buf[i]
+        end
+        return res
+    end
+
+    nl_prob = NonlinearProblem(stage_residual!)
+    a_primal = zeros(T, nparam)
+    x_cur_primal = copy(first(xs_T))
+    Δx_primal = Vector{T}(undef, nd)
+    k_primal = zeros(T, nd)
+    nl_solver = init(
+        nl_prob, k_primal, nl_method, (a_primal, x_cur_primal); options = nl_options)
+
+    function flow_residual!(r, a)
+        ET = eltype(a)
+        if ET === T
+            copyto!(a_primal, a)
+            offset = 0
+            @inbounds for (x₀, x₁) in zip(xs_T, ys_T)
+                copyto!(x_cur_primal, x₀)
+                fill!(Δx_primal, zero(T))
+                for step in 1:nsub
+                    fθ(k_primal, x_cur_primal, a_primal)
+                    k_sol, status = solve!(
+                        nl_solver, k_primal, (a_primal, x_cur_primal); refactorize = true)
+                    if status.code !== SUCCESS
+                        return _fill_nan_range!(r, m, T)
+                    end
+                    for i in 1:nd
+                        Δx_primal[i] += h * k_sol[i]
+                    end
+                    if step < nsub
+                        for i in 1:nd
+                            x_cur_primal[i] = x₀[i] + Δx_primal[i]
+                        end
+                    end
+                end
+                # Accumulate `Δx - (x₁ - x₀)` rather than `(x₀ + Δx) - x₁` to avoid losing low
+                # bits of `Δx` against a large state `x₀`.
+                for i in 1:nd
+                    r[offset + i] = inv_sqrt_N * (Δx_primal[i] - (x₁[i] - x₀[i]))
+                end
+                offset += nd
+            end
+            return r
+        else
+            x_cur = Vector{ET}(undef, nd)
+            Δx = Vector{ET}(undef, nd)
+            k_init = Vector{ET}(undef, nd)
+            offset = 0
+            for (x₀, x₁) in zip(xs_T, ys_T)
+                @inbounds for i in 1:nd
+                    x_cur[i] = x₀[i]
+                    Δx[i] = zero(ET)
+                end
+                for step in 1:nsub
+                    fθ(k_init, x_cur, a)
+                    k_sol, status = solve(
+                        nl_prob, k_init, nl_method, (a, x_cur); options = nl_options)
+                    if status.code !== SUCCESS
+                        return _fill_nan_range!(r, m, ET)
+                    end
+                    @inbounds for i in 1:nd
+                        Δx[i] += h * k_sol[i]
+                    end
+                    if step < nsub
+                        @inbounds for i in 1:nd
+                            x_cur[i] = x₀[i] + Δx[i]
+                        end
+                    end
+                end
+                @inbounds for i in 1:nd
+                    r[offset + i] = inv_sqrt_N * (Δx[i] - (x₁[i] - x₀[i]))
+                end
+                offset += nd
+            end
+            return r
+        end
+    end
+
+    return flow_residual!
+end
+
+function _flow_map_residual(stepper::Gauss2Step, fθ::FT,
+        xs_T::Vector{Vector{T}}, ys_T::Vector{Vector{T}}, Δt::T, nparam::Int,
+        ::Type{T}) where {FT, T}
+    R = real(T)
+    nd = length(first(xs_T))
+    m = length(xs_T) * nd
+    inv_sqrt_N = inv(sqrt(R(length(xs_T))))
+    nsub = stepper.nsubsteps
+    h = Δt / R(nsub)
+    half_h = h / R(2)
+    s3_6 = sqrt(R(3)) / R(6)
+    a11 = R(1) / R(4)
+    a12 = a11 - s3_6
+    a21 = a11 + s3_6
+    a22 = a11
+    nl_method = stepper.solver
+    nl_options = _stepper_options(stepper, R)
+
+    z_primal = Vector{T}(undef, nd)
+    f_primal = Vector{T}(undef, nd)
+    dual_cache = Dict{DataType, Any}()
+
+    function stage_residual!(res, k, p)
+        a_p, x_p = p
+        ET = eltype(res)
+        z_buf, f_buf = ET === T ? (z_primal, f_primal) :
+                       _get_dual_scratch(dual_cache, ET, nd)
+        @inbounds for i in 1:nd
+            z_buf[i] = x_p[i] + h * (a11 * k[i] + a12 * k[nd + i])
+        end
+        fθ(f_buf, z_buf, a_p)
+        @inbounds for i in 1:nd
+            res[i] = k[i] - f_buf[i]
+        end
+        @inbounds for i in 1:nd
+            z_buf[i] = x_p[i] + h * (a21 * k[i] + a22 * k[nd + i])
+        end
+        fθ(f_buf, z_buf, a_p)
+        @inbounds for i in 1:nd
+            res[nd + i] = k[nd + i] - f_buf[i]
+        end
+        return res
+    end
+
+    nl_prob = NonlinearProblem(stage_residual!)
+    a_primal = zeros(T, nparam)
+    x_cur_primal = copy(first(xs_T))
+    Δx_primal = Vector{T}(undef, nd)
+    k_primal = zeros(T, 2 * nd)
+    nl_solver = init(
+        nl_prob, k_primal, nl_method, (a_primal, x_cur_primal); options = nl_options)
+
+    function flow_residual!(r, a)
+        ET = eltype(a)
+        if ET === T
+            copyto!(a_primal, a)
+            offset = 0
+            @inbounds for (x₀, x₁) in zip(xs_T, ys_T)
+                copyto!(x_cur_primal, x₀)
+                fill!(Δx_primal, zero(T))
+                for step in 1:nsub
+                    fθ(f_primal, x_cur_primal, a_primal)
+                    for i in 1:nd
+                        k_primal[i] = f_primal[i]
+                        k_primal[nd + i] = f_primal[i]
+                    end
+                    k_sol, status = solve!(
+                        nl_solver, k_primal, (a_primal, x_cur_primal); refactorize = true)
+                    if status.code !== SUCCESS
+                        return _fill_nan_range!(r, m, T)
+                    end
+                    for i in 1:nd
+                        Δx_primal[i] += half_h * (k_sol[i] + k_sol[nd + i])
+                    end
+                    if step < nsub
+                        for i in 1:nd
+                            x_cur_primal[i] = x₀[i] + Δx_primal[i]
+                        end
+                    end
+                end
+                for i in 1:nd
+                    r[offset + i] = inv_sqrt_N * (Δx_primal[i] - (x₁[i] - x₀[i]))
+                end
+                offset += nd
+            end
+            return r
+        else
+            x_cur = Vector{ET}(undef, nd)
+            Δx = Vector{ET}(undef, nd)
+            f_init = Vector{ET}(undef, nd)
+            k_init = Vector{ET}(undef, 2 * nd)
+            offset = 0
+            for (x₀, x₁) in zip(xs_T, ys_T)
+                @inbounds for i in 1:nd
+                    x_cur[i] = x₀[i]
+                    Δx[i] = zero(ET)
+                end
+                for step in 1:nsub
+                    fθ(f_init, x_cur, a)
+                    @inbounds for i in 1:nd
+                        k_init[i] = f_init[i]
+                        k_init[nd + i] = f_init[i]
+                    end
+                    k_sol, status = solve(
+                        nl_prob, k_init, nl_method, (a, x_cur); options = nl_options)
+                    if status.code !== SUCCESS
+                        return _fill_nan_range!(r, m, ET)
+                    end
+                    @inbounds for i in 1:nd
+                        Δx[i] += half_h * (k_sol[i] + k_sol[nd + i])
+                    end
+                    if step < nsub
+                        @inbounds for i in 1:nd
+                            x_cur[i] = x₀[i] + Δx[i]
+                        end
+                    end
+                end
+                @inbounds for i in 1:nd
+                    r[offset + i] = inv_sqrt_N * (Δx[i] - (x₁[i] - x₀[i]))
+                end
+                offset += nd
+            end
+            return r
+        end
+    end
+
+    return flow_residual!
 end
 
 function _solve_hamiltonian_pass(
@@ -392,33 +765,10 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
     _validate_structure_on_states(hfuns.structure, xs_T, nd)
     _validate_structure_on_states(hfuns.structure, ys_T, nd)
     Δt = T(method.integrator_timestep)
-    half_Δt = Δt / 2
     m = length(xs_T) * nd
+    inv_sqrt_N = inv(sqrt(R(length(xs_T))))
     use_norm = normalize_columns(method)
     γ_T = R(ridge_penalty(method))
-
-    function flow_residual!(r, a)
-        ET = eltype(a)
-        x̄ = Vector{ET}(undef, nd)
-        f = Vector{ET}(undef, nd)
-        offset = 0
-        for (x₀, x₁) in zip(xs_T, ys_T)
-            # gradient at the current state; fixed-point iteration for the implicit midpoint step
-            fθ(f, x₀, a)
-            for _ in 1:(method.picard_iterations)
-                x̄ .= x₀ .+ half_Δt .* f
-                fθ(f, x̄, a)
-            end
-
-            # Evaluate `Δt * f - (x₁ - x₀)` rather than `(x₀ + Δt * f) - x₁` to avoid losing low
-            # bits of `Δt * f` when added to a large state `x₀`.
-            for k in 1:nd
-                r[offset + k] = Δt * f[k] - (x₁[k] - x₀[k])
-            end
-            offset += nd
-        end
-        return r
-    end
 
     col_norms, s_eff = if use_norm
         cn = Vector{R}(undef, nparam)
@@ -436,7 +786,7 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
                 end
                 offset += nd
             end
-            sk = LinearAlgebra.norm(col_buf)
+            sk = inv_sqrt_N * LinearAlgebra.norm(col_buf)
             isfinite(sk) || throw(ArgumentError(
                 "symplectic-gradient column $k has non-finite norm $sk; cannot normalise columns"))
             cn[k] = sk
@@ -447,6 +797,8 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
     else
         (nothing, nothing)
     end
+
+    flow_residual! = _flow_map_residual(method.stepper, fθ, xs_T, ys_T, Δt, nparam, T)
 
     has_constraints = constraints isa LinearConstraints && size(constraints.C, 1) > 0
     C_mat, d_vec, active = if has_constraints

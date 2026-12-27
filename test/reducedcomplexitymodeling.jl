@@ -18,26 +18,23 @@ struct CanonicalCoordinates <: IntrinsicSpace end
 # H = (q² + p²)/2, so J∇H = (p, -q) and the Hamiltonian is quadratic: ½ on q² and ½ on p², zero on
 # every other candidate term of the polynomial basis of order 2.
 #
-# The pairs are generated with the same implicit-midpoint step, taken by the same fixed number of
-# Picard iterations, that the flow-map loss integrates with. They are then exactly the pairs the
-# loss can reproduce, and the difference between the two fits is about the coordinates and not
-# about the truncation of either.
+# The pairs are generated with the converged implicit-midpoint step of the flow-map loss. They
+# are then exactly the pairs the loss can reproduce, and the difference between the two fits is
+# about the coordinates and not about the truncation of either.
 
 const Δt = 0.01
 
-function midpoint_step(z, iterations)
-    z̃ = z .+ Δt .* [z[2], -z[1]]
-    for _ in 1:iterations
-        z̄ = (z .+ z̃) ./ 2
-        z̃ = z .+ Δt .* [z̄[2], -z̄[1]]
-    end
-    z̃
+function midpoint_step(z)
+    h = Δt / 2
+    denom = 1 + h^2
+    return [((1 - h^2) * z[1] + Δt * z[2]) / denom,
+        (-Δt * z[1] + (1 - h^2) * z[2]) / denom]
 end
 
-function canonical_trajectory(z₀, n, iterations)
+function canonical_trajectory(z₀, n)
     zs = [z₀]
     for _ in 1:(n - 1)
-        push!(zs, midpoint_step(zs[end], iterations))
+        push!(zs, midpoint_step(zs[end]))
     end
     zs
 end
@@ -46,23 +43,24 @@ end
 # map is not a canonical transformation and no Hamiltonian in y reproduces the observed flow.
 observe(z) = [z[1], z[2] * exp(z[1])]
 
-# The loss the regression minimises, at the coefficients a fit returned:
-# `Σⱼ ‖Φ_Δt(zⱼ; a) − zⱼ₊₁‖²` with `Φ_Δt` the implicit-midpoint step the loss uses. Read through the
-# public vector field of the result, so the fit's own loss is what is compared.
-function flow_map_loss(result, x, y, iterations)
+# The MSE loss the regression minimises, at the coefficients a fit returned:
+# `(1 / N) Σⱼ ‖Φ_Δt(zⱼ; a) − zⱼ₊₁‖²` with `Φ_Δt` the converged implicit-midpoint step. Read
+# through the public vector field of the result, so the fit's own loss is what is compared.
+function flow_map_loss(result, x, y)
     vectorfield = HamiltonianSINDyVectorField(result)
     f = zeros(eltype(first(x)), length(first(x)))
+    f_prev = similar(f)
     total = 0.0
     for (x₀, x₁) in zip(x, y)
         vectorfield(f, x₀)
-        x̃ = x₀ .+ Δt .* f
-        for _ in 1:iterations
-            vectorfield(f, (x₀ .+ x̃) ./ 2)
-            x̃ = x₀ .+ Δt .* f
+        for _ in 1:50
+            copyto!(f_prev, f)
+            vectorfield(f, x₀ .+ (Δt / 2) .* f_prev)
+            norm(f .- f_prev) ≤ 1e-14 * max(1.0, norm(f)) && break
         end
-        total += sum(abs2, x₁ .- x̃)
+        total += sum(abs2, (x₁ .- x₀) .- Δt .* f)
     end
-    total
+    total / length(x)
 end
 
 function canonical_data(states)
@@ -104,7 +102,7 @@ end
 end
 
 @testset "Observable-space data is refused, and the refusal names it" begin
-    zs = canonical_trajectory([0.5, -0.2], 8, 4)
+    zs = canonical_trajectory([0.5, -0.2], 8)
     data = TrainingData{ObservableSpace, StateData, CanonicalHamiltonianSystem}(
         (0:(length(zs) - 1)) .* Δt, reduce(hcat, observe.(zs)))
     method = HamiltonianSINDy(λ = 0.05, integrator_timestep = Δt, polyorder = 2)
@@ -119,7 +117,7 @@ end
 
 @testset "The composed fit recovers H, the plain fit does not" begin
     method = HamiltonianSINDy(λ = 0.3, integrator_timestep = Δt, polyorder = 2)
-    zs = canonical_trajectory([1.5, 0.2], 61, method.picard_iterations)
+    zs = canonical_trajectory([1.5, 0.2], 61)
     x, y = zs[1:(end - 1)], zs[2:end]
 
     # The composed fit: the canonical trajectory, tagged as canonical, paired by the bridge.
@@ -140,9 +138,8 @@ end
     observed = observe.(zs)
     plain = identify(TrajectoryData(observed[1:(end - 1)], observed[2:end], Δt), method)
 
-    loss_composed = flow_map_loss(composed, x, y, method.picard_iterations)
-    loss_plain = flow_map_loss(plain, observed[1:(end - 1)], observed[2:end],
-        method.picard_iterations)
+    loss_composed = flow_map_loss(composed, x, y)
+    loss_plain = flow_map_loss(plain, observed[1:(end - 1)], observed[2:end])
 
     # Each loss is the quantity its own regression minimises, on the same trajectory: the composed
     # fit reaches machine zero and the plain fit cannot approach it, because the observed flow is
@@ -153,7 +150,7 @@ end
 
 @testset "The time step of the data is the step the fit integrates at" begin
     method = HamiltonianSINDy(λ = 0.3, integrator_timestep = Δt, polyorder = 2)
-    zs = canonical_trajectory([0.4, 0.9], 11, method.picard_iterations)
+    zs = canonical_trajectory([0.4, 0.9], 11)
     time = (0:(length(zs) - 1)) .* Δt
     data = TrainingData{IntrinsicSpace, StateData, CanonicalHamiltonianSystem}(
         time, reduce(hcat, zs))
@@ -217,8 +214,8 @@ end
 @testset "An ensemble pairs consecutive times within each member" begin
     method = HamiltonianSINDy(λ = 0.3, integrator_timestep = Δt, polyorder = 2)
     n = 41
-    members = (canonical_trajectory([1.5, 0.2], n, method.picard_iterations),
-        canonical_trajectory([-0.5, -1.0], n, method.picard_iterations))
+    members = (canonical_trajectory([1.5, 0.2], n),
+        canonical_trajectory([-0.5, -1.0], n))
 
     # RCM's ensemble layout: the middle axis is the member, the last one is time.
     data = TrainingData{IntrinsicSpace, StateData, CanonicalHamiltonianSystem}(
@@ -240,7 +237,7 @@ end
 
 @testset "The layout guards" begin
     method = HamiltonianSINDy(λ = 0.3, integrator_timestep = Δt, polyorder = 2)
-    zs = canonical_trajectory([0.4, 0.9], 5, method.picard_iterations)
+    zs = canonical_trajectory([0.4, 0.9], 5)
     time = (0:(length(zs) - 1)) .* Δt
 
     # Each layout guard is read here by its own phrase, so that dropping one and letting another
@@ -277,7 +274,7 @@ end
 
 @testset "Only canonical states on an `IntrinsicSpace` are accepted" begin
     method = HamiltonianSINDy(λ = 0.3, integrator_timestep = Δt, polyorder = 2)
-    zs = canonical_trajectory([0.4, 0.9], 11, method.picard_iterations)
+    zs = canonical_trajectory([0.4, 0.9], 11)
     states = reduce(hcat, zs)
     time = (0:(length(zs) - 1)) .* Δt
 
