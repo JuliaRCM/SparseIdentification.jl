@@ -1125,7 +1125,8 @@ end
     # single trajectory so (P₂ - P₂(0))² has vanishing gradient on that trajectory; we test both
     # gauge-fixed recovery of H itself and unconstrained recovery with x₂ confinement (kx2 = 0.8).
     t_cp_u64 = collect(range(0.0, 12.0; length = 1201))
-    t_cp_nu64 = nonuniform_grid(12.0, 1201)
+    t_cp_nu64 = nonuniform_grid(12.0, 2401)
+    tb_nu = WeakTestBasis(; points_per_subdomain = 81)
     z0_cp64 = [0.3, -0.4, 1.1, 0.6]
     X_cpu_unif64 = rk4_trajectory(z -> cp_rhs(z, 0.0), z0_cp64, t_cp_u64; nsub = 4)
     X_cpnu_unif64 = rk4_trajectory(z -> cp_rhs(z, 0.0), z0_cp64, t_cp_nu64; nsub = 4)
@@ -1161,7 +1162,7 @@ end
         a_conf_true = copy(a_cp_true)
         a_conf_true[9] = T(0.4)
         atol_u = T === Float32 ? 1.0f-3 : 1e-5
-        atol_nu = T === Float32 ? 1.0f-2 : 5e-3
+        atol_nu = T === Float32 ? 1.0f-3 : 1e-5
 
         # (a) Charged particle with uniform magnetic field (ConstantStructure and bare matrix).
         wd_cpu_u = WeakData(T.(t_cp_u64), T.(X_cpu_unif64))
@@ -1179,7 +1180,7 @@ end
         res_nu = identify(wd_cpnu_u,
             HamiltonianSINDy(λ = T(0.05), polyorder = 2;
                 structure = ConstantStructure(T.(B_const_64)));
-            constraints = fixed(14, 14 => T(0.5)))
+            constraints = fixed(14, 14 => T(0.5)), test_basis = tb_nu)
         @test eltype(parameters(res_nu)) === T
         @test nterms(res_nu) == 3
         @test isapprox(parameters(res_nu), a_cp_true; atol = atol_nu)
@@ -1198,7 +1199,8 @@ end
         end
         res_cnu = identify(wd_cpnu_c,
             HamiltonianSINDy(λ = T(0.05), polyorder = 2;
-                structure = ConstantStructure(T.(B_const_64))))
+                structure = ConstantStructure(T.(B_const_64)));
+            test_basis = tb_nu)
         @test eltype(parameters(res_cnu)) === T
         @test nterms(res_cnu) == 4
         @test isapprox(parameters(res_cnu), a_conf_true; atol = atol_nu)
@@ -1217,11 +1219,14 @@ end
             @test all(iszero, a_g[setdiff(1:14, [1, 12, 14])])
             @test isapprox(a_g, a_cp_true; atol = atol_u)
         end
-        res_gnu = identify(wd_cpnu_g,
-            HamiltonianSINDy(λ = T(0.05), polyorder = 2; structure = ps_sym))
-        @test eltype(parameters(res_gnu)) === T
-        @test nterms(res_gnu) == 3
-        @test isapprox(parameters(res_gnu), a_cp_true; atol = atol_nu)
+        for ps in (ps_sym, ps_num)
+            res_gnu = identify(wd_cpnu_g,
+                HamiltonianSINDy(λ = T(0.05), polyorder = 2; structure = ps);
+                test_basis = tb_nu)
+            @test eltype(parameters(res_gnu)) === T
+            @test nterms(res_gnu) == 3
+            @test isapprox(parameters(res_gnu), a_cp_true; atol = atol_nu)
+        end
 
         # Must-fail canonical control on WeakData charged particle.
         res_can_w = identify(wd_cpu_g, HamiltonianSINDy(λ = T(0.05), polyorder = 2))
@@ -1272,11 +1277,24 @@ end
         @test isapprox(parameters(res_rb_real), a_rb_true; atol = atol_u)
     end
 
-    # Runtime error handling on WeakData: non-skew PoissonStructure and mismatched ConstantStructure.
-    wd_err = WeakData(collect(range(0.0, 1.0; length = 10)), randn(MersenneTwister(5301), 2, 10))
+    # Runtime error handling on WeakData: non-skew, late-snapshot non-skew, and NaN
+    # PoissonStructure, plus mismatched ConstantStructure.
+    t_err = collect(range(0.0, 1.0; length = 10))
+    X_err = clamp.(randn(MersenneTwister(5301), 2, 10), -5.0, 5.0)
+    wd_err = WeakData(t_err, X_err)
     @test_throws r"^ArgumentError: PoissonStructure B\(z\) at snapshot 1 must be skew-symmetric" identify(
         wd_err, HamiltonianSINDy(polyorder = 2; structure = PoissonStructure(z -> [0.0 1.0;
                                                                                    1.0 0.0])))
+    X_err_late = copy(X_err)
+    X_err_late[1, 5] = 20.0
+    ps_w_late = PoissonStructure(z -> (z[1] > 10.0 ? [0.0 1.0; 1.0 0.0] :
+                                       [0.0 1.0; -1.0 0.0]))
+    @test_throws r"^ArgumentError: PoissonStructure B\(z\) at snapshot 5 must be skew-symmetric" identify(
+        WeakData(t_err, X_err_late), HamiltonianSINDy(polyorder = 2; structure = ps_w_late))
+    ps_w_nan = PoissonStructure(z -> (z[1] > -Inf ? [0.0 NaN; -NaN 0.0] :
+                                      [0.0 1.0; -1.0 0.0]))
+    @test_throws r"^ArgumentError: PoissonStructure B\(z\) at snapshot 1 contains non-finite entries$" identify(
+        wd_err, HamiltonianSINDy(polyorder = 2; structure = ps_w_nan))
     @test_throws r"^DimensionMismatch: state dimension 2 does not match ConstantStructure matrix size \(3, 3\)$" identify(
         wd_err,
         HamiltonianSINDy(polyorder = 2;

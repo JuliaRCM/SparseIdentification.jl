@@ -33,13 +33,39 @@ function GeometricEquations.ODEProblem(result::SINDyResult, timespan, timestep, 
         SINDyVectorField(result), timespan, timestep, ics...; kwargs...)
 end
 
+function _extract_hamiltonian_coefficients(parameters, nparam::Int)
+    (hasproperty(parameters, :a) && parameters.a isa AbstractVector) || throw(ArgumentError(
+        "parameters must provide an AbstractVector field :a matching the Hamiltonian " *
+        "coefficients, got $(typeof(parameters))"))
+    a = parameters.a
+    Base.require_one_based_indexing(a)
+    length(a) == nparam || throw(DimensionMismatch(
+        "parameters.a has length $(length(a)), expected $nparam"))
+    return a
+end
+
 function _hamiltonian_invariant(funs::HamiltonianFunctions)
+    nd = statedimension(funs)
+    nparam = funs.nparam
     if funs.structure isa CanonicalSymplectic
         d = funs.d
         H_canon = funs.H
-        return (t, z, params) -> H_canon(t, view(z, 1:d), view(z, (d + 1):(2d)), params)
+        return function (t, z, params)
+            Base.require_one_based_indexing(z)
+            length(z) == nd || throw(DimensionMismatch(
+                "canonical Hamiltonian invariant expects state length $nd, got $(length(z))"))
+            _extract_hamiltonian_coefficients(params, nparam)
+            return H_canon(t, view(z, 1:d), view(z, (d + 1):nd), params)
+        end
     end
-    return funs.H
+    H_noncanon = funs.H
+    return function (t, z, params)
+        Base.require_one_based_indexing(z)
+        length(z) == nd || throw(DimensionMismatch(
+            "Hamiltonian invariant expects state length $nd, got $(length(z))"))
+        _extract_hamiltonian_coefficients(params, nparam)
+        return H_noncanon(t, z, params)
+    end
 end
 
 """
@@ -51,14 +77,14 @@ The identified Hamiltonian or Poisson system as a `GeometricEquations.ODEProblem
 as an invariant.
 
 Supports canonical, constant noncanonical, and state-dependent Poisson results, including
-odd-dimensional phase spaces.
+odd-dimensional phase spaces. `parameters` must provide a 1-based `AbstractVector` field `a`
+of length `result.hamiltonian.nparam`.
 """
 function GeometricEquations.ODEProblem(result::HamiltonianSINDyResult, timespan, timestep,
         ics...; parameters = (a = result.coefficients,),
         invariants = (H = _hamiltonian_invariant(result.hamiltonian),),
         kwargs...)
-    coeffs = hasproperty(parameters, :a) && parameters.a isa AbstractVector ?
-             parameters.a : result.coefficients
+    coeffs = _extract_hamiltonian_coefficients(parameters, result.hamiltonian.nparam)
     GeometricEquations.ODEProblem(
         HamiltonianSINDyVectorField(coeffs, result.hamiltonian.ż),
         timespan, timestep, ics...;
@@ -92,6 +118,7 @@ function GeometricEquations.HODEProblem(result::HamiltonianSINDyResult, timespan
     funs.structure isa CanonicalSymplectic || throw(ArgumentError(
         "HODEProblem requires a canonical HamiltonianSINDyResult " *
         "(got $(typeof(funs.structure))); use ODEProblem(result, ...) instead"))
+    _extract_hamiltonian_coefficients(parameters, funs.nparam)
     GeometricEquations.HODEProblem(funs.v, funs.f, funs.H, timespan, timestep, ics...;
         parameters = parameters, kwargs...)
 end

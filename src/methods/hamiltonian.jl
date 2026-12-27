@@ -117,8 +117,8 @@ end
 """
     PoissonStructure(B)
 
-State-dependent Poisson structure matrix defined by a callable `B(z)` returning a
-skew-symmetric `n × n` matrix (`n ≥ 2`) for each state vector `z`.
+State-dependent Poisson structure matrix defined by a callable `B(z::AbstractVector)`
+returning a skew-symmetric `n × n` matrix (`n ≥ 2`) for each state vector `z`.
 
 Skew-symmetry, 1-based indexing, square shape `(n, n)`, and finiteness of `B(z)` are
 validated at runtime on data snapshots during [`identify`](@ref) and [`sparsify`](@ref).
@@ -180,15 +180,19 @@ struct _NumericPoissonField{FT, GT}
     nd::Int
 end
 
-function (f::_NumericPoissonField)(out, z, a)
-    g = similar(out)
-    f.∇H(g, z, a)
-    Bz = f.B(z)
+function _check_poisson_matrix_shape(Bz, nd::Int)
     Bz isa AbstractMatrix || throw(ArgumentError(
         "PoissonStructure callable B(z) must return an AbstractMatrix, got $(typeof(Bz))"))
     Base.require_one_based_indexing(Bz)
-    size(Bz) == (f.nd, f.nd) || throw(DimensionMismatch(
-        "PoissonStructure B(z) returned size $(size(Bz)), expected ($(f.nd), $(f.nd))"))
+    size(Bz) == (nd, nd) || throw(DimensionMismatch(
+        "PoissonStructure B(z) returned size $(size(Bz)), expected ($nd, $nd)"))
+    return Bz
+end
+
+function (f::_NumericPoissonField)(out, z, a)
+    g = similar(out)
+    f.∇H(g, z, a)
+    Bz = _check_poisson_matrix_shape(f.B(z), f.nd)
     LinearAlgebra.mul!(out, Bz, g)
     return out
 end
@@ -196,14 +200,11 @@ end
 function _try_symbolic_poisson_matrix(B, z::Vector{Num}, nd::Int)
     B_sym = try
         B(z)
-    catch
+    catch e
+        e isa InterruptException && rethrow()
         return nothing
     end
-    B_sym isa AbstractMatrix || throw(ArgumentError(
-        "PoissonStructure callable B(z) must return an AbstractMatrix, got $(typeof(B_sym))"))
-    Base.require_one_based_indexing(B_sym)
-    size(B_sym) == (nd, nd) || throw(DimensionMismatch(
-        "PoissonStructure B(z) returned size $(size(B_sym)), expected ($nd, $nd)"))
+    _check_poisson_matrix_shape(B_sym, nd)
     all(x -> x isa Real && isfinite(x), B_sym) || return nothing
     return B_sym
 end
@@ -224,7 +225,8 @@ The compiled functions of a parametrised Hamiltonian `H(z; a)` and its structure
     or `H(t, z, params)` for noncanonical structures, with `params.a` the coefficients
   - `v`: `q̇ = ∂H/∂p`, callable as `v(v, t, q, p, params)` (`nothing` for noncanonical structures)
   - `f`: `ṗ = -∂H/∂q`, callable as `f(f, t, q, p, params)` (`nothing` for noncanonical structures)
-  - `ż`: the combined field `B(z) ∇H(z; a)`, callable as `ż(out, z, a)`
+  - `ż`: the combined field `B(z) ∇H(z; a)`, callable as `ż(out, z, a)` (`out` must not
+    alias `z` or `a`)
   - `d`: the number of degrees of freedom for canonical structures (`0` for noncanonical)
   - `statedim`: the full state dimension (`2d` for canonical, `nd` for noncanonical)
   - `nparam`: the number of coefficients

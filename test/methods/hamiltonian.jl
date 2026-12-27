@@ -1148,6 +1148,9 @@ end
     @test_throws r"^ArgumentError: a Hamiltonian system needs an even state dimension, got 3$" identify(
         SINDyData(randn(rng, 3, 10), randn(rng, 3, 10)),
         HamiltonianSINDy(polyorder = 2))
+    @test_throws r"^ArgumentError: a Hamiltonian system needs an even state dimension, got 3$" identify(
+        TrajectoryData([randn(rng, 3) for _ in 1:6], [randn(rng, 3) for _ in 1:6], 0.01),
+        HamiltonianSINDy(polyorder = 2; integrator_timestep = 0.01))
 
     # Default integrator_timestep stays Float64 even when λ is Float32 (no TrajectoryData break).
     m_f32_def = HamiltonianSINDy(λ = 0.05f0, polyorder = 2)
@@ -1209,6 +1212,13 @@ end
 Base.size(a::ZeroBasedSkewMatrix) = size(a.parent)
 Base.axes(a::ZeroBasedSkewMatrix) = map(n -> 0:(n - 1), size(a.parent))
 Base.getindex(a::ZeroBasedSkewMatrix, i::Int, j::Int) = a.parent[i + 1, j + 1]
+
+struct ZeroBasedStateVector{T, V <: AbstractVector{T}} <: AbstractVector{T}
+    parent::V
+end
+Base.size(a::ZeroBasedStateVector) = size(a.parent)
+Base.axes(a::ZeroBasedStateVector) = (0:(length(a.parent) - 1),)
+Base.getindex(a::ZeroBasedStateVector, i::Int) = a.parent[i + 1]
 
 struct GradedFieldFunctor{T}
     B0::T
@@ -1421,6 +1431,8 @@ end
             basis, 4; structure = PoissonStructure(z -> _charged_particle_B(z, 1.0, 0.5)))
         hf_pnum = hamiltonian_functions(basis, 4;
             structure = PoissonStructure(z -> _charged_particle_B_numeric(z, 1.0, 0.5)))
+        @test !(hf_psym.ż isa SparseIdentification._NumericPoissonField)
+        @test hf_pnum.ż isa SparseIdentification._NumericPoissonField
         @test hf_psym.d == 0 && statedimension(hf_psym) == 4
         @test hf_pnum.d == 0 && statedimension(hf_pnum) == 4
         @test hf_psym.v === nothing && hf_psym.f === nothing
@@ -1452,6 +1464,9 @@ end
         @test_throws r"^ArgumentError: offset arrays are not supported" hamiltonian_functions(
             basis, 2;
             structure = PoissonStructure(z -> ZeroBasedSkewMatrix([0.0 1.0; -1.0 0.0])))
+        # ast-grep-ignore: test-throws-bare-type (InterruptException has no message field)
+        @test_throws InterruptException hamiltonian_functions(
+            basis, 2; structure = PoissonStructure(z -> throw(InterruptException())))
 
         # Numeric-only PoissonStructure returning wrong shape / non-matrix / offset matrix throws on call.
         hf_num_bad_sz = hamiltonian_functions(basis, 3;
@@ -1512,6 +1527,18 @@ end
         s_rb = sprint(show, res_rb)
         @test occursin("state dimension 3", s_rb)
         @test occursin("PoissonStructure", s_rb)
+
+        hf_cs2 = hamiltonian_functions(
+            hamiltonian_basis(polyorder = 2), 2; structure = ConstantStructure(B2))
+        res_cs2 = HamiltonianSINDyResult(m_cs, [0.0, 0.0, 0.5, 0.0, 0.5], hf_cs2)
+        @test statedimension(res_cs2) == 2
+        @test_throws r"^ArgumentError: degreesoffreedom is only defined for canonical Hamiltonian systems" degreesoffreedom(
+            res_cs2)
+        s_cs2 = sprint(show, res_cs2)
+        @test occursin("state dimension 2", s_cs2)
+        @test occursin("ConstantStructure", s_cs2)
+        @test_throws r"^ArgumentError: HODEProblem requires a canonical HamiltonianSINDyResult" HODEProblem(
+            res_cs2, (0.0, 1.0), 0.01, [1.0], [0.0])
 
         # Direct sparsify(::TrajectoryData) validates hfuns state dimension.
         td2 = TrajectoryData([[1.0, 0.0], [0.0, 1.0]], [[0.0, -1.0], [1.0, 0.0]], 0.01)
@@ -1662,7 +1689,7 @@ end
         a_real = parameters(res_real)
         @test eltype(a_real) === T
         @test nterms(res_real) == 3
-        @test isapprox(a_real, a_true; atol = T === Float32 ? 2.0f-3 : 1e-4)
+        @test isapprox(a_real, a_true; atol = atol_lin)
 
         # ODEProblem round-trip integration and energy conservation, plus HODEProblem refusal.
         res_cp = identify(sd_grad,
@@ -1698,6 +1725,28 @@ end
         @test_throws r"^ArgumentError: HODEProblem requires a canonical HamiltonianSINDyResult" HODEProblem(
             res_cp, (zero(T), T(1.0)), T(0.01), z0_cp[1:2], z0_cp[3:4])
 
+        # ODEProblem rejects missing, non-vector, offset, or wrong-length parameters.a, and
+        # noncanonical invariant rejects wrong-length or offset state vectors and bad params.
+        @test_throws r"^DimensionMismatch: parameters\.a has length 0, expected 14$" ODEProblem(
+            res_cp, (zero(T), T(1.0)), T(0.01), z0_cp; parameters = (a = T[],))
+        @test_throws r"^DimensionMismatch: parameters\.a has length 2, expected 14$" ODEProblem(
+            res_cp, (zero(T), T(1.0)), T(0.01), z0_cp; parameters = (a = T[1, 2],))
+        @test_throws r"^DimensionMismatch: parameters\.a has length 15, expected 14$" ODEProblem(
+            res_cp, (zero(T), T(1.0)), T(0.01), z0_cp; parameters = (a = ones(T, 15),))
+        @test_throws r"^ArgumentError: parameters must provide an AbstractVector field :a" ODEProblem(
+            res_cp, (zero(T), T(1.0)), T(0.01), z0_cp; parameters = (b = one(T),))
+        @test_throws r"^ArgumentError: parameters must provide an AbstractVector field :a" ODEProblem(
+            res_cp, (zero(T), T(1.0)), T(0.01), z0_cp; parameters = (a = one(T),))
+        @test_throws r"^ArgumentError: offset arrays are not supported" ODEProblem(
+            res_cp, (zero(T), T(1.0)), T(0.01), z0_cp;
+            parameters = (a = ZeroBasedStateVector(ones(T, 14)),))
+        @test_throws r"^DimensionMismatch: Hamiltonian invariant expects state length 4, got 2$" inv_cp.H(
+            zero(T), z0_cp[1:2], prob_cp.parameters)
+        @test_throws r"^ArgumentError: offset arrays are not supported" inv_cp.H(
+            zero(T), ZeroBasedStateVector(z0_cp), prob_cp.parameters)
+        @test_throws r"^DimensionMismatch: parameters\.a has length 0, expected 14$" inv_cp.H(
+            zero(T), z0_cp, (a = T[],))
+
         # ODEProblem also works on canonical HamiltonianSINDyResult and attaches 3-arg H invariant.
         z_ho = reduce(hcat, [T.(v[1:2]) for v in z_samples64])
         dz_ho = reduce(hcat, [T[z_ho[2, j], -z_ho[1, j]] for j in axes(z_ho, 2)])
@@ -1710,6 +1759,28 @@ end
         _, inv_can_err = SparseIdentification.GeometricSolutions.compute_invariant_error(
             sol_can_ode.t, sol_can_ode.q, prob_can_ode.parameters, inv_can.H)
         @test maximum(abs, inv_can_err) < T(1e-4)
+
+        # Canonical invariant and HODEProblem validate state length and parameters.a.
+        @test_throws r"^DimensionMismatch: canonical Hamiltonian invariant expects state length 2, got 4$" inv_can.H(
+            zero(T), T[1.0, 0.2, 999.0, 888.0], prob_can_ode.parameters)
+        @test_throws r"^DimensionMismatch: canonical Hamiltonian invariant expects state length 2, got 1$" inv_can.H(
+            zero(T), T[1.0], prob_can_ode.parameters)
+        @test_throws r"^ArgumentError: offset arrays are not supported" inv_can.H(
+            zero(T), ZeroBasedStateVector(T[1.0, 0.2]), prob_can_ode.parameters)
+        @test_throws r"^DimensionMismatch: parameters\.a has length 0, expected 5$" inv_can.H(
+            zero(T), T[1.0, 0.2], (a = T[],))
+        @test_throws r"^DimensionMismatch: parameters\.a has length 0, expected 5$" HODEProblem(
+            res_can_ho, (zero(T), T(1.0)), T(0.01), T[1.0], T[0.2];
+            parameters = (a = T[],))
+        @test_throws r"^DimensionMismatch: parameters\.a has length 2, expected 5$" HODEProblem(
+            res_can_ho, (zero(T), T(1.0)), T(0.01), T[1.0], T[0.2];
+            parameters = (a = T[1, 2],))
+        @test_throws r"^ArgumentError: parameters must provide an AbstractVector field :a" HODEProblem(
+            res_can_ho, (zero(T), T(1.0)), T(0.01), T[1.0], T[0.2];
+            parameters = (b = one(T),))
+        @test_throws r"^ArgumentError: offset arrays are not supported" HODEProblem(
+            res_can_ho, (zero(T), T(1.0)), T(0.01), T[1.0], T[0.2];
+            parameters = (a = ZeroBasedStateVector(ones(T, 5)),))
     end
 
     # Runtime validation errors on SINDyData and TrajectoryData for mismatched ConstantStructure
@@ -1754,6 +1825,22 @@ end
                                         [0.0 1.0; -1.0 0.0]))
         @test_throws r"^ArgumentError: PoissonStructure B\(z\) at snapshot 1 contains non-finite entries$" identify(
             sd2, HamiltonianSINDy(polyorder = 2; structure = ps_nan))
+
+        # TrajectoryData with valid skew-symmetric B(x) on every x in xs, but non-skew or
+        # non-finite B(y) at snapshot 3 in ys.
+        xs_ok = [clamp.(Z2[:, j], -5.0, 5.0) for j in 1:10]
+        ys_bad = [copy(x) for x in xs_ok]
+        ys_bad[3][1] = 20.0
+        @test_throws r"^ArgumentError: PoissonStructure B\(z\) at snapshot 3 must be skew-symmetric" identify(
+            TrajectoryData(xs_ok, ys_bad, 0.01),
+            HamiltonianSINDy(
+                polyorder = 2; integrator_timestep = 0.01, structure = ps_late_bad))
+        ps_late_nan = PoissonStructure(z -> (z[1] > 10.0 ? [0.0 NaN; -NaN 0.0] :
+                                             [0.0 1.0; -1.0 0.0]))
+        @test_throws r"^ArgumentError: PoissonStructure B\(z\) at snapshot 3 contains non-finite entries$" identify(
+            TrajectoryData(xs_ok, ys_bad, 0.01),
+            HamiltonianSINDy(
+                polyorder = 2; integrator_timestep = 0.01, structure = ps_late_nan))
     end
 end
 
@@ -1779,7 +1866,7 @@ end
         ps_rb = PoissonStructure(_rigid_body_B)
         ps_rb_num = PoissonStructure(_rigid_body_B_numeric)
         atol_lin = T === Float32 ? 1.0f-3 : 1e-5
-        atol_flow = T === Float32 ? 2.0f-3 : 1e-4
+        atol_flow = T === Float32 ? 1.0f-3 : 1e-4
 
         # SINDyData unconstrained (modulo Casimir ‖L‖²): exact relative differences and vector field.
         res_unc = identify(sd_rb, HamiltonianSINDy(basis_rb; λ = T(0.05), structure = ps_rb))
