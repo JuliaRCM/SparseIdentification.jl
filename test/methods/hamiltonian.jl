@@ -542,7 +542,7 @@ end
         kkt_tol = T === Float32 ? 1.0f-3 : 1e-7
         @test norm(kkt_uncon) ≤ kkt_tol * (one(T) + norm(γ_exact .* a_ridge))
 
-        # Duplicating every snapshot preserves the exact 1/√N normalised ridge optimum (MU4).
+        # Duplicating every snapshot preserves the exact 1/√N normalised ridge optimum.
         a_ridge_dup = parameters(identify(data_dup,
             HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
                 nloops = 0, γ = γ_exact)))
@@ -2072,7 +2072,7 @@ end
                 abstol = bad_tol)
         end
 
-        # Invalid nsubsteps and maxiter (MU1).
+        # Invalid nsubsteps and maxiter.
         for bad_n in (0, -1, -10)
             @test_throws r"^ArgumentError: nsubsteps must be ≥ 1, got " ST(;
                 nsubsteps = bad_n)
@@ -2080,7 +2080,7 @@ end
                 maxiter = bad_n)
         end
 
-        # Invalid nonlinear solvers rejected at construction (MU3).
+        # Invalid nonlinear solvers rejected at construction.
         bad_solvers = (
             Anderson(),
             Broyden(),
@@ -2101,7 +2101,7 @@ end
                 solver = bad_slv)
         end
 
-        # Concrete fields on HamiltonianSINDy carrying the stepper (MU9).
+        # Concrete fields on HamiltonianSINDy carrying the stepper.
         m_st = HamiltonianSINDy(; polyorder = 2, stepper = s_def)
         @test all(isconcretetype, fieldtypes(typeof(m_st)))
         @test isempty(interface_violations(m_st))
@@ -2145,7 +2145,7 @@ end
     @test 1.8 ≤ p_mid_2 ≤ 2.2
     @test isapprox(err_mid[3], dts[3]^2 / 24; rtol = 0.05)
 
-    # Gauss2Step: empirical order ≈ 4 and analytic bias ≈ Δt⁴ / 1440 (MU7, MU10).
+    # Gauss2Step: empirical order ≈ 4 and analytic bias ≈ Δt⁴ / 1440.
     p_g2_1 = log2(err_g2[1] / err_g2[2])
     p_g2_2 = log2(err_g2[2] / err_g2[3])
     @test 3.8 ≤ p_g2_1 ≤ 4.2
@@ -2153,7 +2153,7 @@ end
     @test isapprox(err_g2[3], dts[3]^4 / 1440; rtol = 0.05)
     @test err_g2[2] < 1e-2 * err_mid[2]
 
-    # Substepping (`nsubsteps = 2` vs `nsubsteps = 1`) reduces bias by 2^p (MU6).
+    # Substepping (`nsubsteps = 2` vs `nsubsteps = 1`) reduces bias by 2^p.
     Δt_sub = 0.4
     R_sub = [cos(Δt_sub) sin(Δt_sub); -sin(Δt_sub) cos(Δt_sub)]
     td_sub = TrajectoryData(x64, [R_sub * z for z in x64], Δt_sub)
@@ -2168,7 +2168,7 @@ end
     @test 1.8 ≤ log2(err_mid[1] / err_mid_sub2) ≤ 2.2
     @test 3.8 ≤ log2(err_g2[1] / err_g2_sub2) ≤ 4.2
 
-    # High-precision inner convergence check for `f_reltol = tol_eff` (MU11):
+    # High-precision inner convergence check for `f_reltol = tol_eff`:
     # At scale ‖z‖ ≈ 10 and Δt = 0.25 with `Picard()`, default `f_reltol = √eps(Float64) ≈ 1.5e-8`
     # terminates early with residual > 1e-8, whereas `f_reltol = 1e-12` reaches < 1e-10.
     hf_ho = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 1)
@@ -2277,7 +2277,7 @@ end
     a[10] = 0.25
     m = length(xs) * 2
 
-    # With `maxiter = 1` and `Picard()`, the nonlinear inner solve cannot reach `1e-12` (MU5).
+    # With `maxiter = 1` and `Picard()`, the nonlinear inner solve cannot reach `1e-12`.
     for ST in (ImplicitMidpointStep, Gauss2Step)
         st_nc = ST(; maxiter = 1, abstol = 1e-12, solver = Picard())
         flow! = SparseIdentification._flow_map_residual(
@@ -2439,7 +2439,7 @@ end
     end
 end
 
-@testset "Primal flow_residual! zero allocations (K5)" begin
+@testset "Primal flow_residual! zero allocations" begin
     # Positive control: `min_allocated` detects a real allocation.
     @test min_allocated(collect, Float64[1.0, 2.0, 3.0]) > 0
 
