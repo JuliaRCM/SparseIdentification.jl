@@ -334,15 +334,20 @@ Preserves concrete numeric precision of `val` (e.g. `Float32` stays `Float32`). 
 duplicate indices are deduplicated; conflicting duplicate indices raise an `ArgumentError`.
 """
 function fixed(n::Integer, pairs::Pair...)
+    n isa Bool &&
+        throw(ArgumentError("number of parameters n must not be Bool, got $n"))
     n ≥ 0 || throw(ArgumentError("number of parameters n must be ≥ 0, got $n"))
+    n ≤ typemax(Int) ||
+        throw(ArgumentError("number of parameters n exceeds typemax(Int), got $n"))
     n_int = Int(n)
     isempty(pairs) && return LinearConstraints(zeros(Int, 0, n_int), Int[])
     for (idx, val) in pairs
-        idx isa Integer ||
-            throw(ArgumentError("fixed index must be an Integer, got $(typeof(idx))"))
+        (idx isa Integer && !(idx isa Bool)) ||
+            throw(ArgumentError(
+                "fixed index must be an Integer (not Bool), got $(typeof(idx))"))
+        (1 ≤ idx ≤ n_int) ||
+            throw(ArgumentError("fixed index must satisfy 1 ≤ i ≤ $n_int, got $idx"))
         i = Int(idx)
-        (1 ≤ i ≤ n_int) ||
-            throw(ArgumentError("fixed index must satisfy 1 ≤ i ≤ $n_int, got $i"))
         (val isa Number && isfinite(val)) || throw(ArgumentError(
             "fixed value for index $i must be a finite number, got $val"))
     end
@@ -355,7 +360,8 @@ function fixed(n::Integer, pairs::Pair...)
         if haskey(seen, i)
             prev = last(pairs[seen[i]])
             prev == val || throw(ArgumentError(
-                "conflicting fixed values for index $i: $prev and $val"))
+                "conflicting fixed values for index $i: " *
+                "$(repr(prev)) ($(typeof(prev))) and $(repr(val)) ($(typeof(val)))"))
         else
             seen[i] = pair_idx
             push!(unique_inds, i)
@@ -373,14 +379,21 @@ function fixed(n::Integer, pairs::Pair...)
 end
 
 function _exclude(n::Integer, inds)
+    n isa Bool &&
+        throw(ArgumentError("number of parameters n must not be Bool, got $n"))
     n ≥ 0 || throw(ArgumentError("number of parameters n must be ≥ 0, got $n"))
+    n ≤ typemax(Int) ||
+        throw(ArgumentError("number of parameters n exceeds typemax(Int), got $n"))
     n_int = Int(n)
     uinds = Int[]
     seen = Set{Int}()
     for idx in inds
+        !(idx isa Bool) ||
+            throw(ArgumentError(
+                "excluded index must be an Integer (not Bool), got $(typeof(idx))"))
+        (1 ≤ idx ≤ n_int) ||
+            throw(ArgumentError("excluded index must satisfy 1 ≤ i ≤ $n_int, got $idx"))
         i = Int(idx)
-        (1 ≤ i ≤ n_int) ||
-            throw(ArgumentError("excluded index must satisfy 1 ≤ i ≤ $n_int, got $i"))
         if !(i in seen)
             push!(seen, i)
             push!(uinds, i)
@@ -406,9 +419,18 @@ Uses `Int` entries so passing `exclude` to a `Float32` problem preserves `Float3
 exclude(n::Integer, inds::Integer...) = _exclude(n, inds)
 exclude(n::Integer, inds::AbstractVector{<:Integer}) = _exclude(n, inds)
 
+# Exact power-of-two scaling that splits large exponents across two normal factors so it works
+# identically on hardware floats, complex numbers, and ForwardDiff.Dual numbers without overflow.
+@inline function _scale_pow2(x, ::Type{R}, k::Int) where {R <: AbstractFloat}
+    k == 0 && return x
+    k1 = k ÷ 2
+    k2 = k - k1
+    return (x * ldexp(one(R), k1)) * ldexp(one(R), k2)
+end
+
 # Compute the minimum-norm particular solution `a_p = C⁺ d` and an orthonormal nullspace basis
-# `Z` (`C * Z == 0`, `Z' * Z == I`, `Z' * a_p == 0`) for `C * a = d`. Row equilibration ensures
-# constraints spanning many orders of magnitude (e.g. under column normalisation) keep full rank.
+# `Z` (`C * Z == 0`, `Z' * Z == I`, `Z' * a_p == 0`) for `C * a = d`. Exponent-scaled row
+# equilibration handles rows spanning many orders of magnitude without overflow or underflow.
 function _nullspace_parametrization(
         C::AbstractMatrix, d::AbstractVector; throw_on_inconsistent::Bool = true)
     T = float(promote_type(eltype(C), eltype(d)))
@@ -417,10 +439,19 @@ function _nullspace_parametrization(
     r == 0 && return (zeros(T, n), Matrix{T}(LinearAlgebra.I, n, n))
 
     nonzero_rows = Int[]
-    row_norms = R[]
+    row_exps = Int[]
     for i in 1:r
-        rn = LinearAlgebra.norm(view(C, i, :))
-        if iszero(rn)
+        rm = zero(R)
+        for col in 1:n
+            v = _abs_max(T(C[i, col]))
+            if !isfinite(v)
+                throw_on_inconsistent && throw(ArgumentError(
+                    "linear constraints C a = d contain a non-finite entry in row $i"))
+                return nothing
+            end
+            v > rm && (rm = v)
+        end
+        if iszero(rm)
             if !iszero(d[i])
                 throw_on_inconsistent && throw(ArgumentError(
                     "linear constraints C a = d are inconsistent: row $i of C is zero with d[$i] = $(d[i])"))
@@ -428,41 +459,90 @@ function _nullspace_parametrization(
             end
         else
             push!(nonzero_rows, i)
-            push!(row_norms, R(rn))
+            push!(row_exps, exponent(rm))
         end
     end
 
     r_eq = length(nonzero_rows)
     r_eq == 0 && return (zeros(T, n), Matrix{T}(LinearAlgebra.I, n, n))
 
-    C_eq = Matrix{T}(undef, r_eq, n)
+    # Separate identically-zero columns from constrained columns so unconstrained coordinates
+    # keep exact zeros in `a_p` and exact unit vectors in `Z` without SVD cross-talk.
+    nonzero_cols = Int[]
+    zero_cols = Int[]
+    for col in 1:n
+        if any(i -> !iszero(C[i, col]), nonzero_rows)
+            push!(nonzero_cols, col)
+        else
+            push!(zero_cols, col)
+        end
+    end
+    n_nz = length(nonzero_cols)
+
+    C_eq = Matrix{T}(undef, r_eq, n_nz)
     d_eq = Vector{T}(undef, r_eq)
     @inbounds for (j, i) in enumerate(nonzero_rows)
-        rn = row_norms[j]
-        for col in 1:n
-            C_eq[j, col] = T(C[i, col]) / rn
+        ei = row_exps[j]
+        for (c_idx, col) in enumerate(nonzero_cols)
+            C_eq[j, c_idx] = _ldexp(T(C[i, col]), -ei)
         end
-        d_eq[j] = T(d[i]) / rn
+        rn = LinearAlgebra.norm(view(C_eq, j, :))
+        for c_idx in 1:n_nz
+            C_eq[j, c_idx] /= rn
+        end
+        d_eq[j] = _ldexp(T(d[i]), -ei) / rn
+    end
+
+    if !(all(isfinite, C_eq) && all(isfinite, d_eq))
+        throw_on_inconsistent && throw(ArgumentError(
+            "linear constraints C a = d cannot be equilibrated finitely in $T"))
+        return nothing
     end
 
     F = LinearAlgebra.svd(C_eq; full = true)
     σmax = F.S[1]
-    rank_tol = max(r_eq, n) * eps(R) * σmax
+    rank_tol = max(r_eq, n_nz) * eps(R) * σmax
     k = count(>(rank_tol), F.S)
 
-    u_d = F.U' * d_eq
-    a_p = k == 0 ? zeros(T, n) : F.V[:, 1:k] * (u_d[1:k] ./ F.S[1:k])
+    d_max = maximum(_abs_max, d_eq)
+    ed = iszero(d_max) ? 0 : exponent(d_max)
+    d_s = ed == 0 ? d_eq : _ldexp.(d_eq, -ed)
 
-    res = LinearAlgebra.norm(C_eq * a_p - d_eq)
-    scale = LinearAlgebra.norm(d_eq) + σmax * LinearAlgebra.norm(a_p)
-    cons_tol = 64 * max(r_eq, n) * eps(R)
-    if res > cons_tol * scale
+    u_d = F.U' * d_s
+    a_p_nz_s = k == 0 ? zeros(T, n_nz) : F.V[:, 1:k] * (u_d[1:k] ./ F.S[1:k])
+
+    res = LinearAlgebra.norm(C_eq * a_p_nz_s - d_s)
+    scale = LinearAlgebra.norm(d_s) + σmax * LinearAlgebra.norm(a_p_nz_s)
+    cons_tol = 64 * max(r_eq, n_nz) * eps(R)
+    if !(isfinite(res) && isfinite(scale)) || res > cons_tol * scale
         throw_on_inconsistent && throw(ArgumentError(
             "linear constraints C a = d are inconsistent: residual norm $res exceeds tolerance $(cons_tol * scale)"))
         return nothing
     end
 
-    Z = F.V[:, (k + 1):n]
+    a_p_nz = ed == 0 ? a_p_nz_s : _ldexp.(a_p_nz_s, ed)
+    if !all(isfinite, a_p_nz)
+        throw_on_inconsistent && throw(ArgumentError(
+            "linear constraints C a = d have no finite particular solution in $T"))
+        return nothing
+    end
+
+    a_p = zeros(T, n)
+    @inbounds for (c_idx, col) in enumerate(nonzero_cols)
+        a_p[col] = a_p_nz[c_idx]
+    end
+
+    n_null_nz = n_nz - k
+    n_null_z = length(zero_cols)
+    Z = zeros(T, n, n_null_nz + n_null_z)
+    @inbounds for j in 1:n_null_nz
+        for (c_idx, col) in enumerate(nonzero_cols)
+            Z[col, j] = F.V[c_idx, k + j]
+        end
+    end
+    @inbounds for (j, col) in enumerate(zero_cols)
+        Z[col, n_null_nz + j] = one(T)
+    end
     return (a_p, Z)
 end
 
@@ -473,20 +553,20 @@ function _is_constraints_feasible(
 end
 
 function _initial_constrained_active(
-        col_norms::Union{Nothing, AbstractVector}, C_eff::AbstractMatrix, n::Int)
+        col_norms::Union{Nothing, AbstractVector}, C::AbstractMatrix, n::Int)
     col_norms === nothing && return trues(n)
     active = falses(n)
     @inbounds for k in 1:n
-        active[k] = !iszero(col_norms[k]) || any(!iszero, view(C_eff, :, k))
+        active[k] = !iszero(col_norms[k]) || any(!iszero, view(C, :, k))
     end
     return active
 end
 
-# Drop below-threshold active entries in ascending magnitude order while keeping `C_eff * a = d_eff`
+# Drop below-threshold active entries in ascending magnitude order while keeping `C * a = d`
 # feasible. Returns `(new_active, needs_refit)`.
 function _prune_constrained_support(
         active::BitVector, ã::AbstractVector,
-        C_eff::AbstractMatrix, d_eff::AbstractVector, λ::Real)
+        C::AbstractMatrix, d::AbstractVector, λ::Real)
     n = length(active)
     candidates = Int[]
     @inbounds for k in 1:n
@@ -501,7 +581,7 @@ function _prune_constrained_support(
     all_dropped_zero = true
     for k in candidates
         new_active[k] = false
-        if _is_constraints_feasible(C_eff, d_eff, new_active)
+        if _is_constraints_feasible(C, d, new_active)
             any_dropped = true
             iszero(ã[k]) || (all_dropped_zero = false)
         else
@@ -512,30 +592,139 @@ function _prune_constrained_support(
     return (new_active, true)
 end
 
-function _scale_constraints(
-        c::LinearConstraints, s_eff::AbstractVector, ::Type{T}) where {T}
-    r, n = size(c.C)
-    C_eff = Matrix{T}(undef, r, n)
-    @inbounds for j in 1:n
-        sj = s_eff[j]
-        for i in 1:r
-            C_eff[i, j] = T(c.C[i, j]) / sj
+# Build a well-conditioned nullspace parameterisation for `C * a = d` with optional column
+# normalisation `ã = diag(s_sub) * a`. Working from the physical nullspace `(a_p, Z)` and
+# grading `Z` by descending scale avoids both `C / s_j` overflow/underflow and the
+# `O(eps * s_max / s_min)` accuracy loss of `svd(C * D⁻¹)` on multi-scale columns.
+function _constrained_parametrization(
+        C_sub::AbstractMatrix{T}, d::AbstractVector{T},
+        s_sub::Union{Nothing, AbstractVector}) where {T}
+    R = real(T)
+    a_p, Z = _nullspace_parametrization(C_sub, d)
+    n, p = size(Z)
+    if p == 0 || s_sub === nothing
+        return (; a_p, Z_rot = Z, Q_B = Z, R_B = nothing,
+            col_norms = nothing, col_exps = nothing,
+            c_proj = zeros(T, p), ã_p_perp = a_p)
+    end
+
+    perm = sortperm(s_sub; rev = true)
+    Z_rot = copy(Z)
+    pivots = Int[]
+    col = 1
+    for row in perm
+        col > p && break
+        v = conj.(view(Z_rot, row, col:p))
+        nv = LinearAlgebra.norm(v)
+        nv ≤ eps(R) && continue
+        α = v[1]
+        β = iszero(α) ? -T(nv) : -sign(α) * nv
+        u = copy(v)
+        u[1] -= β
+        nu = LinearAlgebra.norm(u)
+        if !iszero(nu)
+            u ./= nu
+            Z_sub = view(Z_rot, :, col:p)
+            w = Z_sub * u
+            Z_sub .-= 2 .* (w * u')
+        end
+        @inbounds for c in (col + 1):p
+            Z_rot[row, c] = zero(T)
+        end
+        push!(pivots, row)
+        col += 1
+    end
+
+    B = Matrix{T}(undef, n, p)
+    col_exps = Vector{Int}(undef, p)
+    col_norms = Vector{R}(undef, p)
+    col_shifted = Vector{T}(undef, n)
+    @inbounds for j in 1:p
+        ej = typemin(Int)
+        for i in 1:n
+            zi = Z_rot[i, j]
+            si = s_sub[i]
+            if !iszero(zi) && !iszero(si)
+                e_ij = exponent(si) + exponent(_abs_max(zi))
+                e_ij > ej && (ej = e_ij)
+            end
+        end
+        ej == typemin(Int) && (ej = 0)
+        col_exps[j] = ej
+        for i in 1:n
+            zi = Z_rot[i, j]
+            si = s_sub[i]
+            if iszero(zi) || iszero(si)
+                col_shifted[i] = zero(T)
+            else
+                es = exponent(si)
+                ez = exponent(_abs_max(zi))
+                col_shifted[i] = _ldexp(
+                    ldexp(si, -es) * _ldexp(zi, -ez), (es + ez) - ej)
+            end
+        end
+        nj = LinearAlgebra.norm(col_shifted)
+        col_norms[j] = nj
+        for i in 1:n
+            B[i, j] = iszero(nj) ? zero(T) : col_shifted[i] / nj
         end
     end
-    return (C_eff, Vector{T}(c.d))
+
+    # Shift `a_p` along dominant nullspace pivots so large-scale components cancel in physical
+    # coordinates before multiplying by `s_sub`.
+    a_p_s = copy(a_p)
+    for (j, row) in enumerate(pivots)
+        if abs(B[row, j]) ≥ R(0.5) && !iszero(Z_rot[row, j])
+            α = a_p_s[row] / Z_rot[row, j]
+            if isfinite(α)
+                cand = a_p_s .- α .* view(Z_rot, :, j)
+                cand[row] = zero(T)
+                all(isfinite, cand) && (a_p_s = cand)
+            end
+        end
+    end
+
+    F_B = LinearAlgebra.qr(B)
+    Q_B = Matrix(F_B.Q)
+    R_B = LinearAlgebra.UpperTriangular(F_B.R)
+
+    ã_p0 = s_sub .* a_p_s
+    all(isfinite, ã_p0) || throw(ArgumentError(
+        "scaled particular solution D * a_p overflows $T"))
+    c_proj = Q_B' * ã_p0
+    ã_p_perp = ã_p0 .- Q_B * c_proj
+    return (; a_p = a_p_s, Z_rot, Q_B, R_B, col_norms, col_exps, c_proj, ã_p_perp)
+end
+
+function _map_constrained_to_phys(y::AbstractVector, cp, ::Type{R}) where {R <:
+                                                                           AbstractFloat}
+    cp.R_B === nothing && return cp.a_p .+ cp.Z_rot * y
+    w = cp.R_B \ (y .- cp.c_proj)
+    p = length(w)
+    u_phys = Vector{eltype(w)}(undef, p)
+    @inbounds for j in 1:p
+        u_phys[j] = _scale_pow2(w[j] / cp.col_norms[j], R, -cp.col_exps[j])
+    end
+    return cp.a_p .+ cp.Z_rot * u_phys
 end
 
 # Stacked ridge augmentation `[A; √γ I]` avoids squaring the condition number in normal equations.
-function _ridge_solve(A::AbstractMatrix{T}, b::AbstractVector{T}, γ::Real, solver) where {T}
-    iszero(γ) && return solve(A, b, solver)
+function _ridge_augment_matrix(A::AbstractMatrix{T}, γ::Real) where {T}
     m, n = size(A)
-    n == 0 && return zeros(T, 0)
     sγ = sqrt(real(T)(γ))
     A_aug = zeros(T, m + n, n)
     A_aug[1:m, :] .= A
     @inbounds for j in 1:n
         A_aug[m + j, j] = T(sγ)
     end
+    return A_aug
+end
+
+function _ridge_solve(A::AbstractMatrix{T}, b::AbstractVector{T}, γ::Real, solver) where {T}
+    iszero(γ) && return solve(A, b, solver)
+    m, n = size(A)
+    n == 0 && return zeros(T, 0)
+    A_aug = _ridge_augment_matrix(A, γ)
     b_aug = zeros(T, m + n)
     b_aug[1:m] .= b
     return solve(A_aug, b_aug, solver)
@@ -546,12 +735,7 @@ function _ridge_solve(A::AbstractMatrix{T}, B::AbstractMatrix{T}, γ::Real, solv
     m, n = size(A)
     k = size(B, 2)
     (n == 0 || k == 0) && return zeros(T, n, k)
-    sγ = sqrt(real(T)(γ))
-    A_aug = zeros(T, m + n, n)
-    A_aug[1:m, :] .= A
-    @inbounds for j in 1:n
-        A_aug[m + j, j] = T(sγ)
-    end
+    A_aug = _ridge_augment_matrix(A, γ)
     B_aug = zeros(T, m + n, k)
     B_aug[1:m, :] .= B
     return solve(A_aug, B_aug, solver)

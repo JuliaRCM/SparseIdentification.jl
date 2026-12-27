@@ -159,37 +159,55 @@ function _validate_hamiltonian_constraints(constraints, nparam::Int)
     return constraints
 end
 
+function _scatter_active(active::BitVector, vals::AbstractVector{ET},
+        nparam::Int, s_eff::Union{Nothing, AbstractVector}) where {ET}
+    a_phys = zeros(ET, nparam)
+    idx = 0
+    @inbounds for k in 1:nparam
+        if active[k]
+            idx += 1
+            a_phys[k] = s_eff === nothing ? vals[idx] : vals[idx] / s_eff[k]
+        end
+    end
+    return a_phys
+end
+
+function _residual_at_roundoff_floor(
+        r0::AbstractVector{T}, xs::Vector{Vector{T}}, ys::Vector{Vector{T}},
+        m::Int) where {T}
+    R = real(T)
+    tol = 8 * eps(R)
+    offset = 0
+    @inbounds for (x₀, x₁) in zip(xs, ys)
+        for k in eachindex(x₀, x₁)
+            rk = r0[offset + k]
+            xk0 = x₀[k]
+            xk1 = x₁[k]
+            (isfinite(rk) && isfinite(xk0) && isfinite(xk1)) || return false
+            abs(rk) ≤ tol * max(abs(xk0), abs(xk1)) || return false
+        end
+        offset += length(x₀)
+    end
+    @inbounds for i in (m + 1):length(r0)
+        (isfinite(r0[i]) && iszero(r0[i])) || return false
+    end
+    return true
+end
+
 function _solve_hamiltonian_pass(
         active::BitVector, ::Nothing, ::Nothing, s_eff::Union{Nothing, Vector{R}},
-        γ_T::R, m::Int, nparam::Int, state_norm::R, flow_residual!, solver,
-        ::Type{T}) where {T, R}
+        γ_T::R, m::Int, nparam::Int, ::Vector{Vector{T}}, ::Vector{Vector{T}},
+        flow_residual!, solver, ::Type{T}) where {T, R}
     n_free = count(active)
     n_free == 0 && return zeros(T, nparam)
     out_len = iszero(γ_T) ? m : m + n_free
     sγ = iszero(γ_T) ? zero(R) : sqrt(γ_T)
 
     function unconstrained_residual!(r, w, _)
-        ET = eltype(w)
-        a_phys = zeros(ET, nparam)
-        idx = 0
-        if s_eff === nothing
-            for k in 1:nparam
-                if active[k]
-                    idx += 1
-                    a_phys[k] = w[idx]
-                end
-            end
-        else
-            for k in 1:nparam
-                if active[k]
-                    idx += 1
-                    a_phys[k] = w[idx] / s_eff[k]
-                end
-            end
-        end
+        a_phys = _scatter_active(active, w, nparam, s_eff)
         flow_residual!(r, a_phys)
         if !iszero(γ_T)
-            for i in 1:n_free
+            @inbounds for i in 1:n_free
                 r[m + i] = sγ * w[i]
             end
         end
@@ -204,67 +222,53 @@ function _solve_hamiltonian_pass(
 end
 
 function _solve_hamiltonian_pass(
-        active::BitVector, C_eff::Matrix{T}, d_eff::Vector{T},
-        s_eff::Union{Nothing, Vector{R}}, γ_T::R, m::Int, nparam::Int, state_norm::R,
+        active::BitVector, C_mat::Matrix{T}, d_vec::Vector{T},
+        s_eff::Union{Nothing, Vector{R}}, γ_T::R, m::Int, nparam::Int,
+        xs_T::Vector{Vector{T}}, ys_T::Vector{Vector{T}},
         flow_residual!, solver, ::Type{T}) where {T, R}
-    a_p_sub, Z_sub = _nullspace_parametrization(view(C_eff, :, active), d_eff)
-    n_free = size(Z_sub, 2)
+    s_sub = s_eff === nothing ? nothing : view(s_eff, active)
+    cp = _constrained_parametrization(view(C_mat, :, active), d_vec, s_sub)
+    n_free = size(cp.Z_rot, 2)
     if n_free == 0
-        ã = zeros(T, nparam)
-        ã[active] .= a_p_sub
-        return ã
+        a = zeros(T, nparam)
+        a[active] .= cp.a_p
+        return a
     end
 
     out_len = iszero(γ_T) ? m : m + n_free
     sγ = iszero(γ_T) ? zero(R) : sqrt(γ_T)
 
-    function constrained_residual!(r, w, _)
-        ET = eltype(w)
-        ã_sub = a_p_sub .+ Z_sub * w
-        a_phys = zeros(ET, nparam)
-        idx = 0
-        if s_eff === nothing
-            for k in 1:nparam
-                if active[k]
-                    idx += 1
-                    a_phys[k] = ã_sub[idx]
-                end
-            end
-        else
-            for k in 1:nparam
-                if active[k]
-                    idx += 1
-                    a_phys[k] = ã_sub[idx] / s_eff[k]
-                end
-            end
-        end
+    function constrained_residual!(r, y, _)
+        a_sub = _map_constrained_to_phys(y, cp, R)
+        a_phys = _scatter_active(active, a_sub, nparam, nothing)
         flow_residual!(r, a_phys)
         if !iszero(γ_T)
-            for i in 1:n_free
-                r[m + i] = sγ * w[i]
+            @inbounds for i in 1:n_free
+                r[m + i] = sγ * y[i]
             end
         end
         return r
     end
 
-    # When `a_p` already matches the flow map to the floating-point cancellation floor of `x̃ - x₁`
-    # and `w = 0` achieves zero ridge penalty, `w = 0` is already optimal; invoking a relative-
-    # tolerance nonlinear solver from a round-off-floor residual would stall without reducing it.
+    # When `y = 0` already matches every snapshot coordinate to its own floating-point
+    # cancellation floor (and has zero ridge tail), `y = 0` is already optimal; invoking a
+    # relative-tolerance nonlinear solver from a round-off-floor residual would stall.
     if out_len ≥ n_free
         r0 = Vector{T}(undef, out_len)
-        constrained_residual!(r0, zeros(T, n_free), nothing)
-        if LinearAlgebra.norm(r0) ≤ 8 * eps(R) * state_norm
-            ã = zeros(T, nparam)
-            ã[active] .= a_p_sub
-            return ã
+        y0 = zeros(T, n_free)
+        constrained_residual!(r0, y0, nothing)
+        if _residual_at_roundoff_floor(r0, xs_T, ys_T, m)
+            a = zeros(T, nparam)
+            a[active] .= _map_constrained_to_phys(y0, cp, R)
+            return a
         end
     end
 
-    w_sol = solve(
+    y_sol = solve(
         LeastSquaresProblem(constrained_residual!, out_len), zeros(T, n_free), solver)
-    ã = zeros(T, nparam)
-    ã[active] .= a_p_sub .+ Z_sub * w_sol
-    return ã
+    a = zeros(T, nparam)
+    a[active] .= _map_constrained_to_phys(y_sol, cp, R)
+    return a
 end
 
 """
@@ -293,32 +297,28 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
     xs_T = [Vector{T}(x) for x in xs]
     ys_T = [Vector{T}(y) for y in ys]
     Δt = T(method.integrator_timestep)
+    half_Δt = Δt / 2
     m = length(xs_T) * nd
-    state_norm = max(isempty(xs_T) ? zero(R) : LinearAlgebra.norm(xs_T),
-        isempty(ys_T) ? zero(R) : LinearAlgebra.norm(ys_T))
     use_norm = normalize_columns(method)
     γ_T = R(ridge_penalty(method))
 
     function flow_residual!(r, a)
         ET = eltype(a)
         x̄ = Vector{ET}(undef, nd)
-        x̃ = Vector{ET}(undef, nd)
         f = Vector{ET}(undef, nd)
         offset = 0
         for (x₀, x₁) in zip(xs_T, ys_T)
-            # gradient at the current state; explicit Euler for the first guess
+            # gradient at the current state; fixed-point iteration for the implicit midpoint step
             fθ(f, x₀, a)
-            x̃ .= x₀ .+ Δt .* f
-
-            # fixed-point iteration for the implicit midpoint step
             for _ in 1:(method.picard_iterations)
-                x̄ .= (x₀ .+ x̃) ./ 2
+                x̄ .= x₀ .+ half_Δt .* f
                 fθ(f, x̄, a)
-                x̃ .= x₀ .+ Δt .* f
             end
 
+            # Evaluate `Δt * f - (x₁ - x₀)` rather than `(x₀ + Δt * f) - x₁` to avoid losing low
+            # bits of `Δt * f` when added to a large state `x₀`.
             for k in 1:nd
-                r[offset + k] = x̃[k] - x₁[k]
+                r[offset + k] = Δt * f[k] - (x₁[k] - x₀[k])
             end
             offset += nd
         end
@@ -342,6 +342,8 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
                 offset += nd
             end
             sk = LinearAlgebra.norm(col_buf)
+            isfinite(sk) || throw(ArgumentError(
+                "symplectic-gradient column $k has non-finite norm $sk; cannot normalise columns"))
             cn[k] = sk
             se[k] = iszero(sk) ? one(R) : sk
             e_k[k] = zero(T)
@@ -352,39 +354,42 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
     end
 
     has_constraints = constraints isa LinearConstraints && size(constraints.C, 1) > 0
-    C_eff, d_eff, active = if has_constraints
-        Ce, de = s_eff !== nothing ? _scale_constraints(constraints, s_eff, T) :
-                 (Matrix{T}(constraints.C), Vector{T}(constraints.d))
-        (Ce, de, _initial_constrained_active(col_norms, Ce, nparam))
+    C_mat, d_vec, active = if has_constraints
+        Cm = Matrix{T}(constraints.C)
+        dv = Vector{T}(constraints.d)
+        (Cm, dv, _initial_constrained_active(col_norms, Cm, nparam))
     else
         (nothing, nothing,
             col_norms !== nothing ? BitVector(.!iszero.(col_norms)) : trues(nparam))
     end
 
     verbose && println("Initial guess...")
-    ã = _solve_hamiltonian_pass(
-        active, C_eff, d_eff, s_eff, γ_T, m, nparam, state_norm, flow_residual!, solver, T)
+    coeffs = _solve_hamiltonian_pass(
+        active, C_mat, d_vec, s_eff, γ_T, m, nparam, xs_T, ys_T, flow_residual!, solver, T)
 
     for n in 1:nloops(method)
         verbose && println("Iteration #$n...")
 
-        if C_eff === nothing
-            small = active .& (abs.(ã) .< sparsity_threshold(method))
-            (!any(small) || all(iszero, view(ã, small))) && break
+        if C_mat === nothing
+            small = active .& (abs.(coeffs) .< sparsity_threshold(method))
+            (!any(small) || all(iszero, view(coeffs, small))) && break
             active[small] .= false
-            ã[small] .= zero(T)
+            coeffs[small] .= zero(T)
             any(active) || break
         else
+            ã = s_eff !== nothing ? (s_eff .* coeffs) : coeffs
             active, needs_refit = _prune_constrained_support(
-                active, ã, C_eff, d_eff, sparsity_threshold(method))
+                active, ã, C_mat, d_vec, sparsity_threshold(method))
             needs_refit || break
         end
 
-        ã = _solve_hamiltonian_pass(
-            active, C_eff, d_eff, s_eff, γ_T, m, nparam, state_norm, flow_residual!, solver, T)
+        coeffs = _solve_hamiltonian_pass(
+            active, C_mat, d_vec, s_eff, γ_T, m, nparam, xs_T, ys_T,
+            flow_residual!, solver, T)
     end
 
-    return s_eff !== nothing ? (ã ./ s_eff) : ã
+    C_mat !== nothing && return coeffs
+    return s_eff !== nothing ? (coeffs ./ s_eff) : coeffs
 end
 
 function identify(problem::TrajectoryData, method::HamiltonianSINDy;

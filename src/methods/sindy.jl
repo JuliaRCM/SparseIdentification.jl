@@ -151,19 +151,21 @@ end
 
 function _solve_sindy_constrained_component(
         Θ_work::Matrix{T}, b_j::Vector{T}, active::BitVector,
-        C_eff::Matrix{T}, d_eff::Vector{T}, γ::Real, solver) where {T}
-    a_p_sub, Z_sub = _nullspace_parametrization(view(C_eff, :, active), d_eff)
-    ã = zeros(T, size(Θ_work, 2))
-    if size(Z_sub, 2) == 0
-        ã[active] .= a_p_sub
+        C::Matrix{T}, d::Vector{T}, s_eff::Union{Nothing, AbstractVector},
+        γ::Real, solver) where {T}
+    s_sub = s_eff === nothing ? nothing : view(s_eff, active)
+    cp = _constrained_parametrization(view(C, :, active), d, s_sub)
+    a = zeros(T, size(Θ_work, 2))
+    if size(cp.Z_rot, 2) == 0
+        a[active] .= cp.a_p
     else
         Θ_sub = Θ_work[:, active]
-        A_red = Θ_sub * Z_sub
-        b_red = b_j - Θ_sub * a_p_sub
-        w = _ridge_solve(A_red, b_red, γ, solver)
-        ã[active] .= a_p_sub + Z_sub * w
+        A_red = Θ_sub * cp.Q_B
+        b_red = b_j .- Θ_sub * cp.ã_p_perp
+        y_sol = _ridge_solve(A_red, b_red, γ, solver)
+        a[active] .= _map_constrained_to_phys(y_sol, cp, real(T))
     end
-    return ã
+    return a
 end
 
 """
@@ -175,6 +177,9 @@ optional column normalisation and linear equality constraints `constraints`.
 Returns the coefficient matrix `Ξ` with `size(Ξ) == (size(Θ, 2), size(ẋ, 1))`.
 """
 function sparsify(method::SINDy, Θ, ẋ, solver; constraints = nothing)
+    Base.require_one_based_indexing(Θ, ẋ)
+    size(Θ, 1) == size(ẋ, 2) || throw(DimensionMismatch(
+        "Θ has $(size(Θ, 1)) rows, but ẋ has $(size(ẋ, 2)) columns"))
     n_cols = size(Θ, 2)
     n_comp = size(ẋ, 1)
     _validate_sindy_constraints(constraints, n_cols, n_comp)
@@ -210,6 +215,8 @@ function sparsify(method::SINDy, Θ, ẋ, solver; constraints = nothing)
         se = Vector{R}(undef, n_cols)
         for k in 1:n_cols
             sk = LinearAlgebra.norm(view(Θ_work, :, k))
+            isfinite(sk) || throw(ArgumentError(
+                "column $k of Θ has non-finite norm $sk; cannot normalise columns"))
             cn[k] = sk
             if iszero(sk)
                 se[k] = one(R)
@@ -280,25 +287,26 @@ function sparsify(method::SINDy, Θ, ẋ, solver; constraints = nothing)
                 any(active) || break
                 ã[active] .= _ridge_solve(Θ_work[:, active], b_j, γ, solver)
             end
-        else
-            C_eff, d_eff = s_eff !== nothing ? _scale_constraints(c_j, s_eff, T) :
-                           (Matrix{T}(c_j.C), Vector{T}(c_j.d))
-            active = _initial_constrained_active(col_norms, C_eff, n_cols)
-            ã = _solve_sindy_constrained_component(
-                Θ_work, b_j, active, C_eff, d_eff, γ, solver)
-            for _ in 1:nloops(method)
-                active, needs_refit = _prune_constrained_support(
-                    active, ã, C_eff, d_eff, sparsity_threshold(method))
-                needs_refit || break
-                ã = _solve_sindy_constrained_component(
-                    Θ_work, b_j, active, C_eff, d_eff, γ, solver)
+            if s_eff !== nothing
+                Ξ[:, j] .= ã ./ s_eff
+            else
+                Ξ[:, j] .= ã
             end
-        end
-
-        if s_eff !== nothing
-            Ξ[:, j] .= ã ./ s_eff
         else
-            Ξ[:, j] .= ã
+            C_mat = Matrix{T}(c_j.C)
+            d_vec = Vector{T}(c_j.d)
+            active = _initial_constrained_active(col_norms, C_mat, n_cols)
+            a = _solve_sindy_constrained_component(
+                Θ_work, b_j, active, C_mat, d_vec, s_eff, γ, solver)
+            for _ in 1:nloops(method)
+                ã = s_eff !== nothing ? (s_eff .* a) : a
+                active, needs_refit = _prune_constrained_support(
+                    active, ã, C_mat, d_vec, sparsity_threshold(method))
+                needs_refit || break
+                a = _solve_sindy_constrained_component(
+                    Θ_work, b_j, active, C_mat, d_vec, s_eff, γ, solver)
+            end
+            Ξ[:, j] .= a
         end
     end
 

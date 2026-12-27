@@ -551,8 +551,7 @@ end
             Ξ_comb = parameters(res_comb)
             @test eltype(Ξ_comb) === T
             for j in 1:2
-                @test isapprox(C_comb * Ξ_comb[:, j], d_comb;
-                    atol = tol * (1 + norm(d_comb)) * (1 + norm(Ξ_comb[:, j])))
+                @test norm(C_comb * Ξ_comb[:, j] - d_comb) ≤ tol * (1 + norm(d_comb))
             end
 
             # Fully constrained (rank(C) == n) returns exact unique feasible vector.
@@ -597,6 +596,146 @@ end
     Ξ_ms2 = parameters(res_ms2)
     @test isapprox(Ξ_ms2[2, 1], 5e-8; rtol = 64 * eps(Float64))
     @test isapprox(Ξ_ms2[3, 1], -3e7; rtol = 64 * eps(Float64))
+
+    # Exchange symmetry a₁ - a₂ = 0 under normalize_columns = true across extreme scale ratios.
+    u_ex = randn(rng, 60)
+    v_ex = randn(rng, 60)
+    c_ex64 = LinearConstraints([1.0 -1.0], [0.0])
+    for s in (100.0, 1e4, 1e8, 1e12)
+        Θ_ex = hcat(s .* u_ex, v_ex)
+        ẋ_ex = reshape(Θ_ex * [1.0, 1.0], 1, length(u_ex))
+        Ξ_ex = SparseIdentification.sparsify(
+            SINDy(CompoundBasis(polyorder = 1); λ = 0.05, normalize_columns = true),
+            Θ_ex, ẋ_ex, JuliaLeastSquare(); constraints = c_ex64)
+        @test eltype(Ξ_ex) === Float64
+        @test norm(c_ex64.C * Ξ_ex - c_ex64.d) ≤ 64 * eps(Float64) * (1 + norm(c_ex64.d))
+        @test isapprox(Ξ_ex[:, 1], [1.0, 1.0]; rtol = 1e-10)
+    end
+    c_ex32 = LinearConstraints(Float32[1.0 -1.0], Float32[0.0])
+    Θ_ex32 = hcat(100.0f0 .* Float32.(u_ex), Float32.(v_ex))
+    ẋ_ex32 = reshape(Θ_ex32 * Float32[1.0f0, 1.0f0], 1, length(u_ex))
+    Ξ_ex32 = SparseIdentification.sparsify(
+        SINDy(CompoundBasis(polyorder = 1); λ = 0.05f0, normalize_columns = true),
+        Θ_ex32, ẋ_ex32, JuliaLeastSquare(); constraints = c_ex32)
+    @test eltype(Ξ_ex32) === Float32
+    @test norm(c_ex32.C * Ξ_ex32 - c_ex32.d) ≤ 64 * eps(Float32) * (1 + norm(c_ex32.d))
+
+    # Multi-column nullspace (p = 2) with 10^12 column scale ratio and ridge γ = 4.0:
+    # exercises right-Householder grading of `Z` and pivot shifting of `a_p` in physical space.
+    w_ex = randn(rng, 60)
+    Θ_ms3 = hcat(1e12 .* u_ex, 1e6 .* v_ex, w_ex)
+    s_ms3 = [norm(view(Θ_ms3, :, k)) for k in 1:3]
+    Θ_ms3_w = Θ_ms3 ./ transpose(s_ms3)
+    b_ms3 = Θ_ms3_w * [1.5, -2.0, 0.7] .+ 0.1 .* randn(rng, 60)
+    C_ms3 = Float64[1.0 -1.0 1.0]
+    d_ms3 = Float64[0.5]
+    Ξ_ms3 = SparseIdentification.sparsify(
+        SINDy(CompoundBasis(polyorder = 1); λ = 0.05, nloops = 0, normalize_columns = true,
+            γ = 4.0),
+        Θ_ms3, reshape(b_ms3, 1, 60), JuliaLeastSquare();
+        constraints = LinearConstraints(C_ms3, d_ms3))
+    a_ms3 = Ξ_ms3[:, 1]
+    ã_ms3 = s_ms3 .* a_ms3
+    @test norm(C_ms3 * a_ms3 - d_ms3) ≤ 64 * eps(Float64) * (1 + norm(d_ms3))
+    cp_ms3 = SparseIdentification._constrained_parametrization(C_ms3, d_ms3, s_ms3)
+    g_ms3 = Θ_ms3_w' * (Θ_ms3_w * ã_ms3 - b_ms3) + 4.0 * ã_ms3
+    @test norm(cp_ms3.Q_B' * g_ms3) ≤ 64 * eps(Float64) * norm(g_ms3)
+
+    # Subnormal column norm and huge column norm (1e308) with normalize_columns = true + constraints.
+    for T in (Float32, Float64)
+        s_tiny = T === Float32 ? Float32(1.0f-40) : 1e-320
+        Θ_tiny = T[s_tiny zero(T); zero(T) one(T); s_tiny one(T)]
+        ẋ_tiny = T[one(T) zero(T) one(T)]
+        Ξ_tiny = SparseIdentification.sparsify(
+            SINDy(CompoundBasis(polyorder = 1); λ = T(0.05), normalize_columns = true),
+            Θ_tiny, ẋ_tiny, JuliaLeastSquare(); constraints = fixed(2, 1 => one(T)))
+        @test eltype(Ξ_tiny) === T
+        @test all(isfinite, Ξ_tiny)
+        @test isapprox(Ξ_tiny[1, 1], one(T); rtol = 64 * eps(T))
+    end
+    Θ_huge = Float64[1e308 0.0; 0.0 1.0; 0.0 2.0]
+    ẋ_huge = Float64[1e8 1.0 2.0]
+    Ξ_huge = SparseIdentification.sparsify(
+        SINDy(CompoundBasis(polyorder = 1); λ = 0.05, normalize_columns = true),
+        Θ_huge, ẋ_huge, JuliaLeastSquare();
+        constraints = LinearConstraints(Float64[1e-20 0.0], Float64[1e-320]))
+    @test all(isfinite, Ξ_huge)
+    @test isapprox(Ξ_huge[1, 1], 1e-300; rtol = 1e-3)
+    # 1e-320 is subnormal (13-bit significand), leaving O(1e3) residual in row 1 so row 2/3 QR
+    # accuracy is O(eps(Float64) * 1e3) ~ 1e-13.
+    @test isapprox(Ξ_huge[2, 1], 1.0; rtol = 1e-11)
+
+    # Per-component [c_sym, nothing] with normalize_columns = true, a zero column, and γ > 0.
+    for T in (Float32, Float64)
+        Θ_mix = hcat(T.(u_ex), zeros(T, length(u_ex)), T(10.0) .* T.(v_ex))
+        ẋ_mix = vcat(
+            transpose(T(2.0) .* T.(u_ex) .+ T(2.0) .* T(10.0) .* T.(v_ex)),
+            transpose(T(-1.5) .* T.(u_ex) .+ T(0.5) .* T(10.0) .* T.(v_ex)))
+        c_mix = LinearConstraints(T[1 0 -1], T[0])
+        Ξ_mix = SparseIdentification.sparsify(
+            SINDy(CompoundBasis(polyorder = 1); λ = T(0.05), normalize_columns = true,
+                γ = T(1e-2)),
+            Θ_mix, ẋ_mix, JuliaLeastSquare();
+            constraints = Union{Nothing, LinearConstraints}[c_mix, nothing])
+        @test eltype(Ξ_mix) === T
+        @test all(isfinite, Ξ_mix)
+        @test Ξ_mix[2, 1] === zero(T)
+        @test Ξ_mix[2, 2] === zero(T)
+        @test norm(c_mix.C * Ξ_mix[:, 1] - c_mix.d) ≤ 64 * eps(T) * (1 + norm(c_mix.d))
+        @test !iszero(Ξ_mix[1, 2]) && !iszero(Ξ_mix[3, 2])
+    end
+
+    # Ascending-magnitude pruning under a₁ + a₂ = 0.03: drops smaller entry a₂ = 0.01, keeps a₁ = 0.02.
+    for T in (Float32, Float64)
+        Θ_ord = hcat(T.(u_ex), T.(v_ex))
+        ẋ_ord = reshape(Θ_ord * T[0.02, 0.01], 1, length(u_ex))
+        Ξ_ord = SparseIdentification.sparsify(
+            SINDy(CompoundBasis(polyorder = 1); λ = T(0.05), nloops = 5),
+            Θ_ord, ẋ_ord, JuliaLeastSquare();
+            constraints = LinearConstraints(T[1 1], T[0.03]))
+        @test isapprox(Ξ_ord[1, 1], T(0.03); rtol = 64 * eps(T))
+        @test Ξ_ord[2, 1] === zero(T)
+    end
+
+    # Entry validation: snapshot-count mismatch (including zero Θ / fully constrained bypass),
+    # non-finite Θ with normalize_columns = true, and offset arrays (Θ, ẋ, and constraints vector).
+    @test_throws r"^DimensionMismatch: Θ has 5 rows, but ẋ has 4 columns$" SparseIdentification.sparsify(
+        SINDy(CompoundBasis(polyorder = 1); λ = 0.05, normalize_columns = true),
+        zeros(Float64, 5, 3), zeros(Float64, 2, 4), JuliaLeastSquare())
+    @test_throws r"^DimensionMismatch: Θ has 5 rows, but ẋ has 4 columns$" SparseIdentification.sparsify(
+        SINDy(CompoundBasis(polyorder = 1); λ = 0.05, normalize_columns = true),
+        zeros(Float64, 5, 2), zeros(Float64, 2, 4), JuliaLeastSquare();
+        constraints = fixed(2, 1 => 1.0, 2 => 2.0))
+    @test_throws r"^ArgumentError: column 1 of Θ has non-finite norm" SparseIdentification.sparsify(
+        SINDy(CompoundBasis(polyorder = 1); λ = 0.05, normalize_columns = true),
+        Float64[Inf 1.0; 1.0 2.0; 2.0 3.0], Float64[1.0 2.0 3.0], JuliaLeastSquare();
+        constraints = fixed(2, 1 => 5.0))
+    @test_throws r"^ArgumentError: linear constraints C a = d cannot be equilibrated finitely" SparseIdentification.sparsify(
+        SINDy(CompoundBasis(polyorder = 1); λ = 0.05),
+        Float64[1 2; 3 4; 5 6], Float64[1 2 3], JuliaLeastSquare();
+        constraints = LinearConstraints(Float64[1e-320 0.0], Float64[1.0]))
+
+    struct ZeroBasedSINDyArray{T, N, A <: AbstractArray{T, N}} <: AbstractArray{T, N}
+        parent::A
+    end
+    Base.size(a::ZeroBasedSINDyArray) = size(a.parent)
+    Base.axes(a::ZeroBasedSINDyArray) = map(n -> 0:(n - 1), size(a.parent))
+    function Base.getindex(a::ZeroBasedSINDyArray{T, N}, I::Vararg{Int, N}) where {T, N}
+        a.parent[(I .+ 1)...]
+    end
+
+    Θ_ok = Float64[1 2; 3 4; 5 6; 7 8]
+    ẋ_ok = Float64[1 2 3 4; 4 3 2 1]
+    c_off = ZeroBasedSINDyArray(Union{Nothing, LinearConstraints}[fixed(2, 1 => 1.0), nothing])
+    @test_throws r"^ArgumentError: offset arrays are not supported" SparseIdentification.sparsify(
+        SINDy(CompoundBasis(polyorder = 1); λ = 0.05),
+        ZeroBasedSINDyArray(Θ_ok), ẋ_ok, JuliaLeastSquare())
+    @test_throws r"^ArgumentError: offset arrays are not supported" SparseIdentification.sparsify(
+        SINDy(CompoundBasis(polyorder = 1); λ = 0.05, normalize_columns = true),
+        ZeroBasedSINDyArray(Θ_ok), ẋ_ok, JuliaLeastSquare())
+    @test_throws r"^ArgumentError: offset arrays are not supported" SparseIdentification.sparsify(
+        SINDy(CompoundBasis(polyorder = 1); λ = 0.05),
+        Θ_ok, ẋ_ok, JuliaLeastSquare(); constraints = c_off)
 
     # Non-concrete Matrix{Real} snapshots with normalize_columns, γ > 0, and constraints.
     for T in (Float32, Float64)

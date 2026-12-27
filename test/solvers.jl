@@ -1262,10 +1262,21 @@ end
     @test eltype(fixed(3).C) === Int
     @test size(fixed(0).C) == (0, 0)
     @test_throws r"^ArgumentError: number of parameters n must be ≥ 0, got -1$" fixed(-1)
+    @test_throws r"^ArgumentError: number of parameters n must not be Bool" fixed(true)
+    @test_throws r"^ArgumentError: number of parameters n exceeds typemax\(Int\)" fixed(
+        Int128(10)^20, 1 => 1.0)
+    @test_throws r"^ArgumentError: number of parameters n exceeds typemax\(Int\)" fixed(
+        typemax(UInt64), 1 => 1.0)
+    @test_throws r"^ArgumentError: fixed index must be an Integer \(not Bool\)" fixed(
+        3, true => 1.0)
     @test_throws r"^ArgumentError: fixed index must satisfy 1 ≤ i ≤ 3, got 0$" fixed(
         3, 0 => 1.0)
     @test_throws r"^ArgumentError: fixed index must satisfy 1 ≤ i ≤ 3, got 4$" fixed(
         3, 4 => 1.0)
+    @test_throws r"^ArgumentError: fixed index must satisfy 1 ≤ i ≤ 3, got " fixed(
+        3, Int128(10)^20 => 1.0)
+    @test_throws r"^ArgumentError: conflicting fixed values for index 1: .*Float32.*Float64" fixed(
+        3, 1 => 0.1f0, 1 => 0.1)
     for T in (Float32, Float64)
         for bad in (T(NaN), T(Inf), -T(Inf))
             @test_throws r"^ArgumentError: fixed value for index 1 must be a finite number" fixed(
@@ -1287,10 +1298,17 @@ end
     @test eltype(exclude(4).C) === Int
     @test size(exclude(0).C) == (0, 0)
     @test_throws r"^ArgumentError: number of parameters n must be ≥ 0, got -1$" exclude(-1)
+    @test_throws r"^ArgumentError: number of parameters n must not be Bool" exclude(true)
+    @test_throws r"^ArgumentError: number of parameters n exceeds typemax\(Int\)" exclude(
+        Int128(10)^20, 1)
+    @test_throws r"^ArgumentError: excluded index must be an Integer \(not Bool\)" exclude(
+        3, true)
     @test_throws r"^ArgumentError: excluded index must satisfy 1 ≤ i ≤ 3, got 0$" exclude(
         3, 0)
     @test_throws r"^ArgumentError: excluded index must satisfy 1 ≤ i ≤ 3, got 4$" exclude(
         3, 4)
+    @test_throws r"^ArgumentError: excluded index must satisfy 1 ≤ i ≤ 3, got " exclude(
+        3, Int128(10)^20)
 
     # `vcat` combines constraints and preserves Float32 with integer `exclude`.
     c_f32 = fixed(5, 5 => 0.5f0)
@@ -1304,7 +1322,7 @@ end
     @test_throws r"^DimensionMismatch: LinearConstraints in vcat must have the same number of columns" vcat(
         fixed(3, 1 => 1.0), exclude(4, 2))
 
-    # Nullspace parameterisation accuracy, orthogonality, and consistency checks.
+    # Nullspace parameterisation accuracy, orthogonality, overflow guards, and consistency checks.
     for T in (Float32, Float64, ComplexF32, ComplexF64)
         C = T <: Complex ? T[1+im -1 0 2im; 0 1 -1+im 1] : T[1 -1 0 2; 0 1 -1 1]
         d = T <: Complex ? T[1 - 2im, 3 + im] : T[1, 3]
@@ -1344,5 +1362,29 @@ end
         d_zero_inc = T[1]
         @test_throws r"^ArgumentError: .*inconsistent" SparseIdentification._nullspace_parametrization(
             C_zero_inc, d_zero_inc)
+    end
+
+    # Overflowing equilibrated constraints and non-finite particular solutions are refused cleanly,
+    # while representable floatmax rows equilibrate without overflow.
+    @test_throws r"^ArgumentError: linear constraints C a = d cannot be equilibrated finitely" SparseIdentification._nullspace_parametrization(
+        Float64[1e-320 0.0], Float64[1.0])
+    @test_throws r"^ArgumentError: linear constraints C a = d cannot be equilibrated finitely" SparseIdentification._nullspace_parametrization(
+        Float64[1e-200 1e-200], Float64[1e200])
+    @test_throws r"^ArgumentError: linear constraints C a = d cannot be equilibrated finitely" SparseIdentification._nullspace_parametrization(
+        Float32[1.0f-40 0.0f0], Float32[1.0f0])
+    @test_throws r"^ArgumentError: linear constraints C a = d have no finite particular solution" SparseIdentification._nullspace_parametrization(
+        Float32[1 1; 1 -1], Float32[floatmax(Float32), floatmax(Float32)])
+    a_fmax, _ = SparseIdentification._nullspace_parametrization(
+        Float64[floatmax(Float64) floatmax(Float64)], Float64[floatmax(Float64)])
+    @test all(isfinite, a_fmax)
+    @test isapprox(a_fmax, Float64[0.5, 0.5]; rtol = 64 * eps(Float64))
+
+    # `_prune_constrained_support` drops smaller below-threshold entries first when constraints
+    # forbid dropping both (index 1 has |0.02| > index 2's |0.01| under a₁ + a₂ = 0.03).
+    for T in (Float32, Float64)
+        new_act, needs_refit = SparseIdentification._prune_constrained_support(
+            trues(2), T[0.02, 0.01], T[1 1], T[0.03], T(0.05))
+        @test needs_refit === true
+        @test new_act == BitVector([true, false])
     end
 end
