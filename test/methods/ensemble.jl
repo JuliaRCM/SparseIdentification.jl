@@ -334,6 +334,15 @@ end
         inclusion_threshold = 0.5, rng = MersenneTwister(22))
     @test any(s -> s != er_boot.samples[1], er_boot.samples[2:end])
 
+    # Rational fraction strictly < 1 that rounds to 1.0 in Float64 must still sample without
+    # replacement (all draws equal the full dataset in sorted order).
+    frac_rat = 999999999999999999 // 1000000000000000000
+    @test frac_rat < 1 && Float64(frac_rat) == 1.0
+    er_rat = ensemble_identify(prob, method; nmodels = 6, fraction = frac_rat,
+        inclusion_threshold = 0.5, rng = MersenneTwister(22))
+    @test all(s -> s == er_rat.samples[1], er_rat.samples)
+    @test all(iszero, er_rat.std_coefficients)
+
     # fraction = 1.0 on WeakData succeeds (sorted without replacement, never duplicates times).
     t_w = collect(range(0.0, 2.0; length = 40))
     X_w = rk4_integrate(damped_duffing_rhs, [1.0, -0.3], t_w)
@@ -423,6 +432,19 @@ end
     @test eltype(parameters(er_het_h.result)) === Float64
     @test all(s -> eltype(s) === Float64, er_het_h.samples)
     @test nterms(er_het_h) == 2
+
+    # Heterogeneous Matrix{Real} where draw 1 already has Float64 and later draws return
+    # Float32: narrower draws convert in place without dropping Float64 precision.
+    seed_f64_first = findfirst(1:200) do s
+        40 in SparseIdentification._draw_indices(40, 10, false, MersenneTwister(s))
+    end
+    @test seed_f64_first !== nothing
+    er_het_narrow = ensemble_identify(SINDyData(X_het, dX_het),
+        SINDy(PolynomialBasis(1); λ = 0.05f0);
+        nmodels = 15, fraction = 0.25, rng = MersenneTwister(seed_f64_first))
+    @test eltype(parameters(er_het_narrow)) === Float64
+    @test all(s -> eltype(s) === Float64, er_het_narrow.samples)
+    @test nterms(er_het_narrow) == 4
 
     # Finite overflowing inputs produce NaN fits; consensus and inclusion probabilities must
     # propagate NaN rather than collapsing NaN entries to zero.
@@ -518,6 +540,26 @@ end
         @test all(isnan, SparseIdentification._ensemble_mean([R[R(NaN)], R[one(R)]]))
         @test SparseIdentification._ensemble_mean([R[R(Inf)], R[one(R)]]) == R[R(Inf)]
         @test all(isnan, SparseIdentification._ensemble_mean([R[R(Inf)], R[R(-Inf)]]))
+        # Order-independent mean when finite entries overflow beside an opposite-signed Inf.
+        @test SparseIdentification._ensemble_mean(
+            [R[floatmax(R)], R[floatmax(R)], R[R(-Inf)]]) == R[R(-Inf)]
+        @test SparseIdentification._ensemble_mean(
+            [R[R(-Inf)], R[floatmax(R)], R[floatmax(R)]]) == R[R(-Inf)]
+        @test SparseIdentification._ensemble_mean(
+            [R[-floatmax(R)], R[-floatmax(R)], R[R(Inf)]]) == R[R(Inf)]
+        @test SparseIdentification._ensemble_mean(
+            [R[R(Inf)], R[-floatmax(R)], R[-floatmax(R)]]) == R[R(Inf)]
+        @test all(isnan,
+            SparseIdentification._ensemble_mean(
+                [R[floatmax(R)], R[floatmax(R)], R[R(-Inf)], R[R(Inf)]]))
+        @test all(isnan,
+            SparseIdentification._ensemble_mean(
+                [R[floatmax(R)], R[floatmax(R)], R[R(NaN)]]))
+        @test SparseIdentification._ensemble_mean([
+            Complex{R}[Complex{R}(floatmax(R), -floatmax(R))],
+            Complex{R}[Complex{R}(floatmax(R), -floatmax(R))],
+            Complex{R}[Complex{R}(R(-Inf), R(Inf))]]) ==
+              Complex{R}[Complex{R}(R(-Inf), R(Inf))]
         @test SparseIdentification._ensemble_mean([R[floatmax(R)]]) == R[floatmax(R)]
         μ_empty = SparseIdentification._ensemble_mean(Vector{R}[R[], R[]])
         @test isempty(μ_empty) && eltype(μ_empty) === R
@@ -607,13 +649,48 @@ end
     prob = SINDyData(X, A * X)
     method = SINDy(CompoundBasis(polyorder = 2); λ = 0.05)
 
-    # Empty λs and multi-dimensional λs rejected.
+    # Empty λs, scalar λs, and multi-dimensional arrays/generators rejected.
     @test_throws r"^ArgumentError: λs must be non-empty" pareto_sweep(
         prob, method, Float64[])
     @test_throws r"^ArgumentError: λs must be non-empty" pareto_sweep(
         prob, method, Float32[])
-    @test_throws r"^ArgumentError: λs must be a 1-dimensional collection" pareto_sweep(
-        prob, method, [0.0 0.05; 1.0 10.0])
+    for bad_shape in (
+        [0.0 0.05; 1.0 10.0],
+        fill(0.05),
+        0.05,
+        0.05f0,
+        1,
+        Ref(0.05),
+        (0.1 * (i + j) for i in 1:2, j in 1:2))
+        @test_throws r"^ArgumentError: λs must be a 1-dimensional collection" pareto_sweep(
+            prob, method, bad_shape)
+    end
+    # Valid 1D generator and Tuple λs accepted.
+    psr_gen = pareto_sweep(prob, method, (0.05 * i for i in 0:2); criterion = :bic)
+    @test psr_gen.lambdas == [0.0, 0.05, 0.1]
+    psr_tup = pareto_sweep(prob, method, (0.0, 0.05, 0.1); criterion = :bic)
+    @test psr_tup.lambdas == [0.0, 0.05, 0.1]
+
+    # Non-finite training problem rejected at entry even with a finite validation set.
+    t20_val = collect(range(0.0, 1.0; length = 20))
+    wval_fin = WeakData(t20_val, X[:, 1:20])
+    for bad_val in (NaN, Inf, -Inf)
+        X_bad = copy(X)
+        X_bad[1, 1] = bad_val
+        @test_throws r"^ArgumentError: SINDyData contains non-finite values" pareto_sweep(
+            SINDyData(X_bad, A * X), method, [0.0, 0.1];
+            criterion = :bic, validation = prob)
+        @test_throws r"^ArgumentError: SINDyData contains non-finite values" pareto_sweep(
+            SINDyData(X_bad, A * X), method, [0.0, 0.1];
+            criterion = :rollout, validation = wval_fin)
+        @test_throws r"^ArgumentError: TrajectoryData contains non-finite values" pareto_sweep(
+            TrajectoryData(X_bad[:, 1:10], X[:, 2:11], 0.01),
+            HamiltonianSINDy(polyorder = 2, λ = 0.05, integrator_timestep = 0.01),
+            [0.0, 0.1]; criterion = :bic, validation = prob)
+        @test_throws r"^ArgumentError: WeakData contains non-finite values" pareto_sweep(
+            WeakData(t20_val, X_bad[:, 1:20]), method, [0.0, 0.1];
+            criterion = :bic, validation = prob)
+    end
 
     # Negative, non-finite, or Bool λ rejected.
     for bad_λs in ([-0.1, 0.1], [0.0, NaN], [0.0, Inf], [0.0, -Inf], [true, false],
@@ -806,6 +883,45 @@ end
     @test all(r -> eltype(parameters(r)) === Float32, psr_wmix.results)
     @test eltype(psr_wmix.losses) === Float64
     @test eltype(psr_wmix.scores) === Float64
+
+    # Passing test_basis with non-WeakData training problem and WeakData validation applies
+    # test_basis to validation without forwarding it to identify(::SINDyData / ::TrajectoryData).
+    wtb_val1 = WeakTestBasis(; order = 4, nsubdomains = 10, points_per_subdomain = 15)
+    wtb_val2 = WeakTestBasis(; order = 4, nsubdomains = 15, points_per_subdomain = 11)
+    c_val_ex = exclude(size(evaluate(X_mixed32, PolynomialBasis(1)), 2), 1)
+    psr_stb1 = pareto_sweep(prob_tr32,
+        SINDy(PolynomialBasis(1); λ = 0.05f0), Float32[0.0, 0.1, 10.0];
+        criterion = :bic, validation = WeakData(t_mixed, X_mixed32),
+        test_basis = wtb_val1, constraints = c_val_ex)
+    psr_stb2 = pareto_sweep(prob_tr32,
+        SINDy(PolynomialBasis(1); λ = 0.05f0), Float32[0.0, 0.1, 10.0];
+        criterion = :bic, validation = WeakData(t_mixed, X_mixed32),
+        test_basis = wtb_val2, constraints = c_val_ex)
+    @test all(r -> all(iszero, parameters(r)[1, :]), psr_stb1.results)
+    @test psr_stb1.scores != psr_stb2.scores
+    @test_throws r"^ArgumentError: test_basis must be a WeakTestBasis" pareto_sweep(
+        prob_tr32, SINDy(PolynomialBasis(1); λ = 0.05f0), Float32[0.0, 0.1];
+        criterion = :bic, validation = WeakData(t_mixed, X_mixed32), test_basis = "bad")
+
+    # Same for HamiltonianSINDy trained on SINDyData or TrajectoryData with WeakData validation.
+    Z_htb = rk4_integrate(anharmonic_ham_rhs, [0.9, 0.35], t_mixed)
+    dZ_htb = reduce(hcat, [anharmonic_ham_rhs(Z_htb[:, j]) for j in axes(Z_htb, 2)])
+    wval_htb = WeakData(t_mixed, Z_htb)
+    psr_htb_s = pareto_sweep(SINDyData(Z_htb, dZ_htb),
+        HamiltonianSINDy(polyorder = 4, λ = 0.05), [0.0, 0.15, 10.0];
+        criterion = :bic, validation = wval_htb, test_basis = wtb_val1)
+    @test psr_htb_s.best_index == 2
+    @test psr_htb_s.nterms[psr_htb_s.best_index] == 3
+
+    t_tr_tb = collect(0.0:0.02:1.6)
+    Z_tr_tb = rk4_integrate(z -> [1.4 * z[2], -1.4 * z[1]], [1.0, 0.2], t_tr_tb; nsub = 8)
+    psr_htb_t = pareto_sweep(
+        TrajectoryData(Z_tr_tb[:, 1:(end - 1)], Z_tr_tb[:, 2:end], 0.02),
+        HamiltonianSINDy(polyorder = 2, λ = 0.05, integrator_timestep = 0.02),
+        [0.0, 0.15, 10.0];
+        criterion = :bic, validation = WeakData(t_tr_tb, Z_tr_tb), test_basis = wtb_val1)
+    @test psr_htb_t.best_index == 2
+    @test psr_htb_t.nterms[psr_htb_t.best_index] == 2
 
     # Saturated regime (n_obs ≤ k + 1) assigns +Inf rather than NaN or negative penalty.
     rng_sat = MersenneTwister(607)
@@ -1248,6 +1364,51 @@ end
         @test isinf(psr_k2.scores[1]) && psr_k2.scores[1] > 0
         @test isfinite(psr_k2.scores[2])
     end
+
+    # RK4 scales each stage derivative before summing so large derivatives with small h do
+    # not overflow the unscaled sum (k1 + 2k2 + 2k3 + k4) when the increment is finite.
+    u_bigk = Float32[0.0f0]
+    k1_b, k2_b, k3_b, k4_b, tmp_b = SparseIdentification._rk4_workspace(Float32, 1)
+    ok_bigk = SparseIdentification._rk4_step!(
+        u_bigk, (du, _) -> (du[1] = 1.0f38; du), 1.0f-12, 1.0f32,
+        k1_b, k2_b, k3_b, k4_b, tmp_b)
+    @test ok_bigk
+    @test isapprox(u_bigk[1], 1.0f26; rtol = 8 * eps(Float32))
+
+    # Narrow integer WeakData timestamps (e.g. Int8[-100, 100]) must widen before
+    # subtraction so valid increasing grids do not wrap negative.
+    prob_zero1d = SINDyData(reshape([1.0, 2.0, 3.0, 4.0], 1, :), zeros(1, 4))
+    val_int8 = WeakData(Int8[-100, 100], ones(1, 2))
+    psr_int8 = pareto_sweep(prob_zero1d, SINDy(PolynomialBasis(1); λ = 0.0), [0.0];
+        criterion = :rollout, validation = val_int8)
+    @test psr_int8.losses == [0.0]
+
+    # Scaled rollout sum-of-squares preserves finite MSE when the unnormalized sum overflows.
+    val_large_traj = TrajectoryData(zeros(1, 100), fill(2.0e153, 1, 100), 1.0)
+    psr_large_traj = pareto_sweep(prob_zero1d, SINDy(PolynomialBasis(1); λ = 0.0), [0.0];
+        criterion = :rollout, validation = val_large_traj)
+    @test isfinite(psr_large_traj.losses[1])
+    @test isapprox(psr_large_traj.losses[1], 4.0e306; rtol = 8 * eps(Float64))
+
+    val_large_weak = WeakData(
+        collect(0.0:100.0), hcat(zeros(1, 1), fill(2.0e153, 1, 100)))
+    psr_large_weak = pareto_sweep(prob_zero1d, SINDy(PolynomialBasis(1); λ = 0.0), [0.0];
+        criterion = :rollout, validation = val_large_weak)
+    @test isfinite(psr_large_weak.losses[1])
+    @test isapprox(psr_large_weak.losses[1], 4.0e306; rtol = 8 * eps(Float64))
+
+    # Tight roundoff-scale contiguity check: 100 independent Float32 pairs with small step
+    # Δt = 1f-5 (endpoint gap ~2e-5 < sqrt(eps(Float32))) must stay non-contiguous so the
+    # true decaying model beats the empty model.
+    X_dec32 = Float32[1.0f0 -0.5f0 -0.3f0 0.7f0]
+    prob_dec32 = SINDyData(X_dec32, -2.0f0 .* X_dec32)
+    dt_small32 = 1.0f-5
+    val_indep32 = TrajectoryData(
+        ones(Float32, 1, 100), fill(exp(-2.0f0 * dt_small32), 1, 100), dt_small32)
+    psr_indep32 = pareto_sweep(prob_dec32, SINDy(PolynomialBasis(1); λ = 0.05f0),
+        Float32[0.05, 10.0]; criterion = :rollout, validation = val_indep32)
+    @test psr_indep32.best_index == 1
+    @test psr_indep32.scores[1] < psr_indep32.scores[2]
 end
 
 # ── 8. Hostile inputs and scale invariance ───────────────────────────────────────────────────

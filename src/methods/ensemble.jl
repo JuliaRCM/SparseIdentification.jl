@@ -24,49 +24,50 @@ function _median_real!(buf::Vector{R}) where {R <: Real}
     return isfinite(s) ? s / R(2) : (a / R(2) + b / R(2))
 end
 
-function _mean_real(buf::Vector{R}) where {R <: Real}
-    n_R = R(length(buf))
+function _mean_component(
+        samples::Vector{CT}, i, f::F, ::Type{R}, n_R::R) where {CT, F, R <: Real}
     acc = zero(R)
-    @inbounds for v in buf
-        acc += v
+    @inbounds for s in samples
+        acc += f(s[i])
     end
     isfinite(acc) && return acc / n_R
+    has_pos_inf = false
+    has_neg_inf = false
     max_a = zero(R)
-    @inbounds for v in buf
-        a = abs(v)
-        isfinite(a) || return acc / n_R
-        a > max_a && (max_a = a)
+    @inbounds for s in samples
+        v = f(s[i])
+        isnan(v) && return R(NaN)
+        if isinf(v)
+            v > zero(R) ? (has_pos_inf = true) : (has_neg_inf = true)
+        else
+            a = abs(v)
+            a > max_a && (max_a = a)
+        end
+    end
+    if has_pos_inf || has_neg_inf
+        return (has_pos_inf && has_neg_inf) ? R(NaN) : (has_pos_inf ? R(Inf) : R(-Inf))
     end
     scaled = zero(R)
-    @inbounds for v in buf
-        scaled += v / max_a
+    @inbounds for s in samples
+        scaled += f(s[i]) / max_a
     end
     return max_a * (scaled / n_R)
 end
 
 function _ensemble_mean(samples::Vector{CT}) where {CT}
-    n = length(samples)
     T = eltype(CT)
+    R = real(T)
+    n_R = R(length(samples))
     μ = similar(samples[1])
     if T <: Real
-        buf = Vector{T}(undef, n)
         @inbounds for i in eachindex(μ)
-            for m in 1:n
-                buf[m] = samples[m][i]
-            end
-            μ[i] = _mean_real(buf)
+            μ[i] = _mean_component(samples, i, identity, R, n_R)
         end
     else
-        R = real(T)
-        rbuf = Vector{R}(undef, n)
-        ibuf = Vector{R}(undef, n)
         @inbounds for i in eachindex(μ)
-            for m in 1:n
-                v = samples[m][i]
-                rbuf[m] = real(v)
-                ibuf[m] = imag(v)
-            end
-            μ[i] = complex(_mean_real(rbuf), _mean_real(ibuf))
+            μ[i] = complex(
+                _mean_component(samples, i, real, R, n_R),
+                _mean_component(samples, i, imag, R, n_R))
         end
     end
     return μ
@@ -287,7 +288,10 @@ samples without replacement in sorted timestamp order (requiring `k ≥ 4`).
 
 The consensus `coefficients` equal `median_coefficients` where
 `inclusion_probabilities ≥ inclusion_threshold` and `zero(T)` elsewhere, preserving the working
-precision `T` of the fitted parameters.
+precision `T` of the fitted parameters. Any `constraints` passed via `kwargs` are enforced on each
+individual draw; component-wise median aggregation and inclusion thresholding preserve
+zero-exclusion constraints but need not preserve general coupled affine constraints `C * a = d` on
+the consensus `coefficients`.
 
 # Examples
 
@@ -342,7 +346,7 @@ function ensemble_identify(problem::IdentificationProblem, method::Sparsificatio
             "(from fraction = $fraction and N = $N)"))
     end
 
-    with_replacement = !(problem isa WeakData) && (fraction_ft == one(FT))
+    with_replacement = !(problem isa WeakData) && (fraction == one(fraction))
 
     idx1 = _draw_indices(N, k, with_replacement, rng)
     first_sub = _subsample_problem(problem, idx1)
@@ -364,14 +368,18 @@ function ensemble_identify(problem::IdentificationProblem, method::Sparsificatio
             T_new = promote_type(eltype(eltype(samples)), eltype(pm))
             pm_conv = convert(Array{T_new}, pm)
             CT_new = typeof(pm_conv)
-            widened = Vector{CT_new}(undef, nmodels_int)
-            for j in 1:(m - 1)
-                widened[j] = convert(CT_new, samples[j])
-            end
-            widened[m] = pm_conv
-            samples = widened
-            if eltype(parameters(res_m)) === T_new
-                res_template = res_m
+            if CT_new === eltype(samples)
+                samples[m] = pm_conv
+            else
+                widened = Vector{CT_new}(undef, nmodels_int)
+                for j in 1:(m - 1)
+                    widened[j] = convert(CT_new, samples[j])
+                end
+                widened[m] = pm_conv
+                samples = widened
+                if eltype(parameters(res_m)) === T_new
+                    res_template = res_m
+                end
             end
         end
     end
@@ -618,8 +626,34 @@ function _rk4_step!(u::Vector{T}, vf, h::R, div_bound::R,
     all(isfinite, k4) || return false
 
     sixth_h = h / R(6)
-    @. u = u + sixth_h * (k1 + R(2) * k2 + R(2) * k3 + k4)
+    @. tmp = k1 + R(2) * k2 + R(2) * k3 + k4
+    if all(isfinite, tmp)
+        @. u = u + sixth_h * tmp
+    else
+        third_h = h / R(3)
+        @. u = u + (sixth_h * k1 + third_h * k2 + third_h * k3 + sixth_h * k4)
+    end
     return all(isfinite, u) && LinearAlgebra.norm(u) ≤ div_bound
+end
+
+@inline function _accum_ssq(scale::R, ssq::R, e) where {R <: AbstractFloat}
+    a = R(abs(e))
+    isfinite(a) || return (R(Inf), one(R))
+    iszero(a) && return (scale, ssq)
+    if a > scale
+        r = scale / a
+        return (a, ssq * (r * r) + one(R))
+    else
+        r = a / scale
+        return (scale, ssq + r * r)
+    end
+end
+
+@inline function _scaled_mse(scale::R, ssq::R, n::Int) where {R <: AbstractFloat}
+    isfinite(scale) || return R(Inf)
+    iszero(scale) && return zero(R)
+    mse = scale * (scale * (ssq / R(n)))
+    return isfinite(mse) ? mse : R(Inf)
 end
 
 _result_vector_field(res::SINDyResult) = SINDyVectorField(res)
@@ -636,7 +670,7 @@ function _rollout_mse(validation::WeakData, res, ::Type{T}) where {T}
     all(isfinite, X) ||
         throw(ArgumentError("validation WeakData state data contains non-finite values"))
     d, N = size(X)
-    t = validation.t
+    t_grid = _weak_time_grid(validation.t, R)
     max_val_norm = zero(R)
     for j in 1:N
         nj = LinearAlgebra.norm(view(X, :, j))
@@ -648,20 +682,20 @@ function _rollout_mse(validation::WeakData, res, ::Type{T}) where {T}
     u = Vector{T}(view(X, :, 1))
     k1, k2, k3, k4, tmp = _rk4_workspace(T, d)
 
-    sq_err = zero(R)
+    scale = zero(R)
+    ssq = zero(R)
     for j in 1:(N - 1)
-        h = R(t[j + 1] - t[j])
+        h = t_grid[j + 1] - t_grid[j]
         (isfinite(h) && h > zero(R)) || throw(ArgumentError(
             "validation WeakData time step t[$(j + 1)] - t[$j] is non-positive or non-finite in $R"))
         ok = _rk4_step!(u, vf, h, div_bound, k1, k2, k3, k4, tmp)
         ok || return R(Inf)
         @inbounds for i in 1:d
-            sq_err += abs2(u[i] - X[i, j + 1])
+            scale, ssq = _accum_ssq(scale, ssq, u[i] - X[i, j + 1])
         end
-        isfinite(sq_err) || return R(Inf)
+        isfinite(scale) || return R(Inf)
     end
-    mse = sq_err / R(d * (N - 1))
-    return isfinite(mse) ? mse : R(Inf)
+    return _scaled_mse(scale, ssq, d * (N - 1))
 end
 
 function _rollout_mse(validation::TrajectoryData, res, ::Type{T}) where {T}
@@ -686,14 +720,15 @@ function _rollout_mse(validation::TrajectoryData, res, ::Type{T}) where {T}
 
     is_contiguous = N ≥ 2 && all(1:(N - 1)) do j
         isapprox(view(X, :, j + 1), view(Y, :, j);
-            rtol = sqrt(eps(R)), atol = zero(R))
+            rtol = R(8) * eps(R), atol = zero(R))
     end
 
     vf = _result_vector_field(res)
     u = Vector{T}(view(X, :, 1))
     k1, k2, k3, k4, tmp = _rk4_workspace(T, d)
 
-    sq_err = zero(R)
+    scale = zero(R)
+    ssq = zero(R)
     for j in 1:N
         if !is_contiguous && j > 1
             copyto!(u, view(X, :, j))
@@ -701,12 +736,11 @@ function _rollout_mse(validation::TrajectoryData, res, ::Type{T}) where {T}
         ok = _rk4_step!(u, vf, h, div_bound, k1, k2, k3, k4, tmp)
         ok || return R(Inf)
         @inbounds for i in 1:d
-            sq_err += abs2(u[i] - Y[i, j])
+            scale, ssq = _accum_ssq(scale, ssq, u[i] - Y[i, j])
         end
-        isfinite(sq_err) || return R(Inf)
+        isfinite(scale) || return R(Inf)
     end
-    mse = sq_err / R(d * N)
-    return isfinite(mse) ? mse : R(Inf)
+    return _scaled_mse(scale, ssq, d * N)
 end
 
 function _information_criterion(
@@ -783,8 +817,16 @@ function _collect_lambdas(λs)
         throw(ArgumentError(
             "λs must be a 1-dimensional collection, got $(ndims(λs))-dimensional array"))
     end
-    isempty(λs) && throw(ArgumentError("λs must be non-empty"))
+    if λs isa Number
+        throw(ArgumentError(
+            "λs must be a 1-dimensional collection, got scalar $(typeof(λs))"))
+    end
     vals = collect(λs)
+    if ndims(vals) != 1
+        throw(ArgumentError(
+            "λs must be a 1-dimensional collection, got $(ndims(vals))-dimensional collection"))
+    end
+    isempty(vals) && throw(ArgumentError("λs must be non-empty"))
     for λ in vals
         (λ isa Real && !(λ isa Bool) && isfinite(λ) && λ ≥ zero(λ)) ||
             throw(ArgumentError(
@@ -826,9 +868,9 @@ the fitted model using `criterion`:
   - `:rollout`: mean-squared RK4 trajectory rollout error against `validation` (`WeakData` or
     `TrajectoryData`), returning `+Inf` if the rollout diverges or becomes non-finite.
 
-When `test_basis` is passed in `kwargs`, it is forwarded to `identify` and also applied to
-`validation` when `validation` is a [`WeakData`](@ref) dataset (or to `problem` when
-`validation === nothing`). To preserve `Float32` working precision when `γ > 0` or on
+When `test_basis` is passed in `kwargs`, it is forwarded to `identify` when `problem` is a
+[`WeakData`](@ref) dataset and applied to `validation` when `validation` is a [`WeakData`](@ref)
+dataset under `:aicc` / `:bic`. To preserve `Float32` working precision when `γ > 0` or on
 [`TrajectoryData`](@ref), pass `λs` in `Float32` matching the data precision.
 
 Selects `best_index` minimising `scores` and breaking ties by fewest `nterms`.
@@ -879,19 +921,29 @@ function pareto_sweep(problem::IdentificationProblem, method::SparsificationMeth
             "validation has state dimension $(statedimension(validation)), " *
             "expected $(statedimension(problem)) to match problem"))
     end
+    problem isa Union{SINDyData, TrajectoryData, WeakData} && _check_problem_finite(problem)
+
+    eval_problem = validation === nothing ? problem : validation
+    if eval_problem isa WeakData && criterion !== :rollout && haskey(kwargs, :test_basis)
+        tb = kwargs[:test_basis]
+        tb isa WeakTestBasis || throw(ArgumentError(
+            "test_basis must be a WeakTestBasis, got $(typeof(tb))"))
+    end
+    fit_kwargs = (!(problem isa WeakData) && validation isa WeakData &&
+                  criterion !== :rollout && haskey(kwargs, :test_basis)) ?
+                 (k => v for (k, v) in kwargs if k !== :test_basis) : kwargs
 
     nλ = length(lambdas)
-    first_res = identify(problem, _with_lambda(method, lambdas[1]); kwargs...)
+    first_res = identify(problem, _with_lambda(method, lambdas[1]); fit_kwargs...)
     RT = typeof(first_res)
     results = Vector{RT}(undef, nλ)
     results[1] = first_res
     for i in 2:nλ
-        results[i] = identify(problem, _with_lambda(method, lambdas[i]); kwargs...)
+        results[i] = identify(problem, _with_lambda(method, lambdas[i]); fit_kwargs...)
     end
 
     nterms_vec = Int[nterms(r) for r in results]
     T_res = eltype(parameters(first_res))
-    eval_problem = validation === nothing ? problem : validation
     T_eval = _concrete_numeric_float_type(
         promote_type(T_res, _eval_problem_eltype(eval_problem)))
     R = real(T_eval)
