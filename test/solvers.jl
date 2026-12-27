@@ -1426,7 +1426,7 @@ end
     end
 
     # `_constrained_parametrization`: dynamic row-norm pivoting stays well-conditioned across
-    # real and complex types, tiny-Z rows, extreme non-power-of-two scales, empty/1-element, and zero scale.
+    # real and complex types and tiny-Z rows under extreme column scale ratios.
     for (T, C_p, d_p, s_p) in (
         (Float64, Float64[1e15 1.0 1.0], Float64[0.0], Float64[1e15, 1e15, 1.0]),
         (Float64, Float64[1e300 1.0 1.0], Float64[0.0], Float64[1e300, 1e300, 1.0]),
@@ -1449,8 +1449,8 @@ end
         @test cp.Z_rot' * cp.Z_rot ≈ Matrix{T}(I, 2, 2) rtol=(64 * eps(R))
     end
 
-    # Extreme scales (3.7 * 10^±8, near floatmax/floatmin, subnormals, exact zero, empty, 1-element)
-    # on `_constrained_parametrization` and `_map_constrained_to_phys`.
+    # Extreme non-power-of-two scales (3.7 * 10^±8, near floatmax/floatmin, subnormals),
+    # empty/1-element constraints, and synthetic zero column norm in `_map_constrained_to_phys`.
     for T in (Float32, Float64, ComplexF32, ComplexF64)
         R = real(T)
         for s_val in (R(3.7) * R(10)^(-8), R(3.7) * R(10)^8,

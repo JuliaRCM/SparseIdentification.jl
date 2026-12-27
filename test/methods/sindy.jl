@@ -367,7 +367,7 @@ end
             @test nterms(res_norm) == 4
         end
 
-        # Overflow-safe norm test: column entries near sqrt(floatmax(T)) * 10^6.
+        # Overflow-safe norm test: column entries far exceeding sqrt(floatmax(T)).
         s_ovf = T === Float32 ? Float32(1e25) : Float64(1e180)
         Θ_ovf = hcat(s_ovf .* T.(u64), T.(v64))
         c_ovf = T[T(2.0) / s_ovf, T(-3.0)]
@@ -751,7 +751,7 @@ end
         constraints = LinearConstraints(Float64[1e-20 0.0], Float64[1e-320]))
     @test all(isfinite, Ξ_huge)
     @test isapprox(Ξ_huge[1, 1], 1e-300; rtol = 1e-3)
-    # 1e-320 is subnormal (13-bit significand), leaving O(1e3) residual in row 1 so row 2/3 QR
+    # 1e-320 is subnormal (11-bit significand), leaving O(1e3) residual in row 1 so row 2/3 QR
     # accuracy is O(eps(Float64) * 1e3) ~ 1e-13.
     @test isapprox(Ξ_huge[2, 1], 1.0; rtol = 1e-11)
 
