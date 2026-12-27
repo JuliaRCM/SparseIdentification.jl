@@ -1,19 +1,25 @@
 
 """
     HamiltonianSINDy(basis; λ = 0.05, integrator_timestep = 0.01, nloops = 10,
-                     picard_iterations = 4, normalize_columns = false, γ = zero(λ))
+                     picard_iterations = 4, normalize_columns = false, γ = zero(λ),
+                     structure = CanonicalSymplectic())
     HamiltonianSINDy(; polyorder = 3, trigonometric = 0, kwargs...)
 
-Sparse identification of a *Hamiltonian* system (Khan 2023) with optional column normalisation
-and STRidge ℓ² regularisation.
+Sparse identification of a *Hamiltonian* or *Poisson* system (Khan 2023) with optional
+column normalisation, STRidge ℓ² regularisation, and pluggable skew-symmetric structure
+matrix `B(z)`.
 
 A scalar Hamiltonian is parametrised over a library of candidate functions,
-`H(z; a) = Σₖ aₖ φₖ(z)`, and the vector field is obtained as `ż = J ∇H(z)`. The identified dynamics
-is therefore Hamiltonian **by construction** rather than by penalty: every candidate the fit
-considers is a symplectic gradient field, whatever the coefficients happen to be.
+`H(z; a) = Σₖ aₖ φₖ(z)`, and the vector field is obtained as `ż = B(z) ∇H(z)`. Because
+`B(z)ᵀ = -B(z)`, energy conservation `dH/dt = ∇Hᵀ B(z) ∇H ≡ 0` holds **by construction**
+whatever the coefficients happen to be. The `structure` keyword accepts
+[`CanonicalSymplectic`](@ref) (default, canonical `(q, p)` coordinates),
+[`ConstantStructure`](@ref) or a bare skew-symmetric `AbstractMatrix`, or
+[`PoissonStructure`](@ref) for state-dependent brackets (including odd-dimensional phase
+spaces).
 
 When `normalize_columns = true`, coefficients are scaled by the Euclidean norms of the design
-columns (`[J∇φₖ(z₁); …; J∇φₖ(zₙ)]` or their weak-form integrals) during regression and
+columns (`[B(z₁)∇φₖ(z₁); …; B(zₙ)∇φₖ(zₙ)]` or their weak-form integrals) during regression and
 thresholding, then un-rescaled back to physical coordinates. When `γ > 0`, each pass adds an
 ℓ² ridge penalty `γ ‖a‖₂²` via stacked `√γ` augmentation.
 
@@ -23,7 +29,7 @@ defaulting to [`JuliaLeastSquare`](@ref) and ignoring `integrator_timestep`),
 over an implicit-midpoint step, where `Δt` must match `integrator_timestep` to `√eps`), or
 [`WeakData`](@ref) (Galerkin weak-form linear regression on uniform or non-uniform trajectories)
 with [`identify`](@ref), optionally passing structural equality constraints via
-`constraints::LinearConstraints`. States are taken to be canonical `(q, p)`, in that order.
+`constraints::LinearConstraints`.
 
 The basis may be given directly, which is what the systems the thesis treats require — a Toda
 lattice needs `exp` of a *difference* of positions, a point vortex `log` of one:
@@ -36,7 +42,8 @@ HamiltonianSINDy(hamiltonian_basis(polyorder = 2) ⊕
 The keyword form `HamiltonianSINDy(; polyorder, trigonometric)` builds the polynomial and
 trigonometric library and is equivalent to passing [`hamiltonian_basis`](@ref).
 """
-struct HamiltonianSINDy{T, BT <: AbstractBasis} <: SparsificationMethod
+struct HamiltonianSINDy{T, BT <: AbstractBasis, ST <: AbstractSymplecticStructure} <:
+       SparsificationMethod
     basis::BT
 
     λ::T
@@ -48,13 +55,16 @@ struct HamiltonianSINDy{T, BT <: AbstractBasis} <: SparsificationMethod
     normalize_columns::Bool
     γ::T
 
+    structure::ST
+
     function HamiltonianSINDy(basis::BT;
             λ = DEFAULT_LAMBDA,
             integrator_timestep = DEFAULT_INTEGRATOR_TIMESTEP,
             nloops::Int = DEFAULT_NLOOPS,
             picard_iterations::Int = DEFAULT_PICARD_ITERATIONS,
             normalize_columns::Bool = false,
-            γ = zero(λ)) where {BT <: AbstractBasis}
+            γ = zero(λ),
+            structure = CanonicalSymplectic()) where {BT <: AbstractBasis}
         (isfinite(λ) && λ ≥ 0) ||
             throw(ArgumentError("sparsity threshold λ must be finite and ≥ 0, got $λ"))
         (isfinite(integrator_timestep) && integrator_timestep > 0) ||
@@ -66,9 +76,11 @@ struct HamiltonianSINDy{T, BT <: AbstractBasis} <: SparsificationMethod
             throw(ArgumentError("nloops must be ≥ 0, got $nloops"))
         picard_iterations ≥ 0 ||
             throw(ArgumentError("picard_iterations must be ≥ 0, got $picard_iterations"))
+        s = _normalize_structure(structure)
         T = promote_type(typeof(λ), typeof(integrator_timestep), typeof(γ))
-        new{T, BT}(basis, convert(T, λ), convert(T, integrator_timestep), nloops,
-            picard_iterations, normalize_columns, convert(T, γ))
+        new{T, BT, typeof(s)}(
+            basis, convert(T, λ), convert(T, integrator_timestep), nloops,
+            picard_iterations, normalize_columns, convert(T, γ), s)
     end
 end
 
@@ -88,9 +100,9 @@ function GeometricBase.reference(::HamiltonianSINDy)
     "Modeling and Analysis, MSc thesis, TU München, 2023. mediaTUM 1747893"
 end
 
-# The identified model is J∇H for a scalar H, so it is symplectic and conserves H exactly,
-# whatever the fitted coefficients turn out to be. This is the whole point of the method.
-issymplectic(::HamiltonianSINDy) = true
+# Every skew-symmetric structure `B(z)ᵀ = -B(z)` conserves `H` identically; canonical
+# symplecticity holds specifically for `CanonicalSymplectic`.
+issymplectic(method::HamiltonianSINDy) = method.structure isa CanonicalSymplectic
 isenergypreserving(::HamiltonianSINDy) = true
 # The regression goes through an implicit-midpoint step, so it is not a direct solve.
 isexplicit(::HamiltonianSINDy) = false
@@ -101,9 +113,10 @@ isimplicit(::HamiltonianSINDy) = true
 
 The outcome of [`identify`](@ref) with [`HamiltonianSINDy`](@ref).
 
-Reach the coefficients with `parameters` and the compiled Hamiltonian and its symplectic
-gradient with `functions`. Convert to a `GeometricEquations.HODEProblem` to integrate the
-identified system with a symplectic integrator.
+Reach the coefficients with `parameters`, the compiled Hamiltonian and its vector field
+with `functions`, and the state dimension with [`statedimension`](@ref). Convert to a
+`GeometricEquations.HODEProblem` (canonical systems) or `GeometricEquations.ODEProblem`
+(canonical, noncanonical, and Poisson systems) to integrate the identified dynamics.
 """
 struct HamiltonianSINDyResult{DT, CT <: AbstractVector{DT}, FT, MT <: HamiltonianSINDy}
     method::MT
@@ -122,12 +135,21 @@ GeometricBase.functions(result::HamiltonianSINDyResult) = result.hamiltonian
 GeometricBase.datatype(::HamiltonianSINDyResult{DT}) where {DT} = DT
 method(result::HamiltonianSINDyResult) = result.method
 
+statedimension(result::HamiltonianSINDyResult) = statedimension(result.hamiltonian)
+
 """
     degreesoffreedom(result)
 
-The number of degrees of freedom `d`; the phase space has `2d` dimensions.
+The number of degrees of freedom `d` for a canonical Hamiltonian result (phase-space
+dimension `2d`). Raises an `ArgumentError` for noncanonical or Poisson structures; use
+[`statedimension`](@ref) instead.
 """
-degreesoffreedom(result::HamiltonianSINDyResult) = result.hamiltonian.d
+function degreesoffreedom(result::HamiltonianSINDyResult)
+    result.hamiltonian.structure isa CanonicalSymplectic || throw(ArgumentError(
+        "degreesoffreedom is only defined for canonical Hamiltonian systems " *
+        "(got $(typeof(result.hamiltonian.structure))); use statedimension(result) instead"))
+    return result.hamiltonian.d
+end
 
 """
     nterms(result)
@@ -137,9 +159,15 @@ The number of Hamiltonian basis terms retained after sparsification.
 nterms(result::HamiltonianSINDyResult) = count(!iszero, result.coefficients)
 
 function Base.show(io::IO, result::HamiltonianSINDyResult)
-    print(io, "Hamiltonian SINDy result: ", nterms(result), " of ",
-        length(result.coefficients), " coefficients retained, ",
-        degreesoffreedom(result), " degrees of freedom")
+    if result.hamiltonian.structure isa CanonicalSymplectic
+        print(io, "Hamiltonian SINDy result: ", nterms(result), " of ",
+            length(result.coefficients), " coefficients retained, ",
+            degreesoffreedom(result), " degrees of freedom")
+    else
+        print(io, "Hamiltonian SINDy result: ", nterms(result), " of ",
+            length(result.coefficients), " coefficients retained, state dimension ",
+            statedimension(result), " (", nameof(typeof(result.hamiltonian.structure)), ")")
+    end
 end
 
 function _states_eltype(xs)
@@ -177,11 +205,35 @@ function _concrete_numeric_float_type(T_raw)
         "cannot determine a concrete numeric element type from $T_raw"))
 end
 
+function _hamiltonian_functions_for_dim(method::HamiltonianSINDy, nd::Int)
+    s = method.structure
+    if s isa CanonicalSymplectic
+        iseven(nd) || throw(ArgumentError(
+            "a Hamiltonian system needs an even state dimension, got $nd"))
+        return hamiltonian_functions(method.basis, nd ÷ 2; structure = s)
+    end
+    return hamiltonian_functions(method.basis, nd; structure = s)
+end
+
+function _check_hfuns_dimension(
+        hfuns::HamiltonianFunctions, nd::Int, problem_name::AbstractString)
+    expected = statedimension(hfuns)
+    nd == expected && return nothing
+    if hfuns.structure isa CanonicalSymplectic
+        throw(DimensionMismatch(
+            "$problem_name has state dimension $nd, expected $expected for " *
+            "HamiltonianFunctions with $(hfuns.d) degrees of freedom"))
+    end
+    throw(DimensionMismatch(
+        "$problem_name has state dimension $nd, expected $expected for " *
+        "HamiltonianFunctions with state dimension $expected"))
+end
+
 # Assemble the coupled symplectic-gradient design matrix Θ_H ∈ T^{(nd * N) × nparam} whose k-th
 # column stacks `hfuns.ż(z_j, e_k)` across snapshots `j = 1:N`.
 function _hamiltonian_design_matrix(
         hfuns::HamiltonianFunctions, xs::AbstractVector{<:AbstractVector}, ::Type{T}) where {T}
-    nd = 2 * hfuns.d
+    nd = statedimension(hfuns)
     N = length(xs)
     nparam = hfuns.nparam
     Θ_H = Matrix{T}(undef, nd * N, nparam)
@@ -323,6 +375,8 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
     # The coefficient count comes from the compiled basis itself, so the solver searches
     # exactly the coefficients the vector field reads. A second, independent count of the same
     # quantity is what lets the two disagree.
+    nd = statedimension(problem)
+    _check_hfuns_dimension(hfuns, nd, "TrajectoryData")
     nparam = hfuns.nparam
     _validate_hamiltonian_constraints(constraints, nparam)
 
@@ -333,9 +387,10 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
     T = constraints isa LinearConstraints ?
         float(promote_type(T_base, eltype(constraints.C))) : T_base
     R = real(T)
-    nd = statedimension(problem)
     xs_T = [Vector{T}(x) for x in xs]
     ys_T = [Vector{T}(y) for y in ys]
+    _validate_structure_on_states(hfuns.structure, xs_T, nd)
+    _validate_structure_on_states(hfuns.structure, ys_T, nd)
     Δt = T(method.integrator_timestep)
     half_Δt = Δt / 2
     m = length(xs_T) * nd
@@ -435,8 +490,10 @@ end
 function identify(problem::TrajectoryData, method::HamiltonianSINDy;
         solver = NonlinearLeastSquaresSolver(), verbose = false, constraints = nothing)
     nd = statedimension(problem)
-    iseven(nd) ||
-        throw(ArgumentError("a Hamiltonian system needs an even state dimension, got $nd"))
+    if method.structure isa CanonicalSymplectic
+        iseven(nd) || throw(ArgumentError(
+            "a Hamiltonian system needs an even state dimension, got $nd"))
+    end
 
     # `sparsify` integrates at the method's step and never reads the data's.
     Δt = timestep(problem)
@@ -445,7 +502,7 @@ function identify(problem::TrajectoryData, method::HamiltonianSINDy;
                             "`integrator_timestep = $(method.integrator_timestep)` and never " *
                             "reads the step of the data"))
 
-    hfuns = hamiltonian_functions(method.basis, nd ÷ 2)
+    hfuns = _hamiltonian_functions_for_dim(method, nd)
     coeffs = sparsify(method, hfuns, problem, solver; verbose, constraints)
 
     HamiltonianSINDyResult(method, coeffs, hfuns)
@@ -456,15 +513,13 @@ end
              constraints = nothing)
 
 Sequentially thresholded linear regression of the Hamiltonian coefficients against measured
-derivatives `ż = J∇H(z; a)`, with optional column normalisation, STRidge ℓ² regularisation,
+derivatives `ż = B(z) ∇H(z; a)`, with optional column normalisation, STRidge ℓ² regularisation,
 and structural linear constraints.
 """
 function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
         problem::SINDyData, solver; constraints = nothing)
     nd = statedimension(problem)
-    nd == 2 * hfuns.d || throw(DimensionMismatch(
-        "SINDyData has state dimension $nd, expected $(2 * hfuns.d) for " *
-        "HamiltonianFunctions with $(hfuns.d) degrees of freedom"))
+    _check_hfuns_dimension(hfuns, nd, "SINDyData")
     _validate_hamiltonian_constraints(constraints, hfuns.nparam)
 
     T = _concrete_numeric_float_type(
@@ -475,6 +530,7 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
         throw(ArgumentError("state data x contains non-finite values"))
     all(isfinite, dX_mat) ||
         throw(ArgumentError("derivative data ẋ contains non-finite values"))
+    _validate_structure_on_states(hfuns.structure, eachcol(X_mat), nd)
 
     Θ_H = _hamiltonian_design_matrix(hfuns, eachcol(X_mat), T)
     all(isfinite, Θ_H) || throw(ArgumentError(
@@ -493,10 +549,7 @@ end
 function identify(problem::SINDyData, method::HamiltonianSINDy;
         solver::AbstractSolver = JuliaLeastSquare(), constraints = nothing)
     nd = statedimension(problem)
-    iseven(nd) ||
-        throw(ArgumentError("a Hamiltonian system needs an even state dimension, got $nd"))
-
-    hfuns = hamiltonian_functions(method.basis, nd ÷ 2)
+    hfuns = _hamiltonian_functions_for_dim(method, nd)
     coeffs = sparsify(method, hfuns, problem, solver; constraints)
 
     HamiltonianSINDyResult(method, coeffs, hfuns)
@@ -505,8 +558,8 @@ end
 """
     HamiltonianSINDyVectorField(result)
 
-The identified Hamiltonian vector field `J∇H`, callable as `vf(dz, z)` and in the
-`GeometricEquations` convention `vf(dz, t, z, params)`.
+The identified Hamiltonian or Poisson vector field `B(z) ∇H`, callable as `vf(dz, z)` and
+in the `GeometricEquations` convention `vf(dz, t, z, params)`.
 """
 struct HamiltonianSINDyVectorField{DT, CT, GHT} <: VectorField
     coefficients::CT

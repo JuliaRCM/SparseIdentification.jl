@@ -263,12 +263,10 @@ function identify(problem::WeakData, method::HamiltonianSINDy;
         test_basis = WeakTestBasis(),
         constraints = nothing)
     nd = statedimension(problem)
-    iseven(nd) ||
-        throw(ArgumentError("a Hamiltonian system needs an even state dimension, got $nd"))
     test_basis isa WeakTestBasis || throw(ArgumentError(
         "test_basis must be a WeakTestBasis, got $(typeof(test_basis))"))
 
-    hfuns = hamiltonian_functions(method.basis, nd ÷ 2)
+    hfuns = _hamiltonian_functions_for_dim(method, nd)
     _validate_hamiltonian_constraints(constraints, hfuns.nparam)
 
     T = _weak_work_type(problem)
@@ -276,6 +274,7 @@ function identify(problem::WeakData, method::HamiltonianSINDy;
     X_mat = _as_typed_matrix(problem.x, T)
     all(isfinite, X_mat) ||
         throw(ArgumentError("WeakData state data x contains non-finite values"))
+    _validate_structure_on_states(hfuns.structure, eachcol(X_mat), nd)
 
     starts, K, w_ψ, w_dψ = _weak_quadrature(test_basis, problem.t, R)
     Θ_H = _hamiltonian_design_matrix(hfuns, eachcol(X_mat), T)

@@ -84,6 +84,8 @@ export SINDy, SINDyResult, SINDyVectorField
 include("methods/sindy.jl")
 
 export HamiltonianSINDy, HamiltonianSINDyResult, HamiltonianSINDyVectorField
+export AbstractSymplecticStructure, CanonicalSymplectic, ConstantStructure,
+       PoissonStructure
 export HamiltonianFunctions, hamiltonian_functions, hamiltonian_basis
 export strip_constants, degreesoffreedom
 

@@ -1093,3 +1093,192 @@ end
     @test_throws r"^ArgumentError: need at least two stored states to form a WeakData problem$" WeakData(
         sol_1pt)
 end
+
+# ── Noncanonical and Poisson Weak HamiltonianSINDy ───────────────────────────────────────────
+
+@testset "Weak HamiltonianSINDy — noncanonical charged particle and 3D rigid body" begin
+    E0_64 = 0.5
+    B0_64 = 1.0
+    B1_64 = 0.5
+    B_const_64 = [0.0 0.0 1.0 0.0; 0.0 0.0 0.0 1.0; -1.0 0.0 0.0 B0_64;
+                  0.0 -1.0 -B0_64 0.0]
+
+    cp_rhs(z, B1; kx2 = 0.0) = begin
+        b3 = B0_64 + B1 * z[1]
+        [z[3], z[4], E0_64 + b3 * z[4], -kx2 * z[2] - b3 * z[3]]
+    end
+    cp_B_sym(z, B0, B1) = begin
+        b3 = B0 + B1 * z[1]
+        z0 = zero(b3)
+        o1 = one(b3)
+        [z0 z0 o1 z0; z0 z0 z0 o1; -o1 z0 z0 b3; z0 -o1 -b3 z0]
+    end
+    cp_B_num(z::AbstractVector{<:Real}, B0, B1) = begin
+        b3 = z[1] > -Inf ? (B0 + B1 * z[1]) : (B0 + B1 * z[1])
+        z0 = zero(b3)
+        o1 = one(b3)
+        [z0 z0 o1 z0; z0 z0 z0 o1; -o1 z0 z0 b3; z0 -o1 -b3 z0]
+    end
+
+    # Charged particle trajectories on uniform and non-uniform grids.
+    # For uniform B₃ = B₀ and H = (v₁² + v₂²)/2 - E₀ x₁, P₂ = v₂ + B₀ x₁ is conserved along a
+    # single trajectory so (P₂ - P₂(0))² has vanishing gradient on that trajectory; we test both
+    # gauge-fixed recovery of H itself and unconstrained recovery with x₂ confinement (kx2 = 0.8).
+    t_cp_u64 = collect(range(0.0, 12.0; length = 1201))
+    t_cp_nu64 = nonuniform_grid(12.0, 1201)
+    z0_cp64 = [0.3, -0.4, 1.1, 0.6]
+    X_cpu_unif64 = rk4_trajectory(z -> cp_rhs(z, 0.0), z0_cp64, t_cp_u64; nsub = 4)
+    X_cpnu_unif64 = rk4_trajectory(z -> cp_rhs(z, 0.0), z0_cp64, t_cp_nu64; nsub = 4)
+    X_cpu_conf64 = rk4_trajectory(
+        z -> cp_rhs(z, 0.0; kx2 = 0.8), z0_cp64, t_cp_u64; nsub = 4)
+    X_cpnu_conf64 = rk4_trajectory(
+        z -> cp_rhs(z, 0.0; kx2 = 0.8), z0_cp64, t_cp_nu64; nsub = 4)
+    X_cpu_grad64 = rk4_trajectory(z -> cp_rhs(z, B1_64), z0_cp64, t_cp_u64; nsub = 4)
+    X_cpnu_grad64 = rk4_trajectory(z -> cp_rhs(z, B1_64), z0_cp64, t_cp_nu64; nsub = 4)
+
+    # 3D free rigid body trajectories on uniform and non-uniform grids.
+    invI64 = (1.0, 0.5, 0.25)
+    rb_rhs(L) = begin
+        Ω1, Ω2, Ω3 = L[1] * invI64[1], L[2] * invI64[2], L[3] * invI64[3]
+        [L[2] * Ω3 - L[3] * Ω2, L[3] * Ω1 - L[1] * Ω3, L[1] * Ω2 - L[2] * Ω1]
+    end
+    rb_B(L) = begin
+        z0 = zero(L[1])
+        [z0 -L[3] L[2]; L[3] z0 -L[1]; -L[2] L[1] z0]
+    end
+    t_rb_u64 = collect(range(0.0, 14.0; length = 1401))
+    t_rb_nu64 = nonuniform_grid(14.0, 1401)
+    L0_64 = [1.2, 0.7, -0.5]
+    X_rbu64 = rk4_trajectory(rb_rhs, L0_64, t_rb_u64; nsub = 4)
+    X_rbnu64 = rk4_trajectory(rb_rhs, L0_64, t_rb_nu64; nsub = 4)
+
+    for T in (Float32, Float64)
+        E0, B0, B1 = T(E0_64), T(B0_64), T(B1_64)
+        a_cp_true = zeros(T, 14)
+        a_cp_true[1] = -E0
+        a_cp_true[12] = T(0.5)
+        a_cp_true[14] = T(0.5)
+        a_conf_true = copy(a_cp_true)
+        a_conf_true[9] = T(0.4)
+        atol_u = T === Float32 ? 1.0f-3 : 1e-5
+        atol_nu = T === Float32 ? 1.0f-2 : 5e-3
+
+        # (a) Charged particle with uniform magnetic field (ConstantStructure and bare matrix).
+        wd_cpu_u = WeakData(T.(t_cp_u64), T.(X_cpu_unif64))
+        wd_cpnu_u = WeakData(T.(t_cp_nu64), T.(X_cpnu_unif64))
+        for st in (ConstantStructure(T.(B_const_64)), T.(B_const_64))
+            res_u = identify(wd_cpu_u,
+                HamiltonianSINDy(λ = T(0.05), polyorder = 2; structure = st);
+                constraints = fixed(14, 14 => T(0.5)))
+            a_u = parameters(res_u)
+            @test eltype(a_u) === T
+            @test nterms(res_u) == 3
+            @test all(iszero, a_u[setdiff(1:14, [1, 12, 14])])
+            @test isapprox(a_u, a_cp_true; atol = atol_u)
+        end
+        res_nu = identify(wd_cpnu_u,
+            HamiltonianSINDy(λ = T(0.05), polyorder = 2;
+                structure = ConstantStructure(T.(B_const_64)));
+            constraints = fixed(14, 14 => T(0.5)))
+        @test eltype(parameters(res_nu)) === T
+        @test nterms(res_nu) == 3
+        @test isapprox(parameters(res_nu), a_cp_true; atol = atol_nu)
+
+        # Unconstrained uniform-B WeakData when x₂ confinement breaks conserved P₂.
+        wd_cpu_c = WeakData(T.(t_cp_u64), T.(X_cpu_conf64))
+        wd_cpnu_c = WeakData(T.(t_cp_nu64), T.(X_cpnu_conf64))
+        for st in (ConstantStructure(T.(B_const_64)), T.(B_const_64))
+            res_c = identify(wd_cpu_c,
+                HamiltonianSINDy(λ = T(0.05), polyorder = 2; structure = st))
+            a_c = parameters(res_c)
+            @test eltype(a_c) === T
+            @test nterms(res_c) == 4
+            @test all(iszero, a_c[setdiff(1:14, [1, 9, 12, 14])])
+            @test isapprox(a_c, a_conf_true; atol = atol_u)
+        end
+        res_cnu = identify(wd_cpnu_c,
+            HamiltonianSINDy(λ = T(0.05), polyorder = 2;
+                structure = ConstantStructure(T.(B_const_64))))
+        @test eltype(parameters(res_cnu)) === T
+        @test nterms(res_cnu) == 4
+        @test isapprox(parameters(res_cnu), a_conf_true; atol = atol_nu)
+
+        # (b) Charged particle with graded magnetic field (symbolic & numeric PoissonStructure).
+        wd_cpu_g = WeakData(T.(t_cp_u64), T.(X_cpu_grad64))
+        wd_cpnu_g = WeakData(T.(t_cp_nu64), T.(X_cpnu_grad64))
+        ps_sym = PoissonStructure(z -> cp_B_sym(z, B0, B1))
+        ps_num = PoissonStructure(z -> cp_B_num(z, B0, B1))
+        for ps in (ps_sym, ps_num)
+            res_g = identify(wd_cpu_g,
+                HamiltonianSINDy(λ = T(0.05), polyorder = 2; structure = ps))
+            a_g = parameters(res_g)
+            @test eltype(a_g) === T
+            @test nterms(res_g) == 3
+            @test all(iszero, a_g[setdiff(1:14, [1, 12, 14])])
+            @test isapprox(a_g, a_cp_true; atol = atol_u)
+        end
+        res_gnu = identify(wd_cpnu_g,
+            HamiltonianSINDy(λ = T(0.05), polyorder = 2; structure = ps_sym))
+        @test eltype(parameters(res_gnu)) === T
+        @test nterms(res_gnu) == 3
+        @test isapprox(parameters(res_gnu), a_cp_true; atol = atol_nu)
+
+        # Must-fail canonical control on WeakData charged particle.
+        res_can_w = identify(wd_cpu_g, HamiltonianSINDy(λ = T(0.05), polyorder = 2))
+        vf_can_w = HamiltonianSINDyVectorField(res_can_w)
+        X_g_T = T.(X_cpu_grad64)
+        pred_w = reduce(hcat, [vf_can_w(zeros(T, 4), X_g_T[:, j])
+                               for j in 1:10:size(X_g_T, 2)])
+        true_w = reduce(hcat, [T.(cp_rhs(X_cpu_grad64[:, j], B1_64))
+                               for j in 1:10:size(X_g_T, 2)])
+        @test norm(pred_w .- true_w) / norm(true_w) > T(0.1)
+
+        # (c) 3D free rigid body on WeakData (uniform & non-uniform, unconstrained & gauge-fixed).
+        a_rb_true = T[0.5, 0.0, 0.0, 0.25, 0.0, 0.125]
+        wd_rbu = WeakData(T.(t_rb_u64), T.(X_rbu64))
+        wd_rbnu = WeakData(T.(t_rb_nu64), T.(X_rbnu64))
+        ps_rb = PoissonStructure(rb_B)
+
+        res_rb_unc = identify(wd_rbu,
+            HamiltonianSINDy(PolynomialBasis(2); λ = T(0.05), structure = ps_rb))
+        a_rbu = parameters(res_rb_unc)
+        @test eltype(a_rbu) === T
+        @test statedimension(res_rb_unc) == 3
+        @test all(iszero, a_rbu[[2, 3, 5]])
+        @test isapprox(a_rbu[1] - a_rbu[6], T(0.375); atol = atol_u)
+        @test isapprox(a_rbu[4] - a_rbu[6], T(0.125); atol = atol_u)
+
+        res_rb_fix = identify(wd_rbu,
+            HamiltonianSINDy(PolynomialBasis(2); λ = T(0.05), structure = ps_rb);
+            constraints = fixed(6, 6 => T(0.125)))
+        a_rbf = parameters(res_rb_fix)
+        @test eltype(a_rbf) === T
+        @test nterms(res_rb_fix) == 3
+        @test isapprox(a_rbf, a_rb_true; atol = atol_u)
+
+        res_rb_nu = identify(wd_rbnu,
+            HamiltonianSINDy(PolynomialBasis(2); λ = T(0.05), structure = ps_rb);
+            constraints = fixed(6, 6 => T(0.125)))
+        @test eltype(parameters(res_rb_nu)) === T
+        @test nterms(res_rb_nu) == 3
+        @test isapprox(parameters(res_rb_nu), a_rb_true; atol = atol_nu)
+
+        # Non-concrete Matrix{Real} WeakData with PoissonStructure.
+        res_rb_real = identify(
+            WeakData(Vector{Real}(T.(t_rb_u64)), Matrix{Real}(T.(X_rbu64))),
+            HamiltonianSINDy(PolynomialBasis(2); λ = T(0.05), structure = ps_rb);
+            constraints = fixed(6, 6 => T(0.125)))
+        @test eltype(parameters(res_rb_real)) === T
+        @test isapprox(parameters(res_rb_real), a_rb_true; atol = atol_u)
+    end
+
+    # Runtime error handling on WeakData: non-skew PoissonStructure and mismatched ConstantStructure.
+    wd_err = WeakData(collect(range(0.0, 1.0; length = 10)), randn(MersenneTwister(5301), 2, 10))
+    @test_throws r"^ArgumentError: PoissonStructure B\(z\) at snapshot 1 must be skew-symmetric" identify(
+        wd_err, HamiltonianSINDy(polyorder = 2; structure = PoissonStructure(z -> [0.0 1.0;
+                                                                                   1.0 0.0])))
+    @test_throws r"^DimensionMismatch: state dimension 2 does not match ConstantStructure matrix size \(3, 3\)$" identify(
+        wd_err,
+        HamiltonianSINDy(polyorder = 2;
+            structure = ConstantStructure([0.0 1.0 0.0; -1.0 0.0 0.0; 0.0 0.0 0.0])))
+end

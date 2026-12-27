@@ -33,14 +33,44 @@ function GeometricEquations.ODEProblem(result::SINDyResult, timespan, timestep, 
         SINDyVectorField(result), timespan, timestep, ics...; kwargs...)
 end
 
+function _hamiltonian_invariant(funs::HamiltonianFunctions)
+    if funs.structure isa CanonicalSymplectic
+        d = funs.d
+        H_canon = funs.H
+        return (t, z, params) -> H_canon(t, view(z, 1:d), view(z, (d + 1):(2d)), params)
+    end
+    return funs.H
+end
+
+"""
+    ODEProblem(result::HamiltonianSINDyResult, timespan, timestep, ics...;
+               parameters = (a = result.coefficients,), invariants = ..., kwargs...)
+
+The identified Hamiltonian or Poisson system as a `GeometricEquations.ODEProblem`, using
+[`HamiltonianSINDyVectorField`](@ref) and attaching the identified Hamiltonian `H(t, z, params)`
+as an invariant.
+
+Supports canonical, constant noncanonical, and state-dependent Poisson results, including
+odd-dimensional phase spaces.
+"""
+function GeometricEquations.ODEProblem(result::HamiltonianSINDyResult, timespan, timestep,
+        ics...; parameters = (a = result.coefficients,),
+        invariants = (H = _hamiltonian_invariant(result.hamiltonian),),
+        kwargs...)
+    GeometricEquations.ODEProblem(
+        HamiltonianSINDyVectorField(result), timespan, timestep, ics...;
+        parameters = parameters, invariants = invariants, kwargs...)
+end
+
 """
     HODEProblem(result::HamiltonianSINDyResult, timespan, timestep, q₀, p₀; kwargs...)
 
-The identified Hamiltonian system as a `GeometricEquations.HODEProblem`, ready for `integrate`
-with a symplectic integrator.
+The identified canonical Hamiltonian system as a `GeometricEquations.HODEProblem`, ready for
+`integrate` with a symplectic integrator.
 
 The problem carries the identified Hamiltonian, so the energy behaviour of the integrated solution
-can be checked directly with `GeometricSolutions.compute_invariant_error`.
+can be checked directly with `GeometricSolutions.compute_invariant_error`. Noncanonical and
+Poisson results raise an `ArgumentError`; use `ODEProblem(result, ...)` instead.
 
 # Examples
 
@@ -56,6 +86,9 @@ sol = integrate(prob, ImplicitMidpoint())
 function GeometricEquations.HODEProblem(result::HamiltonianSINDyResult, timespan, timestep,
         ics...; parameters = (a = result.coefficients,), kwargs...)
     funs = result.hamiltonian
+    funs.structure isa CanonicalSymplectic || throw(ArgumentError(
+        "HODEProblem requires a canonical HamiltonianSINDyResult " *
+        "(got $(typeof(funs.structure))); use ODEProblem(result, ...) instead"))
     GeometricEquations.HODEProblem(funs.v, funs.f, funs.H, timespan, timestep, ics...;
         parameters = parameters, kwargs...)
 end
