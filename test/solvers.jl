@@ -1145,6 +1145,52 @@ end
         @test_throws r"^ArgumentError: offset arrays are not supported" solve(A, Y_off, s)
         @test_throws r"^ArgumentError: offset arrays are not supported" solve(A_off, Y_off, s)
     end
+
+    prob_off = LeastSquaresProblem((r, x, _) -> (r .= x; r), 3)
+    @test_throws r"^ArgumentError: offset arrays are not supported" solve(
+        prob_off, ZeroBasedArray(zeros(3)), NonlinearLeastSquaresSolver())
+end
+
+@testset "NonlinearLeastSquaresSolver skips lossy power-of-two scaling" begin
+    # Extreme dynamic-range RHS and matrix inputs where power-of-two scaling would erase
+    # nonzero entries are left unscaled instead of silently zeroing small components.
+    a64 = ldexp(1.0, -600)
+    b_lossy = [a64, ldexp(1.0, 500)]
+    @test SparseIdentification._safe_scale_exponent(b_lossy) == (0, false)
+
+    A_lossy = [ldexp(1.0, 500) 0.0; 0.0 a64]
+    @test SparseIdentification._safe_scale_exponent(A_lossy) == (0, false)
+    A_unsc, eA_unsc, scaled_A = SparseIdentification._scale_nls_matrix(A_lossy, nothing)
+    @test A_unsc === A_lossy
+    @test eA_unsc == 0
+    @test !scaled_A
+
+    # Complex dynamic-range loss is also detected.
+    @test SparseIdentification._safe_scale_exponent(
+        ComplexF64[Complex(a64, ldexp(1.0, 500))]) == (0, false)
+
+    # Subnormal-erasing positive shift on an O(1) matrix skips scaling and solves accurately.
+    A_sub = [2.0 0.0; 0.0 nextfloat(0.0)]
+    b_sub = [2.0, 0.0]
+    @test SparseIdentification._safe_scale_exponent(A_sub) == (0, false)
+    x_sub = solve(A_sub, b_sub, NonlinearLeastSquaresSolver())
+    @test isapprox(x_sub, [1.0, 0.0]; atol = 1e-12, rtol = 1e-12)
+
+    # Lossless extreme scales (all entries within normal exponent span) still scale cleanly.
+    @test SparseIdentification._safe_scale_exponent([ldexp(1.0, -600), ldexp(1.0, -590)]) ==
+          (-590, true)
+    @test SparseIdentification._safe_scale_exponent([ldexp(1.0, 500), ldexp(1.0, 490)]) ==
+          (500, true)
+
+    # Float32 extreme-span diagonal system does not silently drop the small diagonal entry
+    # and report convergence to a corrupted solution (vector and matrix RHS).
+    A_f32_lossy = Float32[ldexp(1.0f0, 120) 0.0f0; 0.0f0 ldexp(1.0f0, -30)]
+    b_f32_lossy = Float32[ldexp(1.0f0, 120), ldexp(1.0f0, -30)]
+    B_f32_lossy = hcat(b_f32_lossy, b_f32_lossy)
+    @test_throws r"^NonlinearLeastSquaresSolver did not converge:" solve(
+        A_f32_lossy, b_f32_lossy, NonlinearLeastSquaresSolver())
+    @test_throws r"^NonlinearLeastSquaresSolver did not converge:" solve(
+        A_f32_lossy, B_f32_lossy, NonlinearLeastSquaresSolver())
 end
 
 @testset "LinearConstraints, fixed, exclude, and vcat" begin
@@ -1487,4 +1533,53 @@ end
         a_zero_col = SparseIdentification._map_constrained_to_phys(T[one(T)], cp_zero_col, R)
         @test a_zero_col == zeros(T, 2)
     end
+
+    # Row-local consistency checks: a large-magnitude row must not mask a contradiction in
+    # smaller-magnitude rows (both decoupled and coupled), while consistent controls pass.
+    @test_throws r"^ArgumentError: .*inconsistent" SparseIdentification._nullspace_parametrization(
+        Float64[1 0; 0 1; 0 1], Float64[1e16, 1.0, 2.0])
+    a_cons_dec, _ = SparseIdentification._nullspace_parametrization(
+        Float64[1 0; 0 1; 0 1], Float64[1e16, 1.0, 1.0])
+    @test a_cons_dec == Float64[1e16, 1.0]
+
+    @test_throws r"^ArgumentError: .*inconsistent" SparseIdentification._nullspace_parametrization(
+        Float64[1 1; 0 1; 0 1], Float64[1e16, 1.0, 2.0])
+    a_cons_cpl, _ = SparseIdentification._nullspace_parametrization(
+        Float64[1 1; 0 1; 0 1], Float64[1e16, 1.0, 1.0])
+    @test isapprox(a_cons_cpl[1], 1e16; rtol = 64 * eps(Float64))
+    @test isapprox(a_cons_cpl[2], 1.0; rtol = 64 * eps(Float64))
+
+    a_cons_zero, _ = SparseIdentification._nullspace_parametrization(
+        Float64[1 0; 1 1; 0 1], Float64[1.0, 1.0, 0.0])
+    @test isapprox(a_cons_zero, Float64[1.0, 0.0]; atol = 64 * eps(Float64))
+
+    # Extreme RHS exponent spans across decoupled constraints preserve small entries exactly.
+    c_span = fixed(2, 1 => 2.0^600, 2 => 2.0^-600)
+    a_span, Z_span = SparseIdentification._nullspace_parametrization(c_span.C, c_span.d)
+    @test size(Z_span) == (2, 0)
+    @test a_span == Float64[2.0 ^ 600, 2.0 ^ -600]
+
+    # Multi-scale coupled constraints in `_constrained_parametrization`:
+    # (a) two large-scale coordinates coupled to a unit-scale coordinate keep ã_p_perp accurate;
+    # (b) 9-row chain with 9 equal-scale 1e308 columns avoids spurious D * a_p overflow.
+    for (T, s_hi) in ((Float32, 1.0f9), (Float64, 1.0e20))
+        R = real(T)
+        C_c2 = T[1 -1 0; 0 1 -1]
+        d_c2 = T[0, -1]
+        s_c2 = R[s_hi, s_hi, one(R)]
+        cp_c2 = SparseIdentification._constrained_parametrization(C_c2, d_c2, s_c2)
+        ã_true = T[0, 0, 1] .- cp_c2.Q_B * (cp_c2.Q_B' * T[0, 0, 1])
+        @test isapprox(cp_c2.ã_p_perp, ã_true; atol = 64 * eps(R))
+    end
+    C_chain = zeros(Float64, 9, 10)
+    for i in 1:9
+        C_chain[i, i] = 1.0
+        C_chain[i, i + 1] = -1.0
+    end
+    d_chain = zeros(Float64, 9)
+    d_chain[9] = -100.0
+    s_chain = [fill(1e308, 9); 1.0]
+    cp_chain = SparseIdentification._constrained_parametrization(C_chain, d_chain, s_chain)
+    @test all(isfinite, cp_chain.ã_p_perp)
+    @test isapprox(cp_chain.a_p, [zeros(9); 100.0]; atol = 64 * eps(Float64))
 end

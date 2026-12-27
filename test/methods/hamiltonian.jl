@@ -4,7 +4,7 @@ using GeometricIntegrators: ImplicitMidpoint, integrate
 using GeometricSolvers: GeometricSolvers, Anderson, Broyden, CholeskyFactorization,
                         Fallback, GMRES, GaussNewton, KroneckerFactorization,
                         LDLTFactorization, LUFactorization, LeastSquaresProblem,
-                        LeftPreconditioned, Newton, Picard, QRFactorization,
+                        LeftPreconditioned, Newton, Options, Picard, QRFactorization,
                         SVDFactorization, TF32, UMFPACKFactorization, init
 using LinearAlgebra
 using Random
@@ -286,8 +286,8 @@ end
     end
 end
 
-mutable struct RecordingNLSSolver <: AbstractSolver
-    inner::NonlinearLeastSquaresSolver
+struct RecordingNLSSolver{ST <: NonlinearLeastSquaresSolver} <: AbstractSolver
+    inner::ST
     output_lengths::Vector{Int}
     param_lengths::Vector{Int}
 end
@@ -588,6 +588,7 @@ end
         J_nc = _fd_jacobian(flow_res!, a_nc, m)
         kkt_nc = (J_nc ./ transpose(s_cols))' * r_star .+ γ_exact .* (s_cols .* a_nc)
         @test norm(kkt_nc) ≤ kkt_tol * (one(T) + norm(γ_exact .* (s_cols .* a_nc)))
+        @test !isapprox(zeros(T, hfuns.nparam), a_nc; atol = T(1e-4))
 
         a_nc_dup = parameters(identify(data_dup,
             HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
@@ -785,7 +786,7 @@ end
         # must reject `Inf` instead of passing `Inf ≤ tol * Inf` and silently returning `a_p`.
         y_mid_inf = copy(y_mid)
         y_mid_inf[1] = T[T(Inf), y_mid[1][2]]
-        @test_throws r"NonlinearLeastSquaresSolver did not converge: code = NONFINITE" identify(
+        @test_throws r"^NonlinearLeastSquaresSolver did not converge: code = NONFINITE" identify(
             TrajectoryData(x_sc, y_mid_inf, Δt),
             HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
                 normalize_columns = true, γ = T(1e-7));
@@ -848,7 +849,7 @@ end
             data, method; constraints = :bad)
         y_inf = copy(y)
         y_inf[1] = T[T(Inf), T(0.5)]
-        @test_throws r"NonlinearLeastSquaresSolver did not converge: code = NONFINITE" identify(
+        @test_throws r"^NonlinearLeastSquaresSolver did not converge: code = NONFINITE" identify(
             TrajectoryData(x, y_inf, Δt), method; constraints = fixed(5, 5 => T(0.5)))
         x_inf = copy(x)
         x_inf[1] = T[T(Inf), T(0.5)]
@@ -870,6 +871,45 @@ end
     @test eltype(a_sub) === Float32
     @test all(isfinite, a_sub)
     @test isapprox(a_sub[3], 1.0f0; rtol = 64 * eps(Float32))
+
+    # Multi-scale coupled constraints in HamiltonianSINDy: C couples two large-scale quadratic
+    # terms to a smaller-scale linear term without injecting O(s * eps) error into ã_p_perp.
+    for (T, scale_q) in ((Float32, 1.0f9), (Float64, 1.0e14))
+        Δt_ms = scale_q
+        rng_ms = MersenneTwister(4011)
+        x_ms = [T.(scale_q .* randn(rng_ms, 2)) for _ in 1:25]
+        # Exact implicit midpoint step for H = (1 + 1/s) q + (1/s) q² + (1/s) p² at Δt = s:
+        # (q₁ - q₀)/s = (p₀ + p₁)/s and (p₁ - p₀)/s = -(1 + 1/s) - (q₀ + q₁)/s.
+        y_ms = [T[x₀[2] - (scale_q + one(T)) / T(2), -x₀[1] - (scale_q + one(T)) / T(2)]
+                for x₀ in x_ms]
+        C_ms = T[0 0 1 0 -1; -1 0 0 0 1]
+        d_ms = T[zero(T), -one(T)]
+        a_ms = parameters(identify(TrajectoryData(x_ms, y_ms, Δt_ms),
+            HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt_ms, polyorder = 2,
+                nloops = 0, normalize_columns = true);
+            constraints = LinearConstraints(C_ms, d_ms),
+            solver = NonlinearLeastSquaresSolver(;
+                options = Options(T; f_reltol = zero(T), f_abstol = zero(T),
+                x_abstol = zero(T)))))
+        @test eltype(a_ms) === T
+        @test isapprox(a_ms[1], one(T) + inv(scale_q); rtol = 64 * eps(T))
+        @test isapprox(a_ms[3], inv(scale_q); rtol = 64 * eps(T))
+        @test isapprox(a_ms[5], inv(scale_q); rtol = 64 * eps(T))
+    end
+
+    # Translated Float32 trajectory whose nonzero displacement sits below 8 * eps(Float32) * |x₀|
+    # must still invoke the nonlinear solver and recover H = 0.5 p rather than returning zero.
+    d_trans_big = TrajectoryData(
+        [Float32[1_000_000.0f0, 0.0f0]], [Float32[1_000_000.5f0, 0.0f0]], 1.0f0)
+    d_trans_zero = TrajectoryData(
+        [Float32[0.0f0, 0.0f0]], [Float32[0.5f0, 0.0f0]], 1.0f0)
+    m_trans = HamiltonianSINDy(; polyorder = 1, λ = 0.05f0, integrator_timestep = 1.0f0)
+    a_trans_big = parameters(identify(d_trans_big, m_trans; constraints = exclude(2, 1)))
+    a_trans_zero = parameters(identify(d_trans_zero, m_trans; constraints = exclude(2, 1)))
+    @test eltype(a_trans_big) === Float32
+    @test a_trans_big[1] === 0.0f0
+    @test isapprox(a_trans_big[2], 0.5f0; rtol = 1.0f-4)
+    @test isapprox(a_trans_big, a_trans_zero; rtol = 1.0f-4)
 end
 
 @testset "Linear vector-field HamiltonianSINDy (SINDyData)" begin

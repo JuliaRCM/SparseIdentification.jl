@@ -122,8 +122,11 @@ spaces).
 When `normalize_columns = true`, coefficients are scaled by the norms of the design
 columns (`[B(z₁)∇φₖ(z₁); …; B(zₙ)∇φₖ(zₙ)]`, scaled by `1 / √N` on [`TrajectoryData`](@ref),
 or their weak-form integrals) during regression and thresholding, then un-rescaled back to
-physical coordinates. When `γ > 0`, each pass adds an ℓ² ridge penalty `γ ‖a‖₂²` via stacked
-`√γ` augmentation.
+physical coordinates. When `γ > 0`, each pass adds an ℓ² ridge penalty via stacked `√γ`
+augmentation: `γ ‖a‖₂²` without normalisation or constraints, `γ ‖diag(s) a‖₂²` when
+`normalize_columns = true` (where `s` holds the column norms, with `1` for zero columns),
+and `γ ‖y‖₂²` on the free coordinates `y` of the constrained nullspace parametrisation when
+`constraints` are supplied.
 
 Apply it to [`SINDyData`](@ref) (linear vector-field matching against measured derivatives,
 defaulting to [`JuliaLeastSquare`](@ref) and ignoring `integrator_timestep`),
@@ -715,22 +718,38 @@ function _solve_hamiltonian_pass(
         return r
     end
 
-    # When `y = 0` already matches every snapshot coordinate to its own floating-point
-    # cancellation floor, `y = 0` is already optimal (its ridge tail `sγ * y0` is identically zero);
-    # invoking a relative-tolerance nonlinear solver from a round-off-floor residual would stall.
-    if out_len ≥ n_free
-        r0 = Vector{T}(undef, out_len)
-        y0 = zeros(T, n_free)
-        constrained_residual!(r0, y0, nothing)
-        if _residual_at_roundoff_floor(r0, xs_T, ys_T)
-            a = zeros(T, nparam)
-            a[active] .= _map_constrained_to_phys(y0, cp, R)
-            return a
-        end
+    # Bypass optimisation only when `y = 0` achieves an exact zero residual (its ridge tail
+    # `sγ * y0` is also identically zero, so `y = 0` is globally optimal). Any nonzero residual
+    # runs the nonlinear solver; if `NonlinearLeastSquaresSolver` stalls after reaching the
+    # per-coordinate floating-point cancellation floor without worsening `‖r‖`, accept `y_sol`.
+    y0 = zeros(T, n_free)
+    r0 = out_len ≥ n_free ? constrained_residual!(Vector{T}(undef, out_len), y0, nothing) :
+         nothing
+    if r0 !== nothing && all(iszero, r0)
+        a = zeros(T, nparam)
+        a[active] .= _map_constrained_to_phys(y0, cp, R)
+        return a
     end
 
-    y_sol = solve(
-        LeastSquaresProblem(constrained_residual!, out_len), zeros(T, n_free), solver)
+    prob = LeastSquaresProblem(constrained_residual!, out_len)
+    y_sol = if solver isa NonlinearLeastSquaresSolver
+        x_sol, status = solve(prob, y0, solver.method, nothing; options = solver.options)
+        if solver.check_convergence && status.code != SUCCESS
+            accepted_floor = false
+            if status.code == STALLED && r0 !== nothing && all(isfinite, x_sol)
+                r_sol = constrained_residual!(Vector{T}(undef, out_len), x_sol, nothing)
+                accepted_floor = _residual_at_roundoff_floor(r_sol, xs_T, ys_T) &&
+                                 LinearAlgebra.norm(r_sol) ≤ LinearAlgebra.norm(r0)
+            end
+            accepted_floor ||
+                error("NonlinearLeastSquaresSolver did not converge: " *
+                      "code = $(status.code), iterations = $(status.iterations), " *
+                      "fnorm = $(status.fnorm)")
+        end
+        x_sol
+    else
+        solve(prob, y0, solver)
+    end
     a = zeros(T, nparam)
     a[active] .= _map_constrained_to_phys(y_sol, cp, R)
     return a

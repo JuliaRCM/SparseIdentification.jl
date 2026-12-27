@@ -84,13 +84,17 @@ end
 """
     WeakData(problem::ReducedComplexityModeling.TrainingData)
 
-Extract `(t, x)` from a single-trajectory `ReducedComplexityModeling.TrainingData` (`d×N` or
-`d×1×N`) for weak-form identification.
+Extract `(t, x)` from a single-trajectory `ReducedComplexityModeling.TrainingData{<:Any, StateData}`
+(`d×N` or `d×1×N`) for weak-form identification.
 
-Multi-member `3D` arrays (`d×M×N` with `M ≠ 1`) and arrays of any other rank raise an
-`ArgumentError`.
+Non-`StateData` kinds (such as `VectorFieldData`), multi-member `3D` arrays (`d×M×N` with
+`M ≠ 1`), and arrays of any other rank raise an `ArgumentError`.
+
+Like [`TrajectoryData`](@ref), `WeakData` does not preserve the `TrainingData` space or system
+tags: [`SINDy`](@ref) accepts any `StateData`, whereas [`HamiltonianSINDy`](@ref) treats the
+extracted states as canonical `(q, p)`, `q` first.
 """
-function WeakData(problem::RCM.TrainingData)
+function WeakData(problem::RCM.TrainingData{<:Any, StateData})
     data = problem.data
     Base.require_one_based_indexing(data)
     x = if data isa AbstractMatrix
@@ -106,4 +110,9 @@ function WeakData(problem::RCM.TrainingData)
             "got ndims = $(ndims(data))"))
     end
     WeakData(problem.time, x)
+end
+
+function WeakData(::RCM.TrainingData{ST, DT, SY}) where {ST, DT, SY}
+    throw(ArgumentError(
+        "WeakData(TrainingData) requires StateData, got TrainingData{$ST, $DT, $SY}"))
 end
