@@ -1,6 +1,6 @@
 - **Raise the minimum Julia version to 1.13 and replace `SimpleSolvers` and
   `GeometricOptimizers` with `CommonSolve` and `GeometricSolvers`.** `SparseIdentification` now
-  requires Julia 1.13, depends on `CommonSolve` (`>= 0.2`) and `GeometricSolvers` (`>= 0.1.10`),
+  requires Julia 1.13, depends on `CommonSolve` (`>= 0.2.9`) and `GeometricSolvers` (`>= 0.1.10`),
   extends and re-exports `CommonSolve.solve` instead of `SimpleSolvers.solve`, and drops
   `SimpleSolvers` and `GeometricOptimizers` from `[deps]`.
 

@@ -204,59 +204,65 @@ end
     # H(q, p) = 0.5 q² + 0.5 p² + 0.08 q has a nonzero linear term below λ = 0.15 that correlates
     # with q² on shifted states q ≈ 1.5. After thresholding drops q, refitting on {q², p²} must
     # write back updated coefficients that strictly reduce the flow-map residual.
-    Δt = 0.01
+    x64 = [[1.5 + 0.4 * randn(), randn()] for _ in 1:60]
     picard = 4
-    function shifted_midpoint(z)
-        f(u) = [u[2], -u[1] - 0.08]
-        z̃ = z .+ Δt .* f(z)
-        for _ in 1:picard
-            z̃ = z .+ Δt .* f((z .+ z̃) ./ 2)
-        end
-        return z̃
-    end
 
-    x = [[1.5 + 0.4 * randn(), randn()] for _ in 1:60]
-    y = [shifted_midpoint(xⱼ) for xⱼ in x]
-    data = TrajectoryData(x, y, Δt)
-
-    res0 = identify(data,
-        HamiltonianSINDy(
-            λ = 0.15, integrator_timestep = Δt, polyorder = 2, nloops = 0,
-            picard_iterations = picard))
-    res1 = identify(data,
-        HamiltonianSINDy(
-            λ = 0.15, integrator_timestep = Δt, polyorder = 2, nloops = 1,
-            picard_iterations = picard))
-    a0 = parameters(res0)
-    a1 = parameters(res1)
-
-    @test a0[1]≈0.08 atol=1e-4
-    @test a0[3]≈0.5 atol=1e-4
-    @test a1[1] == 0.0
-    @test a1[3] > 0.51
-    @test abs(a1[3] - a0[3]) > 0.01
-    @test nterms(res1) == 2
-
-    # Compute the flow-map squared residual for a given coefficient vector.
-    fθ = functions(res1).ż
-    function flow_residual_sq(a)
-        total = 0.0
-        f = zeros(2)
-        for (x₀, x₁) in zip(x, y)
-            fθ(f, x₀, a)
-            x̃ = x₀ .+ Δt .* f
+    for T in (Float32, Float64)
+        Δt = T(0.01)
+        function shifted_midpoint(z)
+            f(u) = T[u[2], -u[1] - T(0.08)]
+            z̃ = z .+ Δt .* f(z)
             for _ in 1:picard
-                fθ(f, (x₀ .+ x̃) ./ 2, a)
-                x̃ = x₀ .+ Δt .* f
+                z̃ = z .+ Δt .* f((z .+ z̃) ./ T(2))
             end
-            total += sum(abs2, x̃ .- x₁)
+            return z̃
         end
-        return total
-    end
 
-    a_thresh_only = copy(a0)
-    a_thresh_only[abs.(a_thresh_only) .< 0.15] .= 0.0
-    @test flow_residual_sq(a1) < 0.5 * flow_residual_sq(a_thresh_only)
+        x = [T.(xⱼ) for xⱼ in x64]
+        y = [shifted_midpoint(xⱼ) for xⱼ in x]
+        data = TrajectoryData(x, y, Δt)
+
+        res0 = identify(data,
+            HamiltonianSINDy(
+                λ = T(0.15), integrator_timestep = Δt, polyorder = 2, nloops = 0,
+                picard_iterations = picard))
+        res1 = identify(data,
+            HamiltonianSINDy(
+                λ = T(0.15), integrator_timestep = Δt, polyorder = 2, nloops = 1,
+                picard_iterations = picard))
+        a0 = parameters(res0)
+        a1 = parameters(res1)
+
+        @test eltype(a0) === T
+        @test eltype(a1) === T
+        @test a0[1]≈T(0.08) atol=T(1e-4)
+        @test a0[3]≈T(0.5) atol=T(1e-4)
+        @test a1[1] == zero(T)
+        @test a1[3] > T(0.51)
+        @test abs(a1[3] - a0[3]) > T(0.01)
+        @test nterms(res1) == 2
+
+        # Compute the flow-map squared residual for a given coefficient vector.
+        fθ = functions(res1).ż
+        function flow_residual_sq(a)
+            total = zero(T)
+            f = zeros(T, 2)
+            for (x₀, x₁) in zip(x, y)
+                fθ(f, x₀, a)
+                x̃ = x₀ .+ Δt .* f
+                for _ in 1:picard
+                    fθ(f, (x₀ .+ x̃) ./ T(2), a)
+                    x̃ = x₀ .+ Δt .* f
+                end
+                total += sum(abs2, x̃ .- x₁)
+            end
+            return total
+        end
+
+        a_thresh_only = copy(a0)
+        a_thresh_only[abs.(a_thresh_only) .< T(0.15)] .= zero(T)
+        @test flow_residual_sq(a1) < T(0.5) * flow_residual_sq(a_thresh_only)
+    end
 end
 
 mutable struct RecordingNLSSolver <: AbstractSolver

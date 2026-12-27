@@ -43,11 +43,8 @@ function _promoted_solve_float_type(Θ::AbstractMatrix, ẋ::AbstractVecOrMat)
         "cannot determine a concrete numeric element type from $(eltype(Θ)) and $(eltype(ẋ))"))
 end
 
-function _is_valid_lls_method(::QRFactorization{TF}) where {TF}
-    TF === Nothing || TF <: AbstractFloat
-end
-function _is_valid_lls_method(::SVDFactorization{TF}) where {TF}
-    TF === Nothing || TF <: AbstractFloat
+function _is_valid_lls_method(::Union{QRFactorization{TF}, SVDFactorization{TF}}) where {TF}
+    TF === Nothing || (isconcretetype(TF) && TF <: AbstractFloat)
 end
 _is_valid_lls_method(_) = false
 
@@ -72,6 +69,7 @@ struct LinearLeastSquaresSolver{LT} <: AbstractSolver
 end
 
 function solve(Θ::AbstractMatrix, ẋ::AbstractVector, solver::LinearLeastSquaresSolver)
+    Base.require_one_based_indexing(Θ, ẋ)
     m, n = size(Θ)
     length(ẋ) == m || throw(DimensionMismatch(
         "Θ has $m rows, but right-hand side has $(length(ẋ)) entries"))
@@ -85,6 +83,7 @@ function solve(Θ::AbstractMatrix, ẋ::AbstractVector, solver::LinearLeastSquar
 end
 
 function solve(Θ::AbstractMatrix, ẋ::AbstractMatrix, solver::LinearLeastSquaresSolver)
+    Base.require_one_based_indexing(Θ, ẋ)
     m, n = size(Θ)
     m_rhs, k = size(ẋ)
     m == m_rhs || throw(DimensionMismatch(
@@ -95,12 +94,12 @@ function solve(Θ::AbstractMatrix, ẋ::AbstractMatrix, solver::LinearLeastSquar
     ls = init(LinearProblem(A), solver.linsolve)
     X = Matrix{T}(undef, n, k)
     b = Vector{T}(undef, m)
-    @inbounds for (col_idx, j) in enumerate(axes(ẋ, 2))
-        for (row_idx, i) in enumerate(axes(ẋ, 1))
-            b[row_idx] = T(ẋ[i, j])
+    @inbounds for j in 1:k
+        for i in 1:m
+            b[i] = T(ẋ[i, j])
         end
         x, _ = solve!(ls, b)
-        X[:, col_idx] .= x
+        X[:, j] .= x
     end
     return X
 end
@@ -155,17 +154,34 @@ function solve(prob::LeastSquaresProblem, x₀::AbstractVector,
     return x
 end
 
-function solve(Θ::AbstractMatrix, ẋ::AbstractVector, solver::NonlinearLeastSquaresSolver)
-    m, n = size(Θ)
-    length(ẋ) == m || throw(DimensionMismatch(
-        "Θ has $m rows, but right-hand side has $(length(ẋ)) entries"))
-    T = _promoted_solve_float_type(Θ, ẋ)
-    m < n && throw(DimensionMismatch(
-        "NonlinearLeastSquaresSolver requires m >= n (overdetermined or square), " *
-        "got m = $m < n = $n"))
-    n == 0 && return zeros(T, 0)
-    A = Θ isa Matrix{T} ? Θ : Matrix{T}(Θ)
-    b = ẋ isa Vector{T} ? ẋ : Vector{T}(ẋ)
+_check_options(::Type, ::Nothing) = nothing
+function _check_options(::Type{T}, ::Options{R}) where {T, R}
+    R === real(T) || throw(ArgumentError(
+        "options are Options{$R}, but the iterate has element type $T: pass Options($T; …)"))
+    return nothing
+end
+
+_abs_max(x::Real) = abs(x)
+_abs_max(z::Complex) = max(abs(real(z)), abs(imag(z)))
+
+_ldexp(x::AbstractFloat, k::Integer) = ldexp(x, k)
+function _ldexp(z::Complex{<:AbstractFloat}, k::Integer)
+    Complex(ldexp(real(z), k), ldexp(imag(z), k))
+end
+
+# Scale linear least-squares data by exact powers of two when default options are active so
+# unscaled tolerances and Levenberg-Marquardt damping operate at O(1) magnitude without
+# introducing rounding error or intermediate overflow.
+function _scale_nls_matrix(A::Matrix{T}, options) where {T}
+    options === nothing || return (A, 0, false)
+    maxA = maximum(_abs_max, A)
+    (isfinite(maxA) && !iszero(maxA)) || return (A, 0, false)
+    eA = exponent(maxA)
+    A_s = eA == 0 ? A : _ldexp.(A, -eA)
+    return (A_s, eA, true)
+end
+
+function _linear_nls_problem(A::Matrix{T}, b::Vector{T}) where {T}
     function residual!(r, x, _)
         LinearAlgebra.mul!(r, A, x)
         r .-= b
@@ -175,14 +191,38 @@ function solve(Θ::AbstractMatrix, ẋ::AbstractVector, solver::NonlinearLeastSq
         copyto!(J, A)
         return J
     end
-    prob = LeastSquaresProblem(residual!, jacobian!, m)
-    return solve(prob, zeros(T, n), solver)
+    return LeastSquaresProblem(residual!, jacobian!, size(A, 1))
+end
+
+function solve(Θ::AbstractMatrix, ẋ::AbstractVector, solver::NonlinearLeastSquaresSolver)
+    Base.require_one_based_indexing(Θ, ẋ)
+    m, n = size(Θ)
+    length(ẋ) == m || throw(DimensionMismatch(
+        "Θ has $m rows, but right-hand side has $(length(ẋ)) entries"))
+    T = _promoted_solve_float_type(Θ, ẋ)
+    m < n && throw(DimensionMismatch(
+        "NonlinearLeastSquaresSolver requires m >= n (overdetermined or square), " *
+        "got m = $m < n = $n"))
+    _check_options(T, solver.options)
+    n == 0 && return zeros(T, 0)
+    A = Θ isa Matrix{T} ? Θ : Matrix{T}(Θ)
+    b = ẋ isa Vector{T} ? ẋ : Vector{T}(ẋ)
+    A_s, eA, scale_A = _scale_nls_matrix(A, solver.options)
+    maxb = scale_A ? maximum(_abs_max, b) : zero(real(T))
+    scale_b = scale_A && isfinite(maxb) && !iszero(maxb)
+    eb = scale_b ? exponent(maxb) : 0
+    b_s = (scale_b && eb != 0) ? _ldexp.(b, -eb) : b
+    prob = _linear_nls_problem(A_s, b_s)
+    z = solve(prob, zeros(T, n), solver)
+    shift = eb - eA
+    return (scale_b && shift != 0) ? _ldexp.(z, shift) : z
 end
 
 # The nonlinear solver operates on a vector, so a matrix right-hand side is solved column by
 # column. Each column is an independent least-squares problem — the coefficients are not coupled
 # across columns — so this yields the same solution as the matrix form.
 function solve(Θ::AbstractMatrix, ẋ::AbstractMatrix, solver::NonlinearLeastSquaresSolver)
+    Base.require_one_based_indexing(Θ, ẋ)
     m, n = size(Θ)
     m_rhs, k = size(ẋ)
     m == m_rhs || throw(DimensionMismatch(
@@ -191,15 +231,36 @@ function solve(Θ::AbstractMatrix, ẋ::AbstractMatrix, solver::NonlinearLeastSq
     m < n && throw(DimensionMismatch(
         "NonlinearLeastSquaresSolver requires m >= n (overdetermined or square), " *
         "got m = $m < n = $n"))
+    _check_options(T, solver.options)
     (n == 0 || k == 0) && return zeros(T, n, k)
     A = Θ isa Matrix{T} ? Θ : Matrix{T}(Θ)
+    A_s, eA, scale_A = _scale_nls_matrix(A, solver.options)
     X = Matrix{T}(undef, n, k)
     b = Vector{T}(undef, m)
-    @inbounds for (col_idx, j) in enumerate(axes(ẋ, 2))
-        for (row_idx, i) in enumerate(axes(ẋ, 1))
-            b[row_idx] = T(ẋ[i, j])
+    prob = _linear_nls_problem(A_s, b)
+    x₀ = zeros(T, n)
+    @inbounds for j in 1:k
+        for i in 1:m
+            b[i] = T(ẋ[i, j])
         end
-        X[:, col_idx] .= solve(A, b, solver)
+        if scale_A
+            maxb = maximum(_abs_max, b)
+            if isfinite(maxb) && !iszero(maxb)
+                eb = exponent(maxb)
+                eb != 0 && (b .= _ldexp.(b, -eb))
+                z = solve(prob, x₀, solver)
+                shift = eb - eA
+                if shift != 0
+                    X[:, j] .= _ldexp.(z, shift)
+                else
+                    X[:, j] .= z
+                end
+            else
+                X[:, j] .= solve(prob, x₀, solver)
+            end
+        else
+            X[:, j] .= solve(prob, x₀, solver)
+        end
     end
     return X
 end
