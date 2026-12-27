@@ -1464,6 +1464,9 @@ end
         @test_throws r"^ArgumentError: offset arrays are not supported" hamiltonian_functions(
             basis, 2;
             structure = PoissonStructure(z -> ZeroBasedSkewMatrix([0.0 1.0; -1.0 0.0])))
+        @test_throws r"^ArgumentError: offset arrays are not supported" hamiltonian_functions(
+            basis, 2;
+            structure = PoissonStructure(z -> ZeroBasedSkewMatrix(zeros(3, 3))))
         # ast-grep-ignore: test-throws-bare-type (InterruptException has no message field)
         @test_throws InterruptException hamiltonian_functions(
             basis, 2; structure = PoissonStructure(z -> throw(InterruptException())))
@@ -1484,6 +1487,12 @@ end
                                                ZeroBasedSkewMatrix([0.0 1.0; -1.0 0.0]))))
         @test_throws r"^ArgumentError: offset arrays are not supported" hf_num_off.ż(
             zeros(2), ones(2), ones(hf_num_off.nparam))
+        hf_num_off_sz = hamiltonian_functions(basis, 2;
+            structure = PoissonStructure(z -> (z[1] > -Inf ?
+                                               ZeroBasedSkewMatrix(zeros(3, 3)) :
+                                               ZeroBasedSkewMatrix(zeros(3, 3)))))
+        @test_throws r"^ArgumentError: offset arrays are not supported" hf_num_off_sz.ż(
+            zeros(2), ones(2), ones(hf_num_off_sz.nparam))
     end
 
     # HamiltonianSINDy structure storage, traits, GeometricBase interface, accessors, and show.
