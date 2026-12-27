@@ -149,3 +149,26 @@ function TrajectoryData(solution::GeometricSolutions.GeometricSolution)
 
     TrajectoryData(zs[1:(end - 1)], zs[2:end], Δt)
 end
+
+"""
+    WeakData(solution::GeometricSolution)
+
+Time grid and states from an integrated solution, for weak-form identification.
+
+Supports both uniform and non-uniform solution time grids and stacks `(q, p)` for partitioned
+(Hamiltonian) solutions.
+"""
+function WeakData(solution::GeometricSolutions.GeometricSolution)
+    idx = collect(eachindex(solution.q))
+    length(idx) ≥ 2 ||
+        throw(ArgumentError("need at least two stored states to form a WeakData problem"))
+
+    ts = [solution.t[n] for n in idx]
+    zs = if _ispartitioned(solution)
+        [vcat(collect(solution.q[n]), collect(solution.p[n])) for n in idx]
+    else
+        [collect(solution.q[n]) for n in idx]
+    end
+
+    WeakData(ts, zs)
+end

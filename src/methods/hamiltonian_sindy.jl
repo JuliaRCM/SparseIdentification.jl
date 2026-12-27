@@ -12,16 +12,18 @@ A scalar Hamiltonian is parametrised over a library of candidate functions,
 is therefore Hamiltonian **by construction** rather than by penalty: every candidate the fit
 considers is a symplectic gradient field, whatever the coefficients happen to be.
 
-The coefficients are fitted by matching the flow map — minimising `Σⱼ ‖Φ_Δt(zⱼ; a) − zⱼ₊₁‖²` where
-`Φ_Δt` is an implicit-midpoint step. When `normalize_columns = true`, coefficients are scaled by
-the Euclidean norms of the symplectic-gradient columns `[J∇φₖ(z₁); …; J∇φₖ(zₙ)]` during
-regression and thresholding, then un-rescaled back to physical coordinates. When `γ > 0`, the
-nonlinear residual is augmented with `√γ` times the active free parameters.
+When `normalize_columns = true`, coefficients are scaled by the Euclidean norms of the design
+columns (`[J∇φₖ(z₁); …; J∇φₖ(zₙ)]` or their weak-form integrals) during regression and
+thresholding, then un-rescaled back to physical coordinates. When `γ > 0`, each pass adds an
+ℓ² ridge penalty `γ ‖a‖₂²` via stacked `√γ` augmentation.
 
-Apply it to a [`TrajectoryData`](@ref) problem with [`identify`](@ref), optionally passing
-structural equality constraints via `constraints::LinearConstraints`. The states of a
-`TrajectoryData` are taken to be canonical `(q, p)`, in that order, and its `Δt` must be
-`integrator_timestep` to `√eps`; any other step raises an `ArgumentError`.
+Apply it to [`SINDyData`](@ref) (linear vector-field matching against measured derivatives,
+defaulting to [`JuliaLeastSquare`](@ref) and ignoring `integrator_timestep`),
+[`TrajectoryData`](@ref) (nonlinear flow-map matching minimising `Σⱼ ‖Φ_Δt(zⱼ; a) − zⱼ₊₁‖²`
+over an implicit-midpoint step, where `Δt` must match `integrator_timestep` to `√eps`), or
+[`WeakData`](@ref) (Galerkin weak-form linear regression on uniform or non-uniform trajectories)
+with [`identify`](@ref), optionally passing structural equality constraints via
+`constraints::LinearConstraints`. States are taken to be canonical `(q, p)`, in that order.
 
 The basis may be given directly, which is what the systems the thesis treats require — a Toda
 lattice needs `exp` of a *difference* of positions, a point vortex `log` of one:
@@ -33,10 +35,6 @@ HamiltonianSINDy(hamiltonian_basis(polyorder = 2) ⊕
 
 The keyword form `HamiltonianSINDy(; polyorder, trigonometric)` builds the polynomial and
 trigonometric library and is equivalent to passing [`hamiltonian_basis`](@ref).
-
-!!! note "Matching the vector field is cheaper when `ż` is available"
-    `J∇H` is *linear* in `a`, so fitting against measured derivatives is an ordinary linear sparse
-    regression with no optimiser at all. That formulation is not implemented yet.
 """
 struct HamiltonianSINDy{T, BT <: AbstractBasis} <: SparsificationMethod
     basis::BT
@@ -52,7 +50,7 @@ struct HamiltonianSINDy{T, BT <: AbstractBasis} <: SparsificationMethod
 
     function HamiltonianSINDy(basis::BT;
             λ = DEFAULT_LAMBDA,
-            integrator_timestep = DEFAULT_INTEGRATOR_TIMESTEP,
+            integrator_timestep = oftype(float(λ), DEFAULT_INTEGRATOR_TIMESTEP),
             nloops::Int = DEFAULT_NLOOPS,
             picard_iterations::Int = DEFAULT_PICARD_ITERATIONS,
             normalize_columns::Bool = false,
@@ -157,6 +155,41 @@ function _validate_hamiltonian_constraints(constraints, nparam::Int)
     size(constraints.C, 2) == nparam || throw(DimensionMismatch(
         "LinearConstraints has $(size(constraints.C, 2)) columns, expected $nparam"))
     return constraints
+end
+
+function _concrete_numeric_float_type(T_raw)
+    T_raw === Union{} && return Float64
+    if isconcretetype(T_raw) && T_raw <: Number
+        return float(T_raw)
+    end
+    throw(ArgumentError(
+        "cannot determine a concrete numeric element type from $T_raw"))
+end
+
+# Assemble the coupled symplectic-gradient design matrix Θ_H ∈ T^{(nd * N) × nparam} whose k-th
+# column stacks `hfuns.ż(z_j, e_k)` across snapshots `j = 1:N`.
+function _hamiltonian_design_matrix(
+        hfuns::HamiltonianFunctions, xs::AbstractVector{<:AbstractVector}, ::Type{T}) where {T}
+    nd = 2 * hfuns.d
+    N = length(xs)
+    nparam = hfuns.nparam
+    Θ_H = Matrix{T}(undef, nd * N, nparam)
+    e_k = zeros(T, nparam)
+    f_buf = Vector{T}(undef, nd)
+    fθ = hfuns.ż
+    for k in 1:nparam
+        e_k[k] = one(T)
+        offset = 0
+        for x in xs
+            fθ(f_buf, x, e_k)
+            @inbounds for i in 1:nd
+                Θ_H[offset + i, k] = f_buf[i]
+            end
+            offset += nd
+        end
+        e_k[k] = zero(T)
+    end
+    return Θ_H
 end
 
 function _scatter_active(active::BitVector, vals::AbstractVector{ET},
@@ -403,6 +436,49 @@ function identify(problem::TrajectoryData, method::HamiltonianSINDy;
 
     hfuns = hamiltonian_functions(method.basis, nd ÷ 2)
     coeffs = sparsify(method, hfuns, problem, solver; verbose, constraints)
+
+    HamiltonianSINDyResult(method, coeffs, hfuns)
+end
+
+"""
+    sparsify(method::HamiltonianSINDy, hfuns, problem::SINDyData, solver;
+             constraints = nothing)
+
+Sequentially thresholded linear regression of the Hamiltonian coefficients against measured
+derivatives `ż = J∇H(z; a)`, with optional column normalisation, STRidge ℓ² regularisation,
+and structural linear constraints.
+"""
+function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
+        problem::SINDyData, solver; constraints = nothing)
+    _validate_hamiltonian_constraints(constraints, hfuns.nparam)
+
+    T = _concrete_numeric_float_type(
+        promote_type(_data_eltype(problem.x), _data_eltype(problem.ẋ)))
+    xs = [Vector{T}(x) for x in _as_vector_of_states(problem.x)]
+    b_H = vec(Matrix{T}(_as_matrix_of_states(problem.ẋ)))
+    all(x -> all(isfinite, x), xs) ||
+        throw(ArgumentError("state data x contains non-finite values"))
+    all(isfinite, b_H) ||
+        throw(ArgumentError("derivative data ẋ contains non-finite values"))
+
+    Θ_H = _hamiltonian_design_matrix(hfuns, xs, T)
+    all(isfinite, Θ_H) || throw(ArgumentError(
+        "symplectic-gradient design matrix Θ_H contains non-finite values"))
+
+    coeffs = vec(_linear_sparsify(
+        Θ_H, reshape(b_H, 1, :), sparsity_threshold(method), nloops(method),
+        normalize_columns(method), ridge_penalty(method), solver, constraints))
+    return coeffs
+end
+
+function identify(problem::SINDyData, method::HamiltonianSINDy;
+        solver::AbstractSolver = JuliaLeastSquare(), constraints = nothing)
+    nd = statedimension(problem)
+    iseven(nd) ||
+        throw(ArgumentError("a Hamiltonian system needs an even state dimension, got $nd"))
+
+    hfuns = hamiltonian_functions(method.basis, nd ÷ 2)
+    coeffs = sparsify(method, hfuns, problem, solver; constraints)
 
     HamiltonianSINDyResult(method, coeffs, hfuns)
 end

@@ -1,4 +1,6 @@
-using GeometricSolvers: LeastSquaresProblem
+using GeometricEquations: HODEProblem
+using GeometricIntegrators: ImplicitMidpoint, integrate
+using GeometricSolvers: LeastSquaresProblem, QRFactorization, SVDFactorization
 using LinearAlgebra
 using Random
 using SparseIdentification
@@ -817,4 +819,284 @@ end
     @test eltype(a_sub) === Float32
     @test all(isfinite, a_sub)
     @test isapprox(a_sub[3], 1.0f0; rtol = 64 * eps(Float32))
+end
+
+@testset "Linear vector-field HamiltonianSINDy (SINDyData)" begin
+    rng = MersenneTwister(4101)
+
+    # (a) 1D harmonic oscillator H = (ω_q q² + ω_p p²)/2 with non-unit coefficients and
+    #     1D nonlinear oscillator H = 0.5 p² + 0.5 q² + 0.25 q⁴ (polyorder = 4),
+    #     in Float32 and Float64, matrix & vector-of-vector inputs, across linear solvers.
+    z_ho64 = randn(rng, 2, 60)
+    z_nl64 = randn(rng, 2, 100)
+    solvers = (
+        JuliaLeastSquare(),
+        LinearLeastSquaresSolver(; linsolve = QRFactorization()),
+        LinearLeastSquaresSolver(; linsolve = SVDFactorization())
+    )
+
+    for T in (Float32, Float64)
+        # Harmonic oscillator: H = 0.5 * 1.3 q² + 0.5 * 0.8 p² = 0.65 q² + 0.4 p²
+        # Basis order (polyorder = 2): q, p, q², qp, p²
+        ωq = T(1.3)
+        ωp = T(0.8)
+        z_ho = T.(z_ho64)
+        ż_ho = reduce(hcat, [T[ωp * z_ho[2, j], -ωq * z_ho[1, j]] for j in axes(z_ho, 2)])
+        a_ho_true = T[0, 0, ωq / 2, 0, ωp / 2]
+
+        hfuns_ho = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 1)
+        Θ_ho = SparseIdentification._hamiltonian_design_matrix(
+            hfuns_ho, [z_ho[:, j] for j in axes(z_ho, 2)], T)
+        tol_ho = 64 * eps(T) * (1 + cond(Θ_ho))
+
+        # Both matrix and vector-of-vector inputs, and unrelated integrator_timestep is ignored.
+        data_ho_mat = SINDyData(z_ho, ż_ho)
+        data_ho_vec = SINDyData([z_ho[:, j] for j in axes(z_ho, 2)],
+            [ż_ho[:, j] for j in axes(ż_ho, 2)])
+        method_ho = HamiltonianSINDy(λ = T(0.05), integrator_timestep = T(99.0),
+            polyorder = 2)
+
+        for solver in solvers
+            for data in (data_ho_mat, data_ho_vec)
+                res = identify(data, method_ho; solver)
+                @test res isa HamiltonianSINDyResult
+                a = parameters(res)
+                @test eltype(a) === T
+                @test nterms(res) == 2
+                @test all(iszero, a[[1, 2, 4]])
+                @test isapprox(a, a_ho_true; atol = tol_ho)
+            end
+        end
+
+        # Default Float64 λ / integrator_timestep still preserves Float32 data precision.
+        res_def = identify(data_ho_mat, HamiltonianSINDy(polyorder = 2))
+        @test eltype(parameters(res_def)) === T
+        @test isapprox(parameters(res_def), a_ho_true; atol = tol_ho)
+
+        # Nonlinear oscillator: H = 0.5 p² + 0.5 q² + 0.25 q⁴ (polyorder = 4)
+        # Monomials without constant:
+        #   deg 1: q(1), p(2)
+        #   deg 2: q²(3), qp(4), p²(5)
+        #   deg 3: q³(6), q²p(7), qp²(8), p³(9)
+        #   deg 4: q⁴(10), q³p(11), q²p²(12), qp³(13), p⁴(14)
+        z_nl = T.(z_nl64)
+        ż_nl = reduce(hcat,
+            [T[z_nl[2, j], -z_nl[1, j] - z_nl[1, j] ^ 3] for j in axes(z_nl, 2)])
+        a_nl_true = zeros(T, 14)
+        a_nl_true[3] = T(0.5)
+        a_nl_true[5] = T(0.5)
+        a_nl_true[10] = T(0.25)
+
+        hfuns_nl = hamiltonian_functions(hamiltonian_basis(polyorder = 4), 1)
+        Θ_nl = SparseIdentification._hamiltonian_design_matrix(
+            hfuns_nl, [z_nl[:, j] for j in axes(z_nl, 2)], T)
+        tol_nl = 64 * eps(T) * (1 + cond(Θ_nl))
+
+        for solver in solvers
+            res_nl = identify(SINDyData(z_nl, ż_nl),
+                HamiltonianSINDy(λ = T(0.05), polyorder = 4); solver)
+            @test res_nl isa HamiltonianSINDyResult
+            a_nl = parameters(res_nl)
+            @test eltype(a_nl) === T
+            @test nterms(res_nl) == 3
+            @test all(iszero, a_nl[setdiff(1:14, [3, 5, 10])])
+            @test isapprox(a_nl, a_nl_true; atol = tol_nl)
+        end
+
+        # (f) HODEProblem round-trip integration from linear vector-field result.
+        res_rt = identify(SINDyData(z_nl, ż_nl),
+            HamiltonianSINDy(λ = T(0.05), polyorder = 4))
+        prob = HODEProblem(res_rt, (zero(T), T(1.0)), T(0.01), T[0.8], T[0.0])
+        @test prob isa HODEProblem
+        sol = integrate(prob, ImplicitMidpoint())
+        @test all(n -> all(isfinite, sol.q[n]) && all(isfinite, sol.p[n]),
+            eachindex(sol.q))
+        H0 = functions(res_rt).H(zero(T), sol.q[0], sol.p[0], (a = parameters(res_rt),))
+        Hend = functions(res_rt).H(
+            sol.t[end], sol.q[end], sol.p[end], (a = parameters(res_rt),))
+        @test isapprox(Hend, H0; rtol = T === Float32 ? 1.0f-3 : 1e-4)
+    end
+
+    # (b) Multi-scale 1D gravitational two-body Hamiltonian (m = 10^7, G = 1, ratio 2e21 > 10^20):
+    #     normalize_columns = false fails, normalize_columns = true recovers exact 3-term support.
+    mass = 1.0e7
+    G_const = 1.0
+    a_kin64 = 1.0 / (2.0 * mass)
+    a_grav64 = -G_const * mass^2
+    tb_basis = hamiltonian_basis(polyorder = 2) ⊕
+               RationalBasis(Differences(1:2; consecutive = true); powers = (1,))
+    x_tb64 = Matrix{Float64}(undef, 4, 60)
+    dx_tb64 = Matrix{Float64}(undef, 4, 60)
+    for j in 1:60
+        q1 = (1.0 + 0.3 * randn(rng)) * 1.0e7
+        sep = (1.8 + 0.4 * rand(rng)) * 1.0e7
+        q2 = q1 + sep
+        p1 = (0.4 + 0.8 * randn(rng)) * 1.0e7
+        p2 = (-0.4 + 0.8 * randn(rng)) * 1.0e7
+        x_tb64[:, j] = [q1, q2, p1, p2]
+        dq = q2 - q1
+        force = G_const * mass^2 * sign(dq) / (dq^2)
+        dx_tb64[:, j] = [p1 / mass, p2 / mass, force, -force]
+    end
+
+    for T in (Float32, Float64)
+        data_tb = SINDyData(T.(x_tb64), T.(dx_tb64))
+
+        res_raw = identify(data_tb,
+            HamiltonianSINDy(tb_basis; λ = T(0.05), normalize_columns = false))
+        a_raw = parameters(res_raw)
+        @test a_raw[12] == zero(T)
+        @test a_raw[14] == zero(T)
+
+        res_norm = identify(data_tb,
+            HamiltonianSINDy(tb_basis; λ = T(0.05), normalize_columns = true))
+        a_norm = parameters(res_norm)
+        @test eltype(a_norm) === T
+        @test nterms(res_norm) == 3
+        @test all(iszero, a_norm[setdiff(1:15, [12, 14, 15])])
+        rtol = T === Float32 ? 1.0f-3 : 1e-6
+        @test isapprox(a_norm[12], T(a_kin64); rtol)
+        @test isapprox(a_norm[14], T(a_kin64); rtol)
+        @test isapprox(a_norm[15], T(a_grav64); rtol)
+    end
+
+    # (c) STRidge γ > 0 exact ridge identity (nloops = 0) and sparse recovery (nloops > 0).
+    for T in (Float32, Float64)
+        z = T.(z_ho64)
+        ż = reduce(hcat, [T[z[2, j], -z[1, j]] for j in axes(z, 2)])
+        data = SINDyData(z, ż)
+        hfuns = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 1)
+        Θ_H = SparseIdentification._hamiltonian_design_matrix(
+            hfuns, [z[:, j] for j in axes(z, 2)], T)
+        b_H = vec(ż)
+        γ_val = T(4.0)
+        a_ridge_exact = (Θ_H' * Θ_H + γ_val * I) \ (Θ_H' * b_H)
+
+        res_r0 = identify(data,
+            HamiltonianSINDy(λ = T(0.05), polyorder = 2, nloops = 0, γ = γ_val))
+        a_r0 = parameters(res_r0)
+        @test eltype(a_r0) === T
+        @test isapprox(a_r0, a_ridge_exact; atol = 64 * eps(T) * (1 + cond(Θ_H)))
+
+        res_r_sp = identify(data,
+            HamiltonianSINDy(λ = T(0.05), polyorder = 2, nloops = 10, γ = T(1e-3)))
+        a_r_sp = parameters(res_r_sp)
+        @test eltype(a_r_sp) === T
+        @test nterms(res_r_sp) == 2
+        @test all(iszero, a_r_sp[[1, 2, 4]])
+        @test norm(a_r_sp) < norm(T[0, 0, 0.5, 0, 0.5])
+    end
+
+    # (d) LinearConstraints: fixed, exclude, exchange symmetry, below-threshold protection,
+    #     combined normalize_columns + γ > 0 KKT identity, and validation errors.
+    for T in (Float32, Float64)
+        z_sc = reduce(hcat,
+            [T[T(4.0) * z_ho64[1, j], T(0.25) * z_ho64[2, j]] for j in axes(z_ho64, 2)])
+        ż_sc = reduce(hcat, [T[z_sc[2, j], -z_sc[1, j]] for j in axes(z_sc, 2)])
+        data_sc = SINDyData(z_sc, ż_sc)
+        method = HamiltonianSINDy(λ = T(0.05), polyorder = 2)
+        tol = 64 * eps(T)
+
+        # fixed
+        res_fix = identify(data_sc, method; constraints = fixed(5, 5 => T(0.5)))
+        a_fix = parameters(res_fix)
+        @test eltype(a_fix) === T
+        @test isapprox(a_fix[5], T(0.5); atol = tol)
+        @test isapprox(a_fix[3], T(0.5); atol = T === Float32 ? 1.0f-4 : 1e-10)
+        @test all(iszero, a_fix[[1, 2, 4]])
+
+        # exclude (Int storage preserves Float32)
+        res_exc = identify(data_sc, method; constraints = exclude(5, 1, 2))
+        a_exc = parameters(res_exc)
+        @test eltype(a_exc) === T
+        @test a_exc[1] == zero(T) && a_exc[2] == zero(T)
+        @test isapprox(a_exc[3], T(0.5); atol = T === Float32 ? 1.0f-4 : 1e-10)
+        @test isapprox(a_exc[5], T(0.5); atol = T === Float32 ? 1.0f-4 : 1e-10)
+
+        # exchange symmetry a[3] - a[5] = 0
+        C_sym = T[0 0 1 0 -1]
+        d_sym = T[0]
+        res_sym = identify(data_sc, method; constraints = LinearConstraints(C_sym, d_sym))
+        a_sym = parameters(res_sym)
+        @test eltype(a_sym) === T
+        @test norm(C_sym * a_sym - d_sym) ≤ tol * (1 + norm(d_sym))
+        @test isapprox(a_sym[3], T(0.5); atol = T === Float32 ? 1.0f-4 : 1e-10)
+
+        # below-threshold fixed protection
+        v_small = T(0.01)
+        res_prot = identify(data_sc, method; constraints = fixed(5, 1 => v_small))
+        a_prot = parameters(res_prot)
+        @test eltype(a_prot) === T
+        @test isapprox(a_prot[1], v_small; atol = tol)
+        @test a_prot[2] == zero(T) && a_prot[4] == zero(T)
+
+        # combined normalize_columns = true + γ = 4.0 + LinearConstraints exact KKT identity
+        hfuns = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 1)
+        Θ_sc = SparseIdentification._hamiltonian_design_matrix(
+            hfuns, [z_sc[:, j] for j in axes(z_sc, 2)], T)
+        b_sc = vec(ż_sc)
+        s_sc = [norm(view(Θ_sc, :, k)) for k in axes(Θ_sc, 2)]
+        Θ_n = Θ_sc ./ transpose(s_sc)
+        C_sum = T[0 0 1 0 1]
+        d_sum = T[T(1.0)]
+        C_eff = C_sum ./ transpose(s_sc)
+        ã_p, Z_n = SparseIdentification._nullspace_parametrization(C_eff, d_sum)
+        γ_kkt = T(4.0)
+        w_exact = ((Θ_n * Z_n)' * (Θ_n * Z_n) + γ_kkt * I) \
+                  ((Θ_n * Z_n)' * (b_sc .- Θ_n * ã_p))
+        a_kkt_exact = (ã_p .+ Z_n * w_exact) ./ s_sc
+
+        res_kkt = identify(data_sc,
+            HamiltonianSINDy(λ = T(0.05), polyorder = 2, nloops = 0,
+                normalize_columns = true, γ = γ_kkt);
+            constraints = LinearConstraints(C_sum, d_sum))
+        a_kkt = parameters(res_kkt)
+        @test eltype(a_kkt) === T
+        @test norm(C_sum * a_kkt - d_sum) ≤ tol * (1 + norm(d_sum))
+        @test isapprox(a_kkt, a_kkt_exact; atol = 64 * eps(T) * (1 + cond(Θ_n)))
+
+        # Validation errors: inconsistent, wrong columns, wrong type.
+        @test_throws r"^ArgumentError: .*inconsistent" identify(data_sc, method;
+            constraints = LinearConstraints(T[1 0 0 0 0; 1 0 0 0 0], T[1, 2]))
+        @test_throws r"^DimensionMismatch: LinearConstraints has 4 columns, expected 5$" identify(
+            data_sc, method; constraints = exclude(4, 1))
+        @test_throws r"^ArgumentError: constraints must be nothing or a LinearConstraints" identify(
+            data_sc, method; constraints = :bad)
+    end
+
+    # (e) Non-concrete Matrix{Real} and Vector{Real} snapshots.
+    for T in (Float32, Float64)
+        z = T.(z_ho64)
+        ż = reduce(hcat, [T[z[2, j], -z[1, j]] for j in axes(z, 2)])
+        res_rm = identify(SINDyData(Matrix{Real}(z), Matrix{Real}(ż)),
+            HamiltonianSINDy(λ = T(0.05), polyorder = 2))
+        a_rm = parameters(res_rm)
+        @test eltype(a_rm) === T
+        @test isapprox(a_rm, T[0, 0, 0.5, 0, 0.5]; atol = T === Float32 ? 1.0f-4 : 1e-10)
+
+        res_rv = identify(
+            SINDyData([Vector{Real}(z[:, j]) for j in axes(z, 2)],
+                [Vector{Real}(ż[:, j]) for j in axes(ż, 2)]),
+            HamiltonianSINDy(λ = T(0.05), polyorder = 2))
+        a_rv = parameters(res_rv)
+        @test eltype(a_rv) === T
+        @test isapprox(a_rv, T[0, 0, 0.5, 0, 0.5]; atol = T === Float32 ? 1.0f-4 : 1e-10)
+    end
+
+    # (f) Odd state dimension and non-finite inputs are rejected cleanly.
+    @test_throws r"^ArgumentError: a Hamiltonian system needs an even state dimension, got 3$" identify(
+        SINDyData(randn(rng, 3, 10), randn(rng, 3, 10)),
+        HamiltonianSINDy(polyorder = 2))
+
+    z_bad = copy(z_ho64)
+    ż_bad = reduce(hcat, [[z_ho64[2, j], -z_ho64[1, j]] for j in axes(z_ho64, 2)])
+    z_bad[1, 1] = NaN
+    @test_throws r"^ArgumentError: state data x contains non-finite values$" identify(
+        SINDyData(z_bad, ż_bad), HamiltonianSINDy(polyorder = 2))
+    @test_throws r"^ArgumentError: state data x contains non-finite values$" identify(
+        SINDyData(z_bad, ż_bad), HamiltonianSINDy(polyorder = 1))
+    ż_bad2 = copy(ż_bad)
+    ż_bad2[2, 1] = Inf
+    @test_throws r"^ArgumentError: derivative data ẋ contains non-finite values$" identify(
+        SINDyData(z_ho64, ż_bad2), HamiltonianSINDy(polyorder = 2))
 end

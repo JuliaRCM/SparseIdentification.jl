@@ -76,3 +76,30 @@ function _trajectory_data(problem::RCM.TrainingData)
 
     TrajectoryData(x, y, Δt)
 end
+
+"""
+    WeakData(problem::ReducedComplexityModeling.TrainingData)
+
+Extract `(t, x)` from a single-trajectory `ReducedComplexityModeling.TrainingData` (`d×N` or
+`d×1×N`) for weak-form identification.
+
+Multi-member `3D` arrays (`d×M×N` with `M ≠ 1`) and arrays of any other rank raise an
+`ArgumentError`.
+"""
+function WeakData(problem::RCM.TrainingData)
+    data = problem.data
+    Base.require_one_based_indexing(data)
+    x = if data isa AbstractMatrix
+        data
+    elseif data isa AbstractArray{<:Any, 3}
+        size(data, 2) == 1 || throw(ArgumentError(
+            "WeakData(TrainingData) requires a single trajectory (d×N or d×1×N), " *
+            "got $(size(data, 2)) members"))
+        reshape(data, size(data, 1), size(data, 3))
+    else
+        throw(ArgumentError(
+            "WeakData(TrainingData) expects 2D (d×N) or single-member 3D (d×1×N) states, " *
+            "got ndims = $(ndims(data))"))
+    end
+    WeakData(problem.time, x)
+end

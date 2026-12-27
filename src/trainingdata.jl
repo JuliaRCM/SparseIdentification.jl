@@ -13,9 +13,9 @@ identify(problem, method)
 
 reads as `GeometricIntegrators`' `integrate(problem, method)` does.
 
-Two concrete problems, distinguished by what the data *means* rather than by its shape:
+Three concrete problems, distinguished by what the data *means* rather than by its shape:
 [`SINDyData`](@ref) for matching a vector field, [`TrajectoryData`](@ref) for matching a flow
-map.
+map, and [`WeakData`](@ref) for weak-form identification on time-stamped trajectories.
 """
 abstract type IdentificationProblem <: GeometricBase.AbstractProblem end
 
@@ -88,6 +88,76 @@ struct TrajectoryData{XT, YT, TT <: Number} <: IdentificationProblem
     end
 end
 
+"""
+    WeakData(t, x)
+    WeakData(solution::GeometricSolution)
+    WeakData(problem::ReducedComplexityModeling.TrainingData)
+
+Time grid `t` and state trajectory `x`, for weak-form identification methods.
+
+`t` is a 1-based vector of at least two strictly increasing finite real times, supporting both
+uniform and non-uniform grids. `x` is either a 1-based `d × N` matrix whose columns are snapshots
+at times `t`, or a 1-based vector of `N` state vectors of uniform dimension `d ≥ 1`.
+
+# Examples
+
+```jldoctest
+julia> t = collect(range(0.0, 1.0; length = 20));
+
+julia> data = WeakData(t, [cos.(t)'; -sin.(t)']);
+
+julia> nsamples(data), statedimension(data)
+(20, 2)
+```
+"""
+struct WeakData{TT <: AbstractVector, XT} <: IdentificationProblem
+    t::TT
+    x::XT
+
+    function WeakData(t::TT, x::XT) where {TT <: AbstractVector, XT}
+        Base.require_one_based_indexing(t)
+        length(t) ≥ 2 || throw(ArgumentError(
+            "WeakData time grid t must contain at least 2 points, got $(length(t))"))
+        all(tk -> tk isa Real, t) || throw(ArgumentError(
+            "WeakData time grid t must contain real numbers, got $(eltype(t))"))
+        all(isfinite, t) || throw(ArgumentError(
+            "WeakData time grid t must contain finite values"))
+        for k in 1:(length(t) - 1)
+            t[k + 1] > t[k] || throw(ArgumentError(
+                "WeakData time grid t must be strictly increasing, got t[$k] = $(t[k]) and t[$(k + 1)] = $(t[k + 1])"))
+        end
+        _check_weak_states(t, x)
+        new{TT, XT}(t, x)
+    end
+end
+
+function _check_weak_states(t::AbstractVector, x::AbstractMatrix)
+    Base.require_one_based_indexing(x)
+    size(x, 2) == length(t) || throw(DimensionMismatch(
+        "t has $(length(t)) time points but x has $(size(x, 2)) columns"))
+    size(x, 1) > 0 || throw(ArgumentError(
+        "x must have positive state dimension, got 0 rows"))
+end
+
+function _check_weak_states(t::AbstractVector, x::AbstractVector{<:AbstractVector})
+    Base.require_one_based_indexing(x)
+    length(x) == length(t) || throw(DimensionMismatch(
+        "t has $(length(t)) time points but x has $(length(x)) snapshots"))
+    d = length(first(x))
+    d > 0 || throw(ArgumentError(
+        "x must have positive state dimension, got 0"))
+    for (j, xⱼ) in enumerate(x)
+        Base.require_one_based_indexing(xⱼ)
+        length(xⱼ) == d || throw(DimensionMismatch(
+            "x[$j] has length $(length(xⱼ)), expected $d to match x[1]"))
+    end
+end
+
+function _check_weak_states(::AbstractVector, x)
+    throw(ArgumentError(
+        "x must be a matrix of snapshots or a vector of state vectors, got $(typeof(x))"))
+end
+
 function _check_matching_shapes(a::AbstractMatrix, b::AbstractMatrix, na, nb)
     size(a) == size(b) ||
         throw(DimensionMismatch("$na has size $(size(a)) but $nb has size $(size(b))"))
@@ -128,6 +198,7 @@ The number of snapshots in an [`IdentificationProblem`](@ref).
 """
 GeometricBase.nsamples(problem::SINDyData) = _nsamples(problem.x)
 GeometricBase.nsamples(problem::TrajectoryData) = _nsamples(problem.x)
+GeometricBase.nsamples(problem::WeakData) = _nsamples(problem.x)
 
 _nsamples(x::AbstractMatrix) = size(x, 2)
 _nsamples(x::AbstractVector{<:AbstractVector}) = length(x)
@@ -139,6 +210,7 @@ The dimension of a single state.
 """
 statedimension(problem::SINDyData) = _statedimension(problem.x)
 statedimension(problem::TrajectoryData) = _statedimension(problem.x)
+statedimension(problem::WeakData) = _statedimension(problem.x)
 
 _statedimension(x::AbstractMatrix) = size(x, 1)
 _statedimension(x::AbstractVector{<:AbstractVector}) = length(first(x))
@@ -147,12 +219,21 @@ GeometricBase.timestep(problem::TrajectoryData) = problem.Δt
 
 GeometricBase.datatype(problem::SINDyData) = eltype(_first_state(problem.x))
 GeometricBase.datatype(problem::TrajectoryData) = eltype(_first_state(problem.x))
+GeometricBase.datatype(problem::WeakData) = eltype(_first_state(problem.x))
 
 _first_state(x::AbstractMatrix) = x
 _first_state(x::AbstractVector{<:AbstractVector}) = first(x)
 
 GeometricBase.arrtype(problem::SINDyData) = typeof(problem.x)
 GeometricBase.arrtype(problem::TrajectoryData) = typeof(problem.x)
+GeometricBase.arrtype(problem::WeakData) = typeof(problem.x)
+
+_data_eltype(x::AbstractMatrix) = _element_type(x)
+function _data_eltype(x::AbstractVector{<:AbstractVector})
+    T = eltype(eltype(x))
+    isconcretetype(T) && return T
+    return mapreduce(_element_type, promote_type, x; init = Union{})
+end
 
 # The snapshots as a vector of state vectors. Deliberately not a public `states` accessor:
 # `GeometricSolutions` exports `states`, and a second function of that name defined here would
@@ -172,4 +253,9 @@ end
 function Base.show(io::IO, problem::TrajectoryData)
     print(io, "TrajectoryData with ", nsamples(problem), " state pairs of dimension ",
         statedimension(problem), " at Δt = ", problem.Δt)
+end
+
+function Base.show(io::IO, problem::WeakData)
+    print(io, "WeakData with ", nsamples(problem), " snapshots of dimension ",
+        statedimension(problem), " on [", first(problem.t), ", ", last(problem.t), "]")
 end

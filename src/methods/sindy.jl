@@ -15,9 +15,9 @@ before solving and thresholding (`‖Θ[:, k]‖₂ |Ξ[k, j]| < λ`), and retur
 un-rescaled to physical coordinates. When `γ > 0`, every pass minimises
 `‖Θ x - b‖₂² + γ ‖x‖₂²` via stacked `[Θ; √γ I]` augmentation.
 
-Apply it to a [`SINDyData`](@ref) problem with [`identify`](@ref), optionally passing structural
-equality constraints via `constraints::LinearConstraints` (or a per-component vector of
-`Union{Nothing, LinearConstraints}`).
+Apply it to a [`SINDyData`](@ref) or [`WeakData`](@ref) problem with [`identify`](@ref),
+optionally passing structural equality constraints via `constraints::LinearConstraints` (or a
+per-component vector of `Union{Nothing, LinearConstraints}`).
 
 # Examples
 
@@ -168,37 +168,25 @@ function _solve_sindy_constrained_component(
     return a
 end
 
-"""
-    sparsify(method::SINDy, Θ, ẋ, solver; constraints = nothing)
-
-Sequentially thresholded least squares (or STRidge when `ridge_penalty(method) > 0`), with
-optional column normalisation and linear equality constraints `constraints`.
-
-Returns the coefficient matrix `Ξ` with `size(Ξ) == (size(Θ, 2), size(ẋ, 1))`.
-"""
-function sparsify(method::SINDy, Θ, ẋ, solver; constraints = nothing)
-    Base.require_one_based_indexing(Θ, ẋ)
-    size(Θ, 1) == size(ẋ, 2) || throw(DimensionMismatch(
-        "Θ has $(size(Θ, 1)) rows, but ẋ has $(size(ẋ, 2)) columns"))
+function _linear_sparsify(Θ::AbstractMatrix, ẋ::AbstractMatrix, λ, n_loops::Int,
+        use_norm::Bool, γ, solver, constraints)
     n_cols = size(Θ, 2)
     n_comp = size(ẋ, 1)
-    _validate_sindy_constraints(constraints, n_cols, n_comp)
-
-    use_norm = normalize_columns(method)
-    γ = ridge_penalty(method)
 
     # Direct STLSQ path when column normalisation, ridge penalty, and constraints are inactive.
     if !use_norm && iszero(γ) && constraints === nothing
         Ξ = solve(Θ, transpose(ẋ), solver)
 
-        for _ in 1:nloops(method)
-            smallinds = abs.(Ξ) .< sparsity_threshold(method)
+        for _ in 1:n_loops
+            smallinds = abs.(Ξ) .< λ
             all(Ξ[smallinds] .== 0) && break
             Ξ[smallinds] .= 0
 
             for ind in axes(ẋ, 1)
                 biginds = .~(smallinds[:, ind])
-                Ξ[biginds, ind] .= solve(Θ[:, biginds], ẋ[ind, :], solver)
+                if any(biginds)
+                    Ξ[biginds, ind] .= solve(Θ[:, biginds], ẋ[ind, :], solver)
+                end
             end
         end
 
@@ -246,8 +234,8 @@ function sparsify(method::SINDy, Θ, ẋ, solver; constraints = nothing)
                 Θ_work[:, active_cols], Matrix{T}(transpose(ẋ_work)), γ, solver)
         end
 
-        for _ in 1:nloops(method)
-            smallinds = abs.(Ξ) .< sparsity_threshold(method)
+        for _ in 1:n_loops
+            smallinds = abs.(Ξ) .< λ
             if use_norm
                 smallinds[.!active_cols, :] .= true
             end
@@ -279,8 +267,8 @@ function sparsify(method::SINDy, Θ, ẋ, solver; constraints = nothing)
             if any(active)
                 ã[active] .= _ridge_solve(Θ_work[:, active], b_j, γ, solver)
             end
-            for _ in 1:nloops(method)
-                small = active .& (abs.(ã) .< sparsity_threshold(method))
+            for _ in 1:n_loops
+                small = active .& (abs.(ã) .< λ)
                 (!any(small) || all(iszero, view(ã, small))) && break
                 active[small] .= false
                 ã[small] .= zero(T)
@@ -298,10 +286,10 @@ function sparsify(method::SINDy, Θ, ẋ, solver; constraints = nothing)
             active = _initial_constrained_active(col_norms, C_mat, n_cols)
             a = _solve_sindy_constrained_component(
                 Θ_work, b_j, active, C_mat, d_vec, s_eff, γ, solver)
-            for _ in 1:nloops(method)
+            for _ in 1:n_loops
                 ã = s_eff !== nothing ? (s_eff .* a) : a
                 active, needs_refit = _prune_constrained_support(
-                    active, ã, C_mat, d_vec, sparsity_threshold(method))
+                    active, ã, C_mat, d_vec, λ)
                 needs_refit || break
                 a = _solve_sindy_constrained_component(
                     Θ_work, b_j, active, C_mat, d_vec, s_eff, γ, solver)
@@ -311,6 +299,23 @@ function sparsify(method::SINDy, Θ, ẋ, solver; constraints = nothing)
     end
 
     return Ξ
+end
+
+"""
+    sparsify(method::SINDy, Θ, ẋ, solver; constraints = nothing)
+
+Sequentially thresholded least squares (or STRidge when `ridge_penalty(method) > 0`), with
+optional column normalisation and linear equality constraints `constraints`.
+
+Returns the coefficient matrix `Ξ` with `size(Ξ) == (size(Θ, 2), size(ẋ, 1))`.
+"""
+function sparsify(method::SINDy, Θ, ẋ, solver; constraints = nothing)
+    Base.require_one_based_indexing(Θ, ẋ)
+    size(Θ, 1) == size(ẋ, 2) || throw(DimensionMismatch(
+        "Θ has $(size(Θ, 1)) rows, but ẋ has $(size(ẋ, 2)) columns"))
+    _validate_sindy_constraints(constraints, size(Θ, 2), size(ẋ, 1))
+    return _linear_sparsify(Θ, ẋ, sparsity_threshold(method), nloops(method),
+        normalize_columns(method), ridge_penalty(method), solver, constraints)
 end
 
 function identify(problem::SINDyData, method::SINDy;
