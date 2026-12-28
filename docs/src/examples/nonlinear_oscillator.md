@@ -268,8 +268,9 @@ nothing # hide
    classical [`SINDy`](@ref) fits each state equation independently and retains a single small
    non-Hamiltonian term ``+0.042\,\sin(p_1)`` in ``\dot{p}_1``. Over ``t \in [0, 60]``, that
    non-conservative perturbation pumps energy secularly into the first degree of freedom, driving
-   the phase-space orbit away from the closed reference contour and raising the energy error to
-   ``> 3``. Every [`HamiltonianSINDy`](@ref) model defines a strictly symplectic vector field
+   the phase-space orbit away from the rotating reference orbit (closed on the cylinder
+   ``\mathbb{S}^1 \times \mathbb{R}``) and raising the energy error to ``> 3``. Every
+   [`HamiltonianSINDy`](@ref) model defines a strictly symplectic vector field
    ``J \nabla H_{\mathrm{id}}`` by construction; under `ImplicitMidpoint()`, its energy error
    remains bounded and oscillatory across the entire integration window.
 2. **Stepper order controls flow-map modified-Hamiltonian bias.** Matching discrete
