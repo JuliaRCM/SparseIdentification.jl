@@ -6,7 +6,8 @@ using GeometricBase: CanonicalHamiltonianSystem, StateData
     identify(problem::ReducedComplexityModeling.TrainingData, method::HamiltonianSINDy; kwargs...)
 
 Identify the Hamiltonian of a `ReducedComplexityModeling.TrainingData{<:IntrinsicSpace, StateData,
-CanonicalHamiltonianSystem}`, whose states are canonical `(q, p)`, `q` first.
+CanonicalHamiltonianSystem}`, whose states are canonical `(q, p)`, `q` first. Requires
+`method.structure isa CanonicalSymplectic`.
 
 The states are along the last dimension: a `d×N` matrix is one trajectory, a `d×M×N` array holds
 `M` of them, and consecutive times are paired within each member. The times must be one
@@ -29,6 +30,9 @@ result = identify(data, method)
 function identify(
         problem::RCM.TrainingData{<:IntrinsicSpace, StateData, CanonicalHamiltonianSystem},
         method::HamiltonianSINDy; kwargs...)
+    method.structure isa CanonicalSymplectic || throw(ArgumentError(
+        "identify(::TrainingData{..., CanonicalHamiltonianSystem}, ::HamiltonianSINDy) " *
+        "requires CanonicalSymplectic() structure, got $(typeof(method.structure))"))
     identify(_trajectory_data(problem), method; kwargs...)
 end
 

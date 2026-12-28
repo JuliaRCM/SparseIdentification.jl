@@ -304,6 +304,14 @@ end
     # canonical.
     @test_throws r"^ArgumentError: SINDy cannot be applied to TrainingData\. " identify(
         canonical_data(zs), SINDy(CompoundBasis(polyorder = 2); λ = 0.05))
+
+    # Noncanonical `HamiltonianSINDy` structures are refused on `CanonicalHamiltonianSystem`
+    # `TrainingData`, while canonical `HamiltonianSINDy` succeeds.
+    for st in (ConstantStructure([0 1; -1 0]), PoissonStructure(z -> [0 1; -1 0]))
+        m_nc = HamiltonianSINDy(λ = 0.3, integrator_timestep = Δt, polyorder = 2; structure = st)
+        @test_throws r"^ArgumentError: identify\(::TrainingData\{\.\.\., CanonicalHamiltonianSystem\}, ::HamiltonianSINDy\) requires CanonicalSymplectic\(\) structure" identify(
+            canonical_data(zs), m_nc)
+    end
 end
 
 struct ZeroBasedRCM3D{T, A <: AbstractArray{T, 3}} <: AbstractArray{T, 3}
