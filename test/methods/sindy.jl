@@ -1060,7 +1060,7 @@ end
     @test isempty(last(values(ps_z)).w)
     @test chain_z([0.7, -0.3], ps_z) == [0.0, 0.0]
 
-    # 0-term basis and 0-row coefficient matrix throw anchored ArgumentError (kills OWN7).
+    # 0-term basis and 0-row coefficient matrix throw anchored ArgumentError.
     res_empty = SINDyResult(SINDy(TrigonometricBasis(0); λ = 0.05), zeros(Float64, 0, 2))
     @test_throws r"^ArgumentError: symbolic_chain requires a basis with at least one term, got 0 terms$" symbolic_chain(
         res_empty)
@@ -1149,7 +1149,7 @@ end
 end
 
 @testset "Parametric Chain SINDy unit checks" begin
-    # Case A with distractor (kills MU13 and MU15 in unit suite).
+    # Case A with distractor: VariableProjection and sequential thresholding.
     chain_a = NestedSymbolicChain(
         PolynomialLayer(1, 1), Linear(1, 3), DictionaryLayer(3, (exp, sin, cos)), Linear(3, 1))
     x1 = reshape(collect(range(-1.5, 1.5; length = 50)), 1, :)
@@ -1163,14 +1163,14 @@ end
     @test isapprox(θ_a[5], -1.3; atol = 1e-8)
     @test θ_a[6] === 0.0
 
-    # Case C (empty linear partition, kills MU14 in unit suite).
+    # Case C (empty linear partition).
     chain_c = NestedSymbolicChain(
         PolynomialLayer(1, 1), Linear(1, 1), DictionaryLayer(1, (sin,)))
     res_c = identify(SINDyData(x1, sin.(1.7 .* x1)), SINDy(chain_c; λ = 0.05);
         initial_params = [1.4])
     @test isapprox(parameters(res_c)[1], 1.7; atol = 1e-8)
 
-    # Guards: linear solver (MU16), constraints, normalize_columns, initial_params (OWN12), tiny-signal STALLED.
+    # Guards: linear solver, constraints, normalize_columns, initial_params, STALLED.
     data_1d = SINDyData(x1, dx1)
     @test_throws r"^ArgumentError: parametric Chain with nonlinear parameters requires a nonlinear solver" identify(
         data_1d, SINDy(chain_a; λ = 0.05); solver = JuliaLeastSquare())

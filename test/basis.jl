@@ -338,13 +338,13 @@ end
 end
 
 @testset "Differences sign, unrelated NaN isolation, and Chain guards" begin
-    # Consecutive Differences sign: z[i+1] - z[i] (kills MU2).
+    # Consecutive Differences sign: z[i+1] - z[i].
     x_asym = [1.0, 4.0, 2.0]
     b_consec = ExponentialBasis(Differences(1:3; consecutive = true); rates = (1.0,))
     Θ_consec = evaluate(x_asym, b_consec)
     @test isapprox(vec(Θ_consec), [exp(3.0), exp(-2.0)]; rtol = 8 * eps(Float64))
 
-    # All-pairs Differences sign: z[i] - z[j] for i > j (kills OWN1).
+    # All-pairs Differences sign: z[i] - z[j] for i > j.
     b_pairs = ExponentialBasis(Differences(1:3; consecutive = false); rates = (1.0,))
     Θ_pairs = evaluate(x_asym, b_pairs)
     @test isapprox(vec(Θ_pairs), [exp(3.0), exp(1.0), exp(-2.0)]; rtol = 8 * eps(Float64))
@@ -507,7 +507,7 @@ end
     ch_stable = NestedSymbolicChain(PolynomialLayer(2, 2))
     @test eltype(@inferred evaluate(Float32[1.0 2.0; 3.0 4.0], ch_stable)) === Float32
 
-    # Empty Chain guard (kills MU11 in unit suite).
+    # Empty Chain guard.
     empty_ch = Chain()
     @test_throws r"^ArgumentError: Chain must contain at least one layer$" evaluate(
         [1.0; 2.0;;], empty_ch)

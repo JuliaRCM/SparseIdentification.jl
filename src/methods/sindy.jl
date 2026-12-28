@@ -75,7 +75,8 @@ isimplicit(::SINDy) = false
 
 The outcome of [`identify`](@ref) with [`SINDy`](@ref).
 
-Carries the coefficient matrix and the method that produced it. Reach the coefficients with
+Carries the fitted coefficients (a matrix for fixed libraries, or a parameter vector for
+parametric `Chain` models) and the method that produced them. Reach the coefficients with
 `parameters` and the basis they refer to with `basis`; convert to a
 `GeometricEquations.ODEProblem` to integrate the identified system.
 """

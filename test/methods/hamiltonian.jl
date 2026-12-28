@@ -3156,7 +3156,7 @@ end
         @test all(e -> isequal(e, Num(0)), equations(vf_mut))
     end
 
-    # 7) Parameterless Chain dispatch in strip_constants and hamiltonian_functions (kills MU12).
+    # 7) Parameterless Chain dispatch in strip_constants and hamiltonian_functions.
     let
         z2 = Symbolics.variables(:z, 1:2)
         ch_const = NestedSymbolicChain(PolynomialLayer(2, 1; include_constant = true))

@@ -42,9 +42,8 @@ Random.seed!(1234)
 end
 
 @testset "Bases built from the same parameters are equal and hash alike" begin
-    # This is what makes a basis usable as the evaluator cache's key. `Differences` holds a
-    # `Vector{Int}`, so the default identity comparison makes two structurally identical bases
-    # distinct and every `evaluate` recompiles.
+    # `Differences` holds a `Vector{Int}`, so structural equality and hashing ensure two
+    # identically configured bases compare equal and work reliably as dictionary/set keys.
     mk() = ExponentialBasis(Differences(1:3; consecutive = true); rates = (-1.0,))
 
     @test mk() == mk()
