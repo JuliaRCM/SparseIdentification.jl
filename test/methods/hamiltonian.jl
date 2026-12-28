@@ -2116,6 +2116,9 @@ end
             Newton(; linsolve = QRFactorization()),
             Newton(; linsolve = SVDFactorization()),
             Newton(; linsolve = LUFactorization(Float32)),
+            Newton(; linsolve = LUFactorization(Float64)),
+            Newton(; linsolve = QRFactorization(Float32)),
+            Newton(; linsolve = QRFactorization(Float64)),
             Newton(; linsolve = SVDFactorization(Float32)),
             Newton(; linsolve = SVDFactorization(Float64)),
             GaussNewton())
@@ -2138,9 +2141,18 @@ end
                     abstol = bad_tol)
             end
         end
-        for bad_tol in (false, true, :bad, 1.0 + 0.0im)
-            @test_throws r"^ArgumentError: abstol must be finite and > 0, got " ST(;
-                abstol = bad_tol)
+        for bad_tol in (false, true, :bad, 1.0 + 0.0im,
+            -(big(10)^400), -(big(10)^400 // 1), -big"1e400")
+            err = try
+                ST(; abstol = bad_tol)
+                nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError
+            msg = sprint(showerror, err)
+            @test occursin(r"^ArgumentError: abstol must be finite and > 0, got ", msg)
+            @test length(msg) < 200
         end
 
         # Invalid nsubsteps and maxiter.
@@ -2165,6 +2177,10 @@ end
             Newton(; linsolve = CholeskyFactorization()),
             Newton(; linsolve = LDLTFactorization()),
             Newton(; linsolve = LUFactorization(TF32())),
+            Newton(; linsolve = LUFactorization(Float16)),
+            Newton(; linsolve = LUFactorization(BigFloat)),
+            Newton(; linsolve = QRFactorization(Float16)),
+            Newton(; linsolve = QRFactorization(BigFloat)),
             Newton(; linsolve = SVDFactorization(Float16)),
             Newton(; linsolve = SVDFactorization(BigFloat)),
             :bad,
@@ -2210,8 +2226,20 @@ end
 
         @test_throws r"^ArgumentError: stepper abstol 1\.0e300 overflows working precision Float32$" SparseIdentification._stepper_options(
             ST(; abstol = 1e300), Float32)
-        @test_throws r"^ArgumentError: stepper abstol .* overflows working precision Float64$" SparseIdentification._stepper_options(
-            ST(; abstol = big"1e400"), Float64)
+        for big_tol in (big"1e400", big(10)^400, big(10)^400 // 1)
+            err = try
+                SparseIdentification._stepper_options(ST(; abstol = big_tol), Float64)
+                nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError
+            msg = sprint(showerror, err)
+            @test occursin(
+                r"^ArgumentError: stepper abstol .* overflows working precision Float64$",
+                msg)
+            @test length(msg) < 200
+        end
         @test_throws r"^ArgumentError: stepper abstol 1\.0e300 overflows working precision Float32$" identify(
             TrajectoryData([Float32[1.0, -0.5]], [Float32[0.95, -0.6]], 0.1f0),
             HamiltonianSINDy(; λ = 0.05f0, integrator_timestep = 0.1f0, polyorder = 2,
@@ -2654,6 +2682,22 @@ end
             T[one(T), T(NaN)], inv_sqrt_N))
         @test !isfinite(SparseIdentification._scaled_col_norm!(
             T[zero(T), T(NaN)], inv_sqrt_N))
+
+        # Complex entries near `floatmax(T)` must not overflow `hypot` before `1 / √N` scaling.
+        c_big = Complex{T}(T(0.8) * floatmax(T), T(0.8) * floatmax(T))
+        c_col = vcat([c_big], zeros(Complex{T}, 99))
+        sk_c = SparseIdentification._scaled_col_norm!(c_col, inv_sqrt_N)
+        @test isfinite(sk_c)
+        @test isapprox(sk_c, T(0.8) * floatmax(T) * (inv_sqrt_N * sqrt(T(2)));
+            rtol = 8 * eps(T))
+        @test SparseIdentification._scaled_col_norm!(zeros(Complex{T}, 100), inv_sqrt_N) ===
+              zero(T)
+        @test !isfinite(SparseIdentification._scaled_col_norm!(
+            Complex{T}[Complex{T}(T(NaN), one(T)), zero(Complex{T})], inv_sqrt_N))
+        @test !isfinite(SparseIdentification._scaled_col_norm!(
+            Complex{T}[Complex{T}(one(T), T(Inf)), zero(Complex{T})], inv_sqrt_N))
+        @test !isfinite(SparseIdentification._scaled_col_norm!(
+            Complex{T}[Complex{T}(T(Inf), T(NaN)), zero(Complex{T})], inv_sqrt_N))
     end
 
     # End-to-end `normalize_columns = true` at extreme snapshot magnitude without norm overflow.
