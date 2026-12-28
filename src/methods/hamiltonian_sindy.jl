@@ -774,8 +774,10 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
 
     fθ = hfuns.ż
     xs, ys = _as_vector_of_states(problem.x), _as_vector_of_states(problem.y)
-    T_base = float(promote_type(_states_eltype(xs), _states_eltype(ys),
-        typeof(method.integrator_timestep), typeof(method.λ), typeof(method.γ)))
+    T_base = _structure_work_type(
+        float(promote_type(_states_eltype(xs), _states_eltype(ys),
+            typeof(method.integrator_timestep), typeof(method.λ), typeof(method.γ))),
+        hfuns.structure)
     T = constraints isa LinearConstraints ?
         float(promote_type(T_base, eltype(constraints.C))) : T_base
     R = real(T)
@@ -893,8 +895,10 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
     _check_hfuns_dimension(hfuns, nd, "SINDyData")
     _validate_hamiltonian_constraints(constraints, hfuns.nparam)
 
-    T = _concrete_numeric_float_type(
-        promote_type(_data_eltype(problem.x), _data_eltype(problem.ẋ)))
+    T = _structure_work_type(
+        _concrete_numeric_float_type(
+            promote_type(_data_eltype(problem.x), _data_eltype(problem.ẋ))),
+        hfuns.structure)
     X_mat = _as_typed_matrix(problem.x, T)
     dX_mat = _as_typed_matrix(problem.ẋ, T)
     all(isfinite, X_mat) ||
@@ -926,29 +930,71 @@ function identify(problem::SINDyData, method::HamiltonianSINDy;
     HamiltonianSINDyResult(method, coeffs, hfuns)
 end
 
+function _extract_hamiltonian_coefficients(parameters, nparam::Int)
+    (hasproperty(parameters, :a) && parameters.a isa AbstractVector) || throw(ArgumentError(
+        "parameters must provide an AbstractVector field :a matching the Hamiltonian " *
+        "coefficients, got $(typeof(parameters))"))
+    a = parameters.a
+    Base.require_one_based_indexing(a)
+    length(a) == nparam || throw(DimensionMismatch(
+        "parameters.a has length $(length(a)), expected $nparam"))
+    return a
+end
+
+function _validate_vectorfield_state(dz, z, statedim::Int)
+    Base.require_one_based_indexing(dz, z)
+    length(z) == statedim || throw(DimensionMismatch(
+        "HamiltonianSINDyVectorField expects state vector z of length $statedim, " *
+        "got $(length(z))"))
+    length(dz) == statedim || throw(DimensionMismatch(
+        "HamiltonianSINDyVectorField expects output vector dz of length $statedim, " *
+        "got $(length(dz))"))
+    return nothing
+end
+
 """
     HamiltonianSINDyVectorField(result)
 
 The identified Hamiltonian or Poisson vector field `B(z) ∇H`, callable as `vf(dz, z)` and
 in the `GeometricEquations` convention `vf(dz, t, z, params)`.
+
+In the four-argument form, `params.a` supplies the coefficients when `params` is neither
+`nothing` nor `GeometricBase.NullParameters`; otherwise the stored `vf.coefficients` are
+used.
 """
 struct HamiltonianSINDyVectorField{DT, CT, GHT} <: VectorField
     coefficients::CT
     fθ::GHT
+    statedim::Int
 
-    function HamiltonianSINDyVectorField(coefficients::CT,
-            fθ::GHT) where {DT, CT <: AbstractVector{DT}, GHT}
-        new{DT, CT, GHT}(coefficients, fθ)
+    function HamiltonianSINDyVectorField(coefficients::CT, fθ::GHT,
+            statedim::Int) where {DT, CT <: AbstractVector{DT}, GHT}
+        Base.require_one_based_indexing(coefficients)
+        statedim ≥ 2 || throw(ArgumentError(
+            "HamiltonianSINDyVectorField state dimension must be ≥ 2, got $statedim"))
+        new{DT, CT, GHT}(coefficients, fθ, statedim)
     end
 end
 
 function HamiltonianSINDyVectorField(result::HamiltonianSINDyResult)
-    HamiltonianSINDyVectorField(result.coefficients, result.hamiltonian.ż)
+    length(result.coefficients) == result.hamiltonian.nparam || throw(DimensionMismatch(
+        "result.coefficients has length $(length(result.coefficients)), " *
+        "expected $(result.hamiltonian.nparam)"))
+    HamiltonianSINDyVectorField(
+        result.coefficients, result.hamiltonian.ż, statedimension(result))
 end
 
 function (vf::HamiltonianSINDyVectorField)(dz, z)
+    _validate_vectorfield_state(dz, z, vf.statedim)
     vf.fθ(dz, z, vf.coefficients)
     return dz
 end
 
-(vf::HamiltonianSINDyVectorField)(dz, t::Number, z::AbstractVector, params) = vf(dz, z)
+function (vf::HamiltonianSINDyVectorField)(dz, t::Number, z::AbstractVector, params)
+    _validate_vectorfield_state(dz, z, vf.statedim)
+    coeffs = (params === nothing || params isa GeometricBase.NullParameters) ?
+             vf.coefficients :
+             _extract_hamiltonian_coefficients(params, length(vf.coefficients))
+    vf.fθ(dz, z, coeffs)
+    return dz
+end

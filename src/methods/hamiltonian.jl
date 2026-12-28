@@ -141,6 +141,11 @@ function _normalize_structure(s)
         "got $(typeof(s))"))
 end
 
+_structure_work_type(::Type{T}, ::AbstractSymplecticStructure) where {T} = T
+function _structure_work_type(::Type{T}, s::ConstantStructure) where {T}
+    return eltype(s.B) <: Complex ? complex(T) : T
+end
+
 function _validate_structure_on_states(::CanonicalSymplectic, xs, nd::Int)
     return nothing
 end
@@ -197,6 +202,18 @@ function (f::_NumericPoissonField)(out, z, a)
     return out
 end
 
+function _symbolic_has_nonfinite(x)
+    if x isa Complex
+        return _symbolic_has_nonfinite(real(x)) || _symbolic_has_nonfinite(imag(x))
+    end
+    u = Symbolics.unwrap(x)
+    u isa Number && return !isfinite(u)
+    v = Symbolics.unwrap_const(u)
+    v isa Number && return !isfinite(v)
+    Symbolics.iscall(u) && return any(_symbolic_has_nonfinite, Symbolics.arguments(u))
+    return false
+end
+
 function _try_symbolic_poisson_matrix(B, z::Vector{Num}, nd::Int)
     B_sym = try
         B(z)
@@ -205,7 +222,8 @@ function _try_symbolic_poisson_matrix(B, z::Vector{Num}, nd::Int)
         return nothing
     end
     _check_poisson_matrix_shape(B_sym, nd)
-    all(x -> x isa Real && isfinite(x), B_sym) || return nothing
+    all(x -> x isa Real && isfinite(x) && !_symbolic_has_nonfinite(x), B_sym) ||
+        return nothing
     return B_sym
 end
 
@@ -374,7 +392,7 @@ function _build_hamiltonian_functions(
         @RuntimeGeneratedFunction(build_function(ż_expr, z, a)[2])
     else
         ∇H_fn = @RuntimeGeneratedFunction(build_function(∇H, z, a)[2])
-        _ConstantPoissonField(s.B, ∇H_fn)
+        _ConstantPoissonField(copy(s.B), ∇H_fn)
     end
     return HamiltonianFunctions(Hfun, nothing, nothing, ż, 0, nd, nparam, s)
 end

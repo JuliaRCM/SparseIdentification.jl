@@ -295,7 +295,7 @@ function identify(problem::WeakData, method::HamiltonianSINDy;
     hfuns = _hamiltonian_functions_for_dim(method, nd)
     _validate_hamiltonian_constraints(constraints, hfuns.nparam)
 
-    T = _weak_work_type(problem)
+    T = _structure_work_type(_weak_work_type(problem), hfuns.structure)
     R = real(T)
     X_mat = _as_typed_matrix(problem.x, T)
     all(isfinite, X_mat) ||

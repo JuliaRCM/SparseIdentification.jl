@@ -33,17 +33,6 @@ function GeometricEquations.ODEProblem(result::SINDyResult, timespan, timestep, 
         SINDyVectorField(result), timespan, timestep, ics...; kwargs...)
 end
 
-function _extract_hamiltonian_coefficients(parameters, nparam::Int)
-    (hasproperty(parameters, :a) && parameters.a isa AbstractVector) || throw(ArgumentError(
-        "parameters must provide an AbstractVector field :a matching the Hamiltonian " *
-        "coefficients, got $(typeof(parameters))"))
-    a = parameters.a
-    Base.require_one_based_indexing(a)
-    length(a) == nparam || throw(DimensionMismatch(
-        "parameters.a has length $(length(a)), expected $nparam"))
-    return a
-end
-
 function _hamiltonian_invariant(funs::HamiltonianFunctions)
     nd = statedimension(funs)
     nparam = funs.nparam
@@ -86,7 +75,7 @@ function GeometricEquations.ODEProblem(result::HamiltonianSINDyResult, timespan,
         kwargs...)
     coeffs = _extract_hamiltonian_coefficients(parameters, result.hamiltonian.nparam)
     GeometricEquations.ODEProblem(
-        HamiltonianSINDyVectorField(coeffs, result.hamiltonian.ż),
+        HamiltonianSINDyVectorField(coeffs, result.hamiltonian.ż, statedimension(result)),
         timespan, timestep, ics...;
         parameters = parameters, invariants = invariants, kwargs...)
 end
