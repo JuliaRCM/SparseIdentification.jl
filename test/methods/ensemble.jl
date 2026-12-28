@@ -867,6 +867,9 @@ end
             @test all(r -> eltype(parameters(r)) === T, psr_tr.results)
             @test psr_tr.best_index == 2
             @test psr_tr.nterms[psr_tr.best_index] == 2
+            @test psr_tr.nterms[3] == 0
+            expected_zero_mse = sum(abs2, Z_tr1 .- Z_tr0) / T(length(Z_tr0))
+            @test isapprox(psr_tr.losses[3], expected_zero_mse; rtol = T(1e-5))
         end
     end
 

@@ -1,11 +1,12 @@
 using GeometricBase: GeometricBase, interface_violations
 using GeometricEquations: GeometricEquations, HODEProblem, ODEProblem
 using GeometricIntegrators: ImplicitMidpoint, integrate
-using GeometricSolvers: GeometricSolvers, Anderson, Broyden, CholeskyFactorization,
-                        Fallback, GMRES, GaussNewton, KroneckerFactorization,
-                        LDLTFactorization, LUFactorization, LeastSquaresProblem,
-                        LeftPreconditioned, Newton, Options, Picard, QRFactorization,
-                        SVDFactorization, TF32, UMFPACKFactorization, init
+using GeometricSolvers: GeometricSolvers, Anderson, Backtracking, Bisection, Broyden,
+                        CholeskyFactorization, DogLeg, Fallback, GMRES, GaussNewton,
+                        KroneckerFactorization, LDLTFactorization, LUFactorization,
+                        LeastSquaresProblem, LeftPreconditioned, LevenbergMarquardt,
+                        Newton, Options, Picard, QRFactorization, SVDFactorization,
+                        Static, StrongWolfe, TF32, UMFPACKFactorization, init
 using LinearAlgebra
 using Random
 using SparseIdentification
@@ -2104,12 +2105,19 @@ end
         @test s_def.solver == Newton()
         @test all(isconcretetype, fieldtypes(typeof(s_def)))
 
-        # Valid solvers: Picard and Newton with dense general factorisations.
-        for slv in (Picard(), Picard(; damping = 0.8), Newton(),
+        # Valid solvers: Picard (with line-search globalizations) and Newton with dense general factorisations.
+        for slv in (Picard(), Picard(; damping = 0.8),
+            Picard(; globalization = Static()),
+            Picard(; globalization = Backtracking()),
+            Picard(; globalization = Bisection()),
+            Picard(; globalization = StrongWolfe()),
+            Newton(),
             Newton(; linsolve = LUFactorization()),
             Newton(; linsolve = QRFactorization()),
             Newton(; linsolve = SVDFactorization()),
             Newton(; linsolve = LUFactorization(Float32)),
+            Newton(; linsolve = SVDFactorization(Float32)),
+            Newton(; linsolve = SVDFactorization(Float64)),
             GaussNewton())
             s_ok = ST(; nsubsteps = 3, abstol = 1.0f-6, maxiter = 25, solver = slv)
             @test s_ok.nsubsteps === 3
@@ -2143,26 +2151,83 @@ end
                 maxiter = bad_n)
         end
 
-        # Invalid nonlinear solvers rejected at construction.
+        # Invalid nonlinear solvers rejected at construction with concise messages (< 200 chars).
         bad_solvers = (
             Anderson(),
             Broyden(),
             Fallback(Picard(), Newton()),
             LeftPreconditioned(Picard(), Newton()),
+            Picard(; globalization = LevenbergMarquardt()),
+            Picard(; globalization = DogLeg()),
             Newton(; linsolve = GMRES()),
             Newton(; linsolve = UMFPACKFactorization()),
             Newton(; linsolve = KroneckerFactorization()),
             Newton(; linsolve = CholeskyFactorization()),
             Newton(; linsolve = LDLTFactorization()),
             Newton(; linsolve = LUFactorization(TF32())),
+            Newton(; linsolve = SVDFactorization(Float16)),
+            Newton(; linsolve = SVDFactorization(BigFloat)),
             :bad,
             42,
             JuliaLeastSquare()
         )
         for bad_slv in bad_solvers
-            @test_throws r"^ArgumentError: stepper solver must be Picard or Newton with a dense general factorisation" ST(;
-                solver = bad_slv)
+            err = try
+                ST(; solver = bad_slv)
+                nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError
+            msg = sprint(showerror, err)
+            @test occursin(
+                r"^ArgumentError: stepper solver must be Picard or Newton with a dense general factorisation",
+                msg)
+            @test length(msg) < 200
         end
+
+        # Direct `_stepper_options` tolerances and overflowing `abstol` guard in working precision R.
+        opts64 = SparseIdentification._stepper_options(
+            ST(; abstol = 1e-12, maxiter = 37), Float64)
+        @test opts64.f_abstol === 1e-12
+        @test opts64.f_reltol === 1e-12
+        @test opts64.x_abstol === 1e-12
+        @test opts64.max_iterations == 37
+
+        opts32_floor = SparseIdentification._stepper_options(
+            ST(; abstol = 1e-12, maxiter = 37), Float32)
+        @test opts32_floor.f_abstol === 16.0f0 * eps(Float32)
+        @test opts32_floor.f_reltol === 16.0f0 * eps(Float32)
+        @test opts32_floor.x_abstol === 16.0f0 * eps(Float32)
+        @test opts32_floor.max_iterations == 37
+
+        opts32_hi = SparseIdentification._stepper_options(
+            ST(; abstol = 1e-3, maxiter = 20), Float32)
+        @test opts32_hi.f_abstol === Float32(1e-3)
+        @test opts32_hi.f_reltol === Float32(1e-3)
+        @test opts32_hi.x_abstol === Float32(1e-3)
+        @test opts32_hi.max_iterations == 20
+
+        @test_throws r"^ArgumentError: stepper abstol 1\.0e300 overflows working precision Float32$" SparseIdentification._stepper_options(
+            ST(; abstol = 1e300), Float32)
+        @test_throws r"^ArgumentError: stepper abstol .* overflows working precision Float64$" SparseIdentification._stepper_options(
+            ST(; abstol = big"1e400"), Float64)
+        @test_throws r"^ArgumentError: stepper abstol 1\.0e300 overflows working precision Float32$" identify(
+            TrajectoryData([Float32[1.0, -0.5]], [Float32[0.95, -0.6]], 0.1f0),
+            HamiltonianSINDy(; λ = 0.05f0, integrator_timestep = 0.1f0, polyorder = 2,
+                stepper = ST(; abstol = 1e300)))
+
+        # `refactorize = true` refreshes a reused Newton factor across changed parameters.
+        hf_ho_rf = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 1)
+        st_rf = ST(; maxiter = 1, abstol = 1e-12, solver = Newton(; reuse = 5, keep_factor = true))
+        flow_rf! = SparseIdentification._flow_map_residual(
+            st_rf, hf_ho_rf.ż, [Float64[1.0, -0.5]], [Float64[1.0, -0.5]], 0.2, 5, Float64)
+        r_rf1 = zeros(2)
+        r_rf2 = zeros(2)
+        flow_rf!(r_rf1, [0.0, 0.0, 0.5, 0.0, 0.5])
+        flow_rf!(r_rf2, [0.0, 0.0, 5.0, 0.0, 5.0])
+        @test all(isfinite, r_rf1)
+        @test all(isfinite, r_rf2)
 
         # Concrete fields on HamiltonianSINDy carrying the stepper.
         m_st = HamiltonianSINDy(; polyorder = 2, stepper = s_def)
@@ -2230,6 +2295,31 @@ end
     err_g2_sub2 = 0.5 * (abs(ag_sub2[3] - 0.5) + abs(ag_sub2[5] - 0.5))
     @test 1.8 ≤ log2(err_mid[1] / err_mid_sub2) ≤ 2.2
     @test 3.8 ≤ log2(err_g2[1] / err_g2_sub2) ≤ 4.2
+
+    # Substepping (`nsubsteps = 2` vs `nsubsteps = 1`) also reduces bias in Float32.
+    Δt32_sub = 1.0f0
+    x32_sub = [Float32.(z) for z in x64]
+    R32_sub = Float32[cos(1.0) sin(1.0); -sin(1.0) cos(1.0)]
+    td32_sub = TrajectoryData(x32_sub, [R32_sub * z for z in x32_sub], Δt32_sub)
+    am32_1 = parameters(identify(td32_sub,
+        HamiltonianSINDy(; λ = 0.05f0, integrator_timestep = Δt32_sub, polyorder = 2,
+            stepper = ImplicitMidpointStep(; nsubsteps = 1))))
+    am32_2 = parameters(identify(td32_sub,
+        HamiltonianSINDy(; λ = 0.05f0, integrator_timestep = Δt32_sub, polyorder = 2,
+            stepper = ImplicitMidpointStep(; nsubsteps = 2))))
+    ag32_1 = parameters(identify(td32_sub,
+        HamiltonianSINDy(; λ = 0.05f0, integrator_timestep = Δt32_sub, polyorder = 2,
+            stepper = Gauss2Step(; nsubsteps = 1))))
+    ag32_2 = parameters(identify(td32_sub,
+        HamiltonianSINDy(; λ = 0.05f0, integrator_timestep = Δt32_sub, polyorder = 2,
+            stepper = Gauss2Step(; nsubsteps = 2))))
+    @test eltype(am32_2) === Float32 && eltype(ag32_2) === Float32
+    err32_m1 = 0.5f0 * (abs(am32_1[3] - 0.5f0) + abs(am32_1[5] - 0.5f0))
+    err32_m2 = 0.5f0 * (abs(am32_2[3] - 0.5f0) + abs(am32_2[5] - 0.5f0))
+    err32_g1 = 0.5f0 * (abs(ag32_1[3] - 0.5f0) + abs(ag32_1[5] - 0.5f0))
+    err32_g2 = 0.5f0 * (abs(ag32_2[3] - 0.5f0) + abs(ag32_2[5] - 0.5f0))
+    @test 1.8f0 ≤ log2(err32_m1 / err32_m2) ≤ 2.3f0
+    @test 3.5f0 ≤ log2(err32_g1 / err32_g2) ≤ 4.5f0
 
     # High-precision inner convergence check for `f_reltol = tol_eff`:
     # At scale ‖z‖ ≈ 10 and Δt = 0.25 with `Picard()`, default `f_reltol = √eps(Float64) ≈ 1.5e-8`
@@ -2361,11 +2451,11 @@ end
         # `identify` rejects the unconverged inner solve cleanly via NonlinearLeastSquaresSolver:
         # unconstrained rejects NaN trial steps and fails to converge; starting at a constrained
         # non-converging point triggers `code = NONFINITE` immediately.
-        @test_throws r"NonlinearLeastSquaresSolver did not converge: code = (STALLED|NONFINITE)" identify(
+        @test_throws r"^NonlinearLeastSquaresSolver did not converge: code = (STALLED|NONFINITE)" identify(
             TrajectoryData(xs, ys, Δt),
             HamiltonianSINDy(; λ = 0.05, integrator_timestep = Δt, polyorder = 4,
                 nloops = 0, stepper = st_nc))
-        @test_throws r"NonlinearLeastSquaresSolver did not converge: code = NONFINITE" identify(
+        @test_throws r"^NonlinearLeastSquaresSolver did not converge: code = NONFINITE" identify(
             TrajectoryData(xs, ys, Δt),
             HamiltonianSINDy(; λ = 0.05, integrator_timestep = Δt, polyorder = 4,
                 nloops = 0, stepper = st_nc);
@@ -2427,7 +2517,11 @@ end
                 @test isapprox(a, a_nl_true; atol = atol_nl)
             end
 
-            for st in (Gauss2Step(; solver = Newton()), Gauss2Step(; solver = Picard()))
+            for st in (
+                Gauss2Step(; solver = Newton()),
+                Gauss2Step(; solver = Picard()),
+                Gauss2Step(; solver = Newton(; linsolve = QRFactorization())),
+                Gauss2Step(; solver = Newton(; linsolve = SVDFactorization())))
                 res = identify(td_g2,
                     HamiltonianSINDy(;
                         λ = T(0.05), integrator_timestep = Δt, polyorder = 4,
@@ -2454,7 +2548,8 @@ end
         end
     end
 
-    # (b) Noncanonical charged particle & 3D rigid body with Gauss2Step and Picard in Float32 & Float64.
+    # (b) Noncanonical charged particle & 3D rigid body with ImplicitMidpointStep and Gauss2Step
+    # (both Newton and Picard) in Float32 & Float64.
     for T in (Float32, Float64)
         Δt = T(0.02)
         E0, B0, B1 = T(0.5), T(1.0), T(0.5)
@@ -2469,15 +2564,25 @@ end
         for seed in (6411, 6412)
             rng = MersenneTwister(seed)
             xs_cp = [T.(randn(rng, 4)) for _ in 1:60]
+            ys_cp_mid = [_noncanon_midpoint_step(rhs_cp, x, Δt) for x in xs_cp]
             ys_cp_g2 = [_gauss2_step(rhs_cp, x, Δt) for x in xs_cp]
-            res_cp = identify(TrajectoryData(xs_cp, ys_cp_g2, Δt),
-                HamiltonianSINDy(; λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
-                    structure = ps_cp, stepper = Gauss2Step()))
-            a_cp = parameters(res_cp)
-            @test eltype(a_cp) === T
-            @test nterms(res_cp) == 3
-            @test all(iszero, a_cp[setdiff(1:14, [1, 12, 14])])
-            @test isapprox(a_cp, a_cp_true; atol = atol_nc)
+            td_cp_mid = TrajectoryData(xs_cp, ys_cp_mid, Δt)
+            td_cp_g2 = TrajectoryData(xs_cp, ys_cp_g2, Δt)
+            for (td_cp, st_cp) in (
+                (td_cp_mid, ImplicitMidpointStep(; solver = Newton())),
+                (td_cp_mid, ImplicitMidpointStep(; solver = Picard())),
+                (td_cp_g2, Gauss2Step(; solver = Newton())),
+                (td_cp_g2, Gauss2Step(; solver = Picard())))
+                res_cp = identify(td_cp,
+                    HamiltonianSINDy(;
+                        λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
+                        structure = ps_cp, stepper = st_cp))
+                a_cp = parameters(res_cp)
+                @test eltype(a_cp) === T
+                @test nterms(res_cp) == 3
+                @test all(iszero, a_cp[setdiff(1:14, [1, 12, 14])])
+                @test isapprox(a_cp, a_cp_true; atol = atol_nc)
+            end
         end
 
         invI = T.(1.0 ./ (1.0, 2.0, 4.0))
@@ -2488,17 +2593,80 @@ end
         for seed in (6421, 6422)
             rng = MersenneTwister(seed)
             xs_rb = [T.(randn(rng, 3)) for _ in 1:60]
+            ys_rb_mid = [_noncanon_midpoint_step(rhs_rb, x, Δt) for x in xs_rb]
             ys_rb_g2 = [_gauss2_step(rhs_rb, x, Δt) for x in xs_rb]
-            res_rb = identify(TrajectoryData(xs_rb, ys_rb_g2, Δt),
-                HamiltonianSINDy(basis_rb; λ = T(0.05), integrator_timestep = Δt,
-                    structure = ps_rb, stepper = Gauss2Step());
-                constraints = fixed(6, 6 => T(0.125)))
-            a_rb = parameters(res_rb)
-            @test eltype(a_rb) === T
-            @test nterms(res_rb) == 3
-            @test all(iszero, a_rb[[2, 3, 5]])
-            @test isapprox(a_rb, a_rb_true; atol = atol_nc)
+            td_rb_mid = TrajectoryData(xs_rb, ys_rb_mid, Δt)
+            td_rb_g2 = TrajectoryData(xs_rb, ys_rb_g2, Δt)
+            for (td_rb, st_rb) in (
+                (td_rb_mid, ImplicitMidpointStep(; solver = Newton())),
+                (td_rb_mid, ImplicitMidpointStep(; solver = Picard())),
+                (td_rb_g2, Gauss2Step(; solver = Newton())),
+                (td_rb_g2, Gauss2Step(; solver = Picard())))
+                res_rb = identify(td_rb,
+                    HamiltonianSINDy(basis_rb; λ = T(0.05), integrator_timestep = Δt,
+                        structure = ps_rb, stepper = st_rb);
+                    constraints = fixed(6, 6 => T(0.125)))
+                a_rb = parameters(res_rb)
+                @test eltype(a_rb) === T
+                @test nterms(res_rb) == 3
+                @test all(iszero, a_rb[[2, 3, 5]])
+                @test isapprox(a_rb, a_rb_true; atol = atol_nc)
+            end
         end
+    end
+end
+
+@testset "Flow-map extreme-scale guards (Gauss2Step half-floatmax and column norms)" begin
+    # Gauss2Step must not overflow `k₁ + k₂` before multiplying by `half_h` near `floatmax(T) / 2`.
+    hf_ho = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 1)
+    for T in (Float32, Float64)
+        sc = floatmax(T) / T(2)
+        xs = [T[sc, -sc]]
+        ys = [T[sc, -sc]]
+        Δt = T(0.01)
+        a = T[0, 0, 0.5, 0, 0.5]
+
+        f_mid! = SparseIdentification._flow_map_residual(
+            ImplicitMidpointStep(), hf_ho.ż, xs, ys, Δt, hf_ho.nparam, T)
+        f_g2! = SparseIdentification._flow_map_residual(
+            Gauss2Step(), hf_ho.ż, xs, ys, Δt, hf_ho.nparam, T)
+        rm = zeros(T, 2)
+        rg = zeros(T, 2)
+        f_mid!(rm, a)
+        f_g2!(rg, a)
+        @test all(isfinite, rm)
+        @test all(isfinite, rg)
+        @test isapprox(rg, rm; rtol = T(1e-3))
+    end
+
+    # Overflow- and underflow-safe `1 / √N`-scaled column norms (`_scaled_col_norm!`).
+    for (T, big_val) in ((Float32, 2.0f38), (Float64, floatmax(Float64) / 2))
+        inv_sqrt_N = inv(sqrt(T(100)))
+        for val in (big_val, floatmin(T), nextfloat(zero(T)))
+            sk = SparseIdentification._scaled_col_norm!(fill(val, 100), inv_sqrt_N)
+            @test isfinite(sk)
+            @test isapprox(sk, val; rtol = 8 * eps(T))
+        end
+        @test SparseIdentification._scaled_col_norm!(zeros(T, 100), inv_sqrt_N) === zero(T)
+        @test !isfinite(SparseIdentification._scaled_col_norm!(
+            T[one(T), T(Inf)], inv_sqrt_N))
+        @test !isfinite(SparseIdentification._scaled_col_norm!(
+            T[one(T), T(NaN)], inv_sqrt_N))
+        @test !isfinite(SparseIdentification._scaled_col_norm!(
+            T[zero(T), T(NaN)], inv_sqrt_N))
+    end
+
+    # End-to-end `normalize_columns = true` at extreme snapshot magnitude without norm overflow.
+    for (T, q_val) in ((Float32, 1.0f38), (Float64, 5.0e307))
+        x_ov = [T[q_val, zero(T)] for _ in 1:100]
+        y_ov = [copy(x) for x in x_ov]
+        res = identify(TrajectoryData(x_ov, y_ov, one(T)),
+            HamiltonianSINDy(; λ = T(0.05), integrator_timestep = one(T), polyorder = 2,
+                normalize_columns = true, nloops = 0);
+            constraints = fixed(5, 1 => zero(T), 2 => zero(T), 3 => zero(T), 4 => zero(T),
+                5 => zero(T)))
+        @test all(iszero, parameters(res))
+        @test eltype(parameters(res)) === T
     end
 end
 
@@ -2722,7 +2890,7 @@ end
     dX64 = reduce(hcat, [[X64[2, j], -X64[1, j]] for j in 1:50])
     Δt64 = 0.01
     xs64 = [randn(rng, 2) for _ in 1:50]
-    ys64 = [_noncanon_midpoint_step(z -> [z[2], -z[1]], x, Δt64, 4) for x in xs64]
+    ys64 = [_noncanon_midpoint_step(z -> [z[2], -z[1]], x, Δt64) for x in xs64]
 
     # For B = [0 im; -im 0] and H = -0.5im (q² + p²), B ∇H = [p, -q] (real dynamics).
     # Complex ConstantStructure promotes T to complex(T) while preserving real precision T.

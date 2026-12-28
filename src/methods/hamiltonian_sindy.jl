@@ -4,14 +4,32 @@
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 
 function _is_valid_stepper_linsolve(
-        ::Union{LUFactorization{TF}, QRFactorization{TF}, SVDFactorization{TF}}) where {TF}
+        ::Union{LUFactorization{TF}, QRFactorization{TF}}) where {TF}
     TF === Nothing || (isconcretetype(TF) && TF <: AbstractFloat)
+end
+function _is_valid_stepper_linsolve(::SVDFactorization{TF}) where {TF}
+    TF === Nothing || TF === Float32 || TF === Float64
 end
 _is_valid_stepper_linsolve(_) = false
 
-_is_valid_stepper_solver(::Picard) = true
+_is_valid_picard_globalization(::Union{Static, Backtracking, Bisection, StrongWolfe}) = true
+_is_valid_picard_globalization(_) = false
+
+_is_valid_stepper_solver(m::Picard) = _is_valid_picard_globalization(m.globalization)
 _is_valid_stepper_solver(m::Newton) = _is_valid_stepper_linsolve(m.linsolve)
 _is_valid_stepper_solver(_) = false
+
+function _stepper_solver_summary(solver)
+    if solver isa Newton
+        ls = solver.linsolve
+        ls_str = ls isa Union{LUFactorization, QRFactorization, SVDFactorization} ?
+                 string(typeof(ls)) : string(nameof(typeof(ls)))
+        return "Newton(linsolve = $ls_str)"
+    elseif solver isa Picard
+        return "Picard(globalization = $(nameof(typeof(solver.globalization))))"
+    end
+    return string(nameof(typeof(solver)))
+end
 
 function _validate_stepper_args(nsubsteps::Int, abstol, maxiter::Int, solver)
     nsubsteps ≥ 1 ||
@@ -22,7 +40,7 @@ function _validate_stepper_args(nsubsteps::Int, abstol, maxiter::Int, solver)
         throw(ArgumentError("maxiter must be ≥ 1, got $maxiter"))
     _is_valid_stepper_solver(solver) || throw(ArgumentError(
         "stepper solver must be Picard or Newton with a dense general factorisation " *
-        "(LUFactorization, QRFactorization, or SVDFactorization), got $(repr(solver))"))
+        "(LU/QR/SVD; line-search for Picard), got $(_stepper_solver_summary(solver))"))
     return nothing
 end
 
@@ -44,9 +62,10 @@ Converged 1-stage, 2nd-order symplectic implicit midpoint stepper for [`Hamilton
 flow-map regression.
 
 Each substep of width `h = Δt / nsubsteps` solves `k₁ - f_θ(x + (h / 2) k₁, a) = 0` via
-`GeometricSolvers.NonlinearProblem` with increment `Δx = h k₁`. `solver` must be `Picard` or
-`Newton` with a dense general factorisation (`LUFactorization`, `QRFactorization`, or
-`SVDFactorization`).
+`GeometricSolvers.NonlinearProblem` with increment `Δx = h k₁`. `solver` must be `Picard`
+(with a line-search globalization: `Static`, `Backtracking`, `Bisection`, or `StrongWolfe`)
+or `Newton` with a dense general factorisation (`LUFactorization`, `QRFactorization`, or
+`SVDFactorization` in `Float32`, `Float64`, or default precision).
 """
 struct ImplicitMidpointStep{AT <: Real, MT <: NonlinearMethod} <: AbstractFlowMapStepper
     nsubsteps::Int
@@ -77,8 +96,10 @@ flow-map regression.
 Each substep of width `h = Δt / nsubsteps` solves the coupled stage equations
 `kᵢ - f_θ(x + h Σⱼ aᵢⱼ kⱼ, a) = 0` (`i = 1, 2`) with Butcher coefficients
 `a₁₁ = a₂₂ = 1/4`, `a₁₂ = 1/4 - √3/6`, `a₂₁ = 1/4 + √3/6`, and increment
-`Δx = (h / 2)(k₁ + k₂)`. `solver` must be `Picard` or `Newton` with a dense general
-factorisation (`LUFactorization`, `QRFactorization`, or `SVDFactorization`).
+`Δx = (h / 2)(k₁ + k₂)`. `solver` must be `Picard` (with a line-search globalization:
+`Static`, `Backtracking`, `Bisection`, or `StrongWolfe`) or `Newton` with a dense general
+factorisation (`LUFactorization`, `QRFactorization`, or `SVDFactorization` in `Float32`,
+`Float64`, or default precision).
 """
 struct Gauss2Step{AT <: Real, MT <: NonlinearMethod} <: AbstractFlowMapStepper
     nsubsteps::Int
@@ -415,7 +436,9 @@ end
 
 function _stepper_options(stepper::AbstractFlowMapStepper, ::Type{R}) where {R}
     abstol_R = R(stepper.abstol)
-    tol_eff = isfinite(abstol_R) ? max(abstol_R, R(16) * eps(R)) : floatmax(R)
+    isfinite(abstol_R) || throw(ArgumentError(
+        "stepper abstol $(stepper.abstol) overflows working precision $R"))
+    tol_eff = max(abstol_R, R(16) * eps(R))
     return Options(R;
         f_abstol = tol_eff,
         f_reltol = tol_eff,
@@ -423,9 +446,47 @@ function _stepper_options(stepper::AbstractFlowMapStepper, ::Type{R}) where {R}
         max_iterations = stepper.maxiter)
 end
 
-function _flow_map_residual(stepper::ImplicitMidpointStep, fθ::FT,
+_stage_count(::ImplicitMidpointStep) = 1
+_stage_count(::Gauss2Step) = 2
+
+@inline function _init_stage_guess!(
+        ::ImplicitMidpointStep, k, _f_tmp, fθ::FT, x_cur, a, ::Int) where {FT}
+    fθ(k, x_cur, a)
+    return nothing
+end
+
+@inline function _init_stage_guess!(
+        ::Gauss2Step, k, f_tmp, fθ::FT, x_cur, a, nd::Int) where {FT}
+    fθ(f_tmp, x_cur, a)
+    @inbounds for i in 1:nd
+        fi = f_tmp[i]
+        k[i] = fi
+        k[nd + i] = fi
+    end
+    return nothing
+end
+
+@inline function _accum_stage_increment!(
+        ::ImplicitMidpointStep, Δx, k_sol, h, _half_h, nd::Int)
+    @inbounds for i in 1:nd
+        Δx[i] += h * k_sol[i]
+    end
+    return nothing
+end
+
+@inline function _accum_stage_increment!(
+        ::Gauss2Step, Δx, k_sol, _h, half_h, nd::Int)
+    @inbounds for i in 1:nd
+        # Multiply each stage by `half_h` before summing so `k₁ + k₂` cannot overflow
+        # when both stage derivatives sit near `floatmax(T) / 2`.
+        Δx[i] += half_h * k_sol[i] + half_h * k_sol[nd + i]
+    end
+    return nothing
+end
+
+function _build_flow_map_residual(stepper::S, stage_residual!::SR, fθ::FT,
         xs_T::Vector{Vector{T}}, ys_T::Vector{Vector{T}}, Δt::T, nparam::Int,
-        ::Type{T}) where {FT, T}
+        ::Type{T}) where {S <: AbstractFlowMapStepper, SR, FT, T}
     R = real(T)
     nd = length(first(xs_T))
     m = length(xs_T) * nd
@@ -433,8 +494,93 @@ function _flow_map_residual(stepper::ImplicitMidpointStep, fθ::FT,
     nsub = stepper.nsubsteps
     h = Δt / R(nsub)
     half_h = h / R(2)
+    nstage = _stage_count(stepper)
     nl_method = stepper.solver
     nl_options = _stepper_options(stepper, R)
+
+    nl_prob = NonlinearProblem(stage_residual!)
+    a_primal = zeros(T, nparam)
+    x_cur_primal = copy(first(xs_T))
+    Δx_primal = Vector{T}(undef, nd)
+    f_tmp_primal = Vector{T}(undef, nd)
+    k_primal = zeros(T, nstage * nd)
+    nl_solver = init(
+        nl_prob, k_primal, nl_method, (a_primal, x_cur_primal); options = nl_options)
+
+    function flow_residual!(r, a)
+        ET = eltype(a)
+        if ET === T
+            copyto!(a_primal, a)
+            offset = 0
+            @inbounds for (x₀, x₁) in zip(xs_T, ys_T)
+                copyto!(x_cur_primal, x₀)
+                fill!(Δx_primal, zero(T))
+                for step in 1:nsub
+                    _init_stage_guess!(
+                        stepper, k_primal, f_tmp_primal, fθ, x_cur_primal, a_primal, nd)
+                    k_sol, status = solve!(
+                        nl_solver, k_primal, (a_primal, x_cur_primal); refactorize = true)
+                    if status.code !== SUCCESS
+                        return _fill_nan_range!(r, m, T)
+                    end
+                    _accum_stage_increment!(stepper, Δx_primal, k_sol, h, half_h, nd)
+                    if step < nsub
+                        for i in 1:nd
+                            x_cur_primal[i] = x₀[i] + Δx_primal[i]
+                        end
+                    end
+                end
+                # Accumulate `Δx - (x₁ - x₀)` rather than `(x₀ + Δx) - x₁` to avoid losing low
+                # bits of `Δx` against a large state `x₀`.
+                for i in 1:nd
+                    r[offset + i] = inv_sqrt_N * (Δx_primal[i] - (x₁[i] - x₀[i]))
+                end
+                offset += nd
+            end
+            return r
+        else
+            x_cur = Vector{ET}(undef, nd)
+            Δx = Vector{ET}(undef, nd)
+            f_tmp = Vector{ET}(undef, nd)
+            k_init = Vector{ET}(undef, nstage * nd)
+            offset = 0
+            for (x₀, x₁) in zip(xs_T, ys_T)
+                @inbounds for i in 1:nd
+                    x_cur[i] = x₀[i]
+                    Δx[i] = zero(ET)
+                end
+                for step in 1:nsub
+                    _init_stage_guess!(stepper, k_init, f_tmp, fθ, x_cur, a, nd)
+                    k_sol, status = solve(
+                        nl_prob, k_init, nl_method, (a, x_cur); options = nl_options)
+                    if status.code !== SUCCESS
+                        return _fill_nan_range!(r, m, ET)
+                    end
+                    _accum_stage_increment!(stepper, Δx, k_sol, h, half_h, nd)
+                    if step < nsub
+                        @inbounds for i in 1:nd
+                            x_cur[i] = x₀[i] + Δx[i]
+                        end
+                    end
+                end
+                @inbounds for i in 1:nd
+                    r[offset + i] = inv_sqrt_N * (Δx[i] - (x₁[i] - x₀[i]))
+                end
+                offset += nd
+            end
+            return r
+        end
+    end
+
+    return flow_residual!
+end
+
+function _flow_map_residual(stepper::ImplicitMidpointStep, fθ::FT,
+        xs_T::Vector{Vector{T}}, ys_T::Vector{Vector{T}}, Δt::T, nparam::Int,
+        ::Type{T}) where {FT, T}
+    R = real(T)
+    nd = length(first(xs_T))
+    half_h = (Δt / R(stepper.nsubsteps)) / R(2)
 
     z_primal = Vector{T}(undef, nd)
     f_primal = Vector{T}(undef, nd)
@@ -455,82 +601,8 @@ function _flow_map_residual(stepper::ImplicitMidpointStep, fθ::FT,
         return res
     end
 
-    nl_prob = NonlinearProblem(stage_residual!)
-    a_primal = zeros(T, nparam)
-    x_cur_primal = copy(first(xs_T))
-    Δx_primal = Vector{T}(undef, nd)
-    k_primal = zeros(T, nd)
-    nl_solver = init(
-        nl_prob, k_primal, nl_method, (a_primal, x_cur_primal); options = nl_options)
-
-    function flow_residual!(r, a)
-        ET = eltype(a)
-        if ET === T
-            copyto!(a_primal, a)
-            offset = 0
-            @inbounds for (x₀, x₁) in zip(xs_T, ys_T)
-                copyto!(x_cur_primal, x₀)
-                fill!(Δx_primal, zero(T))
-                for step in 1:nsub
-                    fθ(k_primal, x_cur_primal, a_primal)
-                    k_sol, status = solve!(
-                        nl_solver, k_primal, (a_primal, x_cur_primal); refactorize = true)
-                    if status.code !== SUCCESS
-                        return _fill_nan_range!(r, m, T)
-                    end
-                    for i in 1:nd
-                        Δx_primal[i] += h * k_sol[i]
-                    end
-                    if step < nsub
-                        for i in 1:nd
-                            x_cur_primal[i] = x₀[i] + Δx_primal[i]
-                        end
-                    end
-                end
-                # Accumulate `Δx - (x₁ - x₀)` rather than `(x₀ + Δx) - x₁` to avoid losing low
-                # bits of `Δx` against a large state `x₀`.
-                for i in 1:nd
-                    r[offset + i] = inv_sqrt_N * (Δx_primal[i] - (x₁[i] - x₀[i]))
-                end
-                offset += nd
-            end
-            return r
-        else
-            x_cur = Vector{ET}(undef, nd)
-            Δx = Vector{ET}(undef, nd)
-            k_init = Vector{ET}(undef, nd)
-            offset = 0
-            for (x₀, x₁) in zip(xs_T, ys_T)
-                @inbounds for i in 1:nd
-                    x_cur[i] = x₀[i]
-                    Δx[i] = zero(ET)
-                end
-                for step in 1:nsub
-                    fθ(k_init, x_cur, a)
-                    k_sol, status = solve(
-                        nl_prob, k_init, nl_method, (a, x_cur); options = nl_options)
-                    if status.code !== SUCCESS
-                        return _fill_nan_range!(r, m, ET)
-                    end
-                    @inbounds for i in 1:nd
-                        Δx[i] += h * k_sol[i]
-                    end
-                    if step < nsub
-                        @inbounds for i in 1:nd
-                            x_cur[i] = x₀[i] + Δx[i]
-                        end
-                    end
-                end
-                @inbounds for i in 1:nd
-                    r[offset + i] = inv_sqrt_N * (Δx[i] - (x₁[i] - x₀[i]))
-                end
-                offset += nd
-            end
-            return r
-        end
-    end
-
-    return flow_residual!
+    return _build_flow_map_residual(
+        stepper, stage_residual!, fθ, xs_T, ys_T, Δt, nparam, T)
 end
 
 function _flow_map_residual(stepper::Gauss2Step, fθ::FT,
@@ -538,18 +610,12 @@ function _flow_map_residual(stepper::Gauss2Step, fθ::FT,
         ::Type{T}) where {FT, T}
     R = real(T)
     nd = length(first(xs_T))
-    m = length(xs_T) * nd
-    inv_sqrt_N = inv(sqrt(R(length(xs_T))))
-    nsub = stepper.nsubsteps
-    h = Δt / R(nsub)
-    half_h = h / R(2)
+    h = Δt / R(stepper.nsubsteps)
     s3_6 = sqrt(R(3)) / R(6)
     a11 = R(1) / R(4)
     a12 = a11 - s3_6
     a21 = a11 + s3_6
     a22 = a11
-    nl_method = stepper.solver
-    nl_options = _stepper_options(stepper, R)
 
     z_primal = Vector{T}(undef, nd)
     f_primal = Vector{T}(undef, nd)
@@ -577,89 +643,8 @@ function _flow_map_residual(stepper::Gauss2Step, fθ::FT,
         return res
     end
 
-    nl_prob = NonlinearProblem(stage_residual!)
-    a_primal = zeros(T, nparam)
-    x_cur_primal = copy(first(xs_T))
-    Δx_primal = Vector{T}(undef, nd)
-    k_primal = zeros(T, 2 * nd)
-    nl_solver = init(
-        nl_prob, k_primal, nl_method, (a_primal, x_cur_primal); options = nl_options)
-
-    function flow_residual!(r, a)
-        ET = eltype(a)
-        if ET === T
-            copyto!(a_primal, a)
-            offset = 0
-            @inbounds for (x₀, x₁) in zip(xs_T, ys_T)
-                copyto!(x_cur_primal, x₀)
-                fill!(Δx_primal, zero(T))
-                for step in 1:nsub
-                    fθ(f_primal, x_cur_primal, a_primal)
-                    for i in 1:nd
-                        k_primal[i] = f_primal[i]
-                        k_primal[nd + i] = f_primal[i]
-                    end
-                    k_sol, status = solve!(
-                        nl_solver, k_primal, (a_primal, x_cur_primal); refactorize = true)
-                    if status.code !== SUCCESS
-                        return _fill_nan_range!(r, m, T)
-                    end
-                    for i in 1:nd
-                        Δx_primal[i] += half_h * (k_sol[i] + k_sol[nd + i])
-                    end
-                    if step < nsub
-                        for i in 1:nd
-                            x_cur_primal[i] = x₀[i] + Δx_primal[i]
-                        end
-                    end
-                end
-                for i in 1:nd
-                    r[offset + i] = inv_sqrt_N * (Δx_primal[i] - (x₁[i] - x₀[i]))
-                end
-                offset += nd
-            end
-            return r
-        else
-            x_cur = Vector{ET}(undef, nd)
-            Δx = Vector{ET}(undef, nd)
-            f_init = Vector{ET}(undef, nd)
-            k_init = Vector{ET}(undef, 2 * nd)
-            offset = 0
-            for (x₀, x₁) in zip(xs_T, ys_T)
-                @inbounds for i in 1:nd
-                    x_cur[i] = x₀[i]
-                    Δx[i] = zero(ET)
-                end
-                for step in 1:nsub
-                    fθ(f_init, x_cur, a)
-                    @inbounds for i in 1:nd
-                        k_init[i] = f_init[i]
-                        k_init[nd + i] = f_init[i]
-                    end
-                    k_sol, status = solve(
-                        nl_prob, k_init, nl_method, (a, x_cur); options = nl_options)
-                    if status.code !== SUCCESS
-                        return _fill_nan_range!(r, m, ET)
-                    end
-                    @inbounds for i in 1:nd
-                        Δx[i] += half_h * (k_sol[i] + k_sol[nd + i])
-                    end
-                    if step < nsub
-                        @inbounds for i in 1:nd
-                            x_cur[i] = x₀[i] + Δx[i]
-                        end
-                    end
-                end
-                @inbounds for i in 1:nd
-                    r[offset + i] = inv_sqrt_N * (Δx[i] - (x₁[i] - x₀[i]))
-                end
-                offset += nd
-            end
-            return r
-        end
-    end
-
-    return flow_residual!
+    return _build_flow_map_residual(
+        stepper, stage_residual!, fθ, xs_T, ys_T, Δt, nparam, T)
 end
 
 function _solve_hamiltonian_pass(
@@ -755,6 +740,23 @@ function _solve_hamiltonian_pass(
     return a
 end
 
+function _scaled_col_norm!(
+        col_buf::AbstractVector, inv_sqrt_N::R) where {R <: AbstractFloat}
+    smax = zero(R)
+    @inbounds for x in col_buf
+        ax = abs(x)
+        isfinite(ax) || return R(ax)
+        ax > smax && (smax = R(ax))
+    end
+    iszero(smax) && return zero(R)
+    # Scale by `smax` before calling `norm` so `‖col_buf‖₂` cannot overflow when the
+    # `1 / √N`-scaled norm is finite (nor underflow for subnormal entries).
+    @inbounds for i in eachindex(col_buf)
+        col_buf[i] = col_buf[i] / smax
+    end
+    return smax * (inv_sqrt_N * LinearAlgebra.norm(col_buf))
+end
+
 """
     sparsify(method::HamiltonianSINDy, hfuns, problem::TrajectoryData, solver;
              verbose = false, constraints = nothing)
@@ -807,7 +809,7 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
                 end
                 offset += nd
             end
-            sk = inv_sqrt_N * LinearAlgebra.norm(col_buf)
+            sk = _scaled_col_norm!(col_buf, inv_sqrt_N)
             isfinite(sk) || throw(ArgumentError(
                 "symplectic-gradient column $k has non-finite norm $sk; cannot normalise columns"))
             cn[k] = sk
