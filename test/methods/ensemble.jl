@@ -984,25 +984,28 @@ end
         @test parameters(psr_n0.results[i]) != parameters(default_n10)
     end
 
-    # Also verify HamiltonianSINDy preserves normalize_columns, γ, nloops, picard_iterations.
+    # Also verify HamiltonianSINDy preserves normalize_columns, γ, nloops, stepper, structure.
     Z_ms = vcat(1e-2 .* randn(rng_ms, 1, 80), 1e2 .* randn(rng_ms, 1, 80))
     dZ_ms = vcat(1.2 .* Z_ms[2:2, :], -1.7 .* Z_ms[1:1, :])
     prob_hms = SINDyData(Z_ms, dZ_ms)
+    g2_sub2 = Gauss2Step(; nsubsteps = 2)
+    B_alt = ConstantStructure([0.0 1.0; -1.0 0.0])
     method_hnorm = HamiltonianSINDy(polyorder = 2, λ = 0.05,
-        nloops = 6, picard_iterations = 3, normalize_columns = true, γ = 0.5)
+        nloops = 6, stepper = g2_sub2, structure = B_alt, normalize_columns = true, γ = 0.5)
     psr_hnorm = pareto_sweep(prob_hms, method_hnorm, [0.0, 0.2]; criterion = :bic)
     for (i, λ) in enumerate([0.0, 0.2])
         m_i = psr_hnorm.results[i].method
         @test m_i.normalize_columns === true
         @test m_i.γ == 0.5
         @test m_i.nloops == 6
-        @test m_i.picard_iterations == 3
+        @test m_i.stepper == g2_sub2
+        @test m_i.structure === B_alt
         expected_h = identify(prob_hms,
-            HamiltonianSINDy(polyorder = 2, λ = λ, nloops = 6, picard_iterations = 3,
-                normalize_columns = true, γ = 0.5))
+            HamiltonianSINDy(polyorder = 2, λ = λ, nloops = 6, stepper = g2_sub2,
+                structure = B_alt, normalize_columns = true, γ = 0.5))
         plain_h = identify(prob_hms,
-            HamiltonianSINDy(polyorder = 2, λ = λ, nloops = 6, picard_iterations = 3,
-                normalize_columns = false, γ = 0.0))
+            HamiltonianSINDy(polyorder = 2, λ = λ, nloops = 6, stepper = g2_sub2,
+                structure = B_alt, normalize_columns = false, γ = 0.0))
         @test parameters(psr_hnorm.results[i]) == parameters(expected_h)
         @test parameters(psr_hnorm.results[i]) != parameters(plain_h)
     end

@@ -416,9 +416,10 @@ function _with_lambda(method::HamiltonianSINDy, λ)
         λ = λ,
         integrator_timestep = method.integrator_timestep,
         nloops = method.nloops,
-        picard_iterations = method.picard_iterations,
         normalize_columns = method.normalize_columns,
-        γ = method.γ)
+        γ = method.γ,
+        structure = method.structure,
+        stepper = method.stepper)
 end
 
 function _with_lambda(method::SparsificationMethod, _)
@@ -560,37 +561,20 @@ function _prepare_residual_eval(
     (all(isfinite, X_mat) && all(isfinite, Y_mat)) ||
         throw(ArgumentError("evaluation TrajectoryData contains non-finite values"))
     nd, N = size(X_mat)
+    xs_T = [Vector{T}(view(X_mat, :, j)) for j in 1:N]
+    ys_T = [Vector{T}(view(Y_mat, :, j)) for j in 1:N]
     Δt = T(timestep(eval_problem))
-    half_Δt = Δt / T(2)
-    fθ = first_res.hamiltonian.ż
-    npicard = first_res.method.picard_iterations
     n_obs = nd * N
     diffs = Y_mat .- X_mat
     target_rms = _rms_norm(diffs, R)
+    sqrt_N = sqrt(R(N))
+    flow_residual! = _flow_map_residual(first_res.method.stepper,
+        first_res.hamiltonian.ż, xs_T, ys_T, Δt, first_res.hamiltonian.nparam, T)
+    r = Vector{T}(undef, n_obs)
     return function (res::HamiltonianSINDyResult)
         a = convert(Vector{T}, parameters(res))
-        r = Vector{T}(undef, n_obs)
-        x̄ = Vector{T}(undef, nd)
-        f = Vector{T}(undef, nd)
-        x₀ = Vector{T}(undef, nd)
-        offset = 0
-        @inbounds for j in 1:N
-            for k in 1:nd
-                x₀[k] = X_mat[k, j]
-            end
-            fθ(f, x₀, a)
-            for _ in 1:npicard
-                for k in 1:nd
-                    x̄[k] = x₀[k] + half_Δt * f[k]
-                end
-                fθ(f, x̄, a)
-            end
-            for k in 1:nd
-                r[offset + k] = Δt * f[k] - (Y_mat[k, j] - x₀[k])
-            end
-            offset += nd
-        end
-        return (_rms_norm(r, R), n_obs, target_rms)
+        flow_residual!(r, a)
+        return (_rms_norm(r, R) * sqrt_N, n_obs, target_rms)
     end
 end
 
