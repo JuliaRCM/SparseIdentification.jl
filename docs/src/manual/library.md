@@ -59,7 +59,12 @@ degreesoffreedom
 Symbolic governing expressions are extracted from [`SINDyResult`](@ref),
 [`SINDyVectorField`](@ref), [`HamiltonianSINDyResult`](@ref), and
 [`HamiltonianSINDyVectorField`](@ref) via `GeometricBase.equations` (re-exported by
-`SparseIdentification`).
+`SparseIdentification`), returning `Vector{Num}` (or `Vector{Complex{Num}}` for complex-valued
+[`SINDyResult`](@ref) and [`SINDyVectorField`](@ref)) for vector fields and a scalar `Num` for
+[`HamiltonianSINDyResult`](@ref). For a numeric-only [`PoissonStructure`](@ref) whose callable
+`B(z)` does not admit symbolic `Num` evaluation (or a complex-valued [`ConstantStructure`](@ref)),
+`equations(HamiltonianSINDyVectorField(result))` throws an `ArgumentError`, whereas
+`equations(result)` still returns the scalar Hamiltonian.
 
 ```@docs
 SINDyVectorField
@@ -122,7 +127,7 @@ problem, method, and result types:
 |:--|:--|
 | `parameters` | Coefficient array of `SINDyResult`, `HamiltonianSINDyResult`, `EnsembleResult`, `ParetoSweepResult` |
 | `functions` | Compiled [`HamiltonianFunctions`](@ref) of a [`HamiltonianSINDyResult`](@ref) |
-| `equations` | Symbolic `Vector{Num}` (vector fields) or scalar `Num` `H(z)` (Hamiltonian results) |
+| `equations` | Symbolic `Vector{Num}` (or `Vector{Complex{Num}}` for complex-valued [`SINDyResult`](@ref) and [`SINDyVectorField`](@ref)) for vector fields, or scalar `Num` `H(z)` for [`HamiltonianSINDyResult`](@ref) |
 | `timestep` | Uniform step `Δt` of [`TrajectoryData`](@ref) |
 | `datatype` | Element type of problem states or fitted coefficients |
 | `arrtype` | Storage array type of problem states |

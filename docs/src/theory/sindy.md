@@ -73,14 +73,15 @@ applied after each refit rather than an ``\ell^1`` shrinkage penalty.
     ```
     Then the STRidge iteration of Definition 2.2 satisfies [ZhangSchaeffer2019](@ref):
 
-    1. **Finite termination:** the support sequence ``S^{(0)} \supseteq S^{(1)} \supseteq \cdots``
-       stabilises in at most ``p`` iterations.
+    1. **Finite termination:** when `nloops` allows enough passes (up to ``p`` passes), the support
+       sequence ``S^{(0)} \supseteq S^{(1)} \supseteq \cdots`` stabilises in at most ``p``
+       iterations; if `nloops` is reached earlier, the loop terminates at pass `nloops`.
     2. **Monotone descent:** ``F_\gamma(\xi^{(m+1)}) \le F_\gamma(\xi^{(m)})`` at every pass,
        with strict decrease ``F_\gamma(\xi^{(m+1)}) < F_\gamma(\xi^{(m)})`` whenever at least one
        nonzero coefficient is pruned.
-    3. **Local optimality and fixed points:** the limit ``\xi^*`` is a strict local minimiser of
-       ``F_\gamma``, and every global minimiser of ``F_\gamma`` is a fixed point of the
-       refit-and-threshold map.
+    3. **Local optimality and fixed points:** once the support stabilises without early truncation
+       by `nloops`, the limit ``\xi^*`` is a strict local minimiser of ``F_\gamma``, and every
+       global minimiser of ``F_\gamma`` is a fixed point of the refit-and-threshold map.
 
     In particular, whenever ``A`` and ``\gamma`` are scaled so that ``\|A\|_2^2 + \gamma \le 1``
     (for instance ``\|A\|_2 \le 1`` in STLSQ with ``\gamma = 0``), properties 1–3 hold for the
@@ -140,16 +141,21 @@ of magnitude in Euclidean norm, distorting both conditioning and hard-threshold 
     coefficients ``\xi_k = \tilde{\xi}_k / s_k``.
 
 !!! note "Proposition 2.2 (Scale invariance under column rescaling)"
-    If candidate ``\theta_k`` is replaced by ``c_k \theta_k`` with any nonzero ``c_k \in \mathbb{R}``,
-    the equilibrated column ``\tilde{\Theta}_{:, k}`` changes at most by ``\operatorname{sign}(c_k)``,
-    so the recovered support and predicted vector field ``\Theta(X)\Xi`` under column-normalised
-    STRidge (`normalize_columns = true`) are invariant to individual basis-function scaling.
+    For unconstrained column-normalised STRidge (`normalize_columns = true`,
+    `constraints = nothing`) — or for constrained fits whose constraints ``C a = d`` are transformed
+    consistently as ``(C \operatorname{diag}(c)) a' = d`` when ``\theta_k`` is replaced by
+    ``\theta_k' = c_k \theta_k`` with nonzero ``c_k \in \mathbb{R}`` — the equilibrated column
+    ``\tilde{\Theta}_{:, k}`` changes at most by ``\operatorname{sign}(c_k)``, so the recovered
+    support and predicted vector field ``\Theta(X)\Xi`` are invariant to individual basis-function
+    scaling.
 
 **Proof.** Rescaling ``\theta_k \mapsto c_k \theta_k`` maps ``s_k \mapsto |c_k| s_k`` and
-``\tilde{\Theta}_{:, k} \mapsto \operatorname{sign}(c_k)\tilde{\Theta}_{:, k}``. The objective
-``\|\tilde{\Theta}\tilde{\xi} - b\|_2^2 + \gamma \|\tilde{\xi}\|_2^2`` and the magnitudes
-``|\tilde{\xi}_k|`` are unchanged under column sign flips, so the selected support and
-``\tilde{\Theta}\tilde{\xi} = \Theta\xi`` remain identical. ``\square``
+``\tilde{\Theta}_{:, k} \mapsto \operatorname{sign}(c_k)\tilde{\Theta}_{:, k}``. In the
+unconstrained problem (or when constraints co-transform as ``C \mapsto C\operatorname{diag}(c)``,
+so the feasible set in scaled coordinates ``\tilde{\xi}_k = s_k \xi_k`` changes only by column sign
+flips), the objective ``\|\tilde{\Theta}\tilde{\xi} - b\|_2^2 + \gamma \|\tilde{\xi}\|_2^2`` and
+the magnitudes ``|\tilde{\xi}_k|`` are unchanged under column sign flips, so the selected support
+and ``\tilde{\Theta}\tilde{\xi} = \Theta\xi`` remain identical. ``\square``
 
 ## Structural Linear Equality Constraints
 
@@ -165,12 +171,30 @@ identities — take the form of linear equality constraints ``C a = d`` on the c
     ```math
     a(w) = a_p + Z w , \qquad w \in \mathbb{R}^{p - \operatorname{rank} C} .
     ```
-    The constrained ridge subproblem reduces to unconstrained regression in ``w``:
-    ```math
-    \min_w \left( \|(\Theta Z) w - (b - \Theta a_p)\|_2^2 + \gamma \|w\|_2^2 \right) .
-    ```
-    During thresholding, below-threshold active indices are tested in ascending magnitude order and
-    dropped only if the restricted system ``C_{:, S'} a_{S'} = d`` remains feasible.
+    The constrained ridge subproblem reduces to unconstrained regression in the free nullspace
+    coordinates:
+
+    - **Physical coordinates (`normalize_columns = false`):**
+      ```math
+      \min_w \left( \|(\Theta Z) w - (b - \Theta a_p)\|_2^2 + \gamma \|w\|_2^2 \right) ,
+      ```
+      where ``\|w\|_2^2 = \|a - a_p\|_2^2 = \|a\|_2^2 - \|a_p\|_2^2`` on the feasible subspace.
+    - **Column-normalised coordinates (`normalize_columns = true`):** letting
+      ``D = \operatorname{diag}(s_{\mathrm{eff}})`` (with ``s_{\mathrm{eff},k} = s_k`` for
+      ``s_k > 0`` and ``1`` for zero columns) and ``\tilde{\Theta} = \Theta D^{-1}``, an
+      orthonormal basis ``Q_B`` for the scaled nullspace ``D\ker(C)`` and the orthogonal scaled
+      particular solution ``\tilde{a}_{p,\perp} = (I - Q_B Q_B^\top) D a_{p,s}`` parameterise
+      ``\tilde{a}(y) = D a = \tilde{a}_{p,\perp} + Q_B y`` and reduce the subproblem to
+      ```math
+      \min_y \left( \|(\tilde{\Theta} Q_B) y - (b - \tilde{\Theta} \tilde{a}_{p,\perp})\|_2^2 + \gamma \|y\|_2^2 \right) ,
+      ```
+      where ``\|y\|_2^2 = \|D a\|_2^2 - \|\tilde{a}_{p,\perp}\|_2^2`` on the feasible subspace,
+      after which ``a`` is mapped back to physical coordinates.
+
+    During thresholding, below-threshold active indices (tested against ``|a_k| < \lambda`` for
+    `normalize_columns = false`, or ``s_{\mathrm{eff},k} |a_k| < \lambda`` for
+    `normalize_columns = true`) are tested in ascending magnitude order and dropped only if the
+    restricted system ``C_{:, S'} a_{S'} = d`` remains feasible.
 
 Convenience constructors [`fixed`](@ref) (`a[i] = val`) and [`exclude`](@ref) (`a[i] = 0`) build
 standard structural constraints and compose vertically via `vcat`.
@@ -199,8 +223,9 @@ derivative onto smooth, compactly supported test functions.
     ```
 
 !!! note "Proposition 2.3 (Trapezoidal accuracy and noise attenuation)"
-    Assume ``x`` and ``\theta_k \circ x`` are smooth on ``I_m``, discretised on a uniform grid of
-    spacing ``h``. For the test function ``\psi_m(t) = (1 - \tau^2)^p`` (``p \ge 2``) of
+    Assume ``x`` and ``\theta_k \circ x`` are smooth on a subdomain ``I_m`` of fixed physical width
+    ``|I_m| = (K - 1) h``, discretised on a uniform grid under refinement ``h \to 0`` with
+    ``K \to \infty``. For the test function ``\psi_m(t) = (1 - \tau^2)^p`` (``p \ge 2``) of
     Definition 2.5, composite trapezoidal quadrature satisfies:
 
     1. **Left-hand side ``G_{m,k}`` (and normalisation ``L_m``):** ``\psi_m`` vanishes through
@@ -223,7 +248,12 @@ derivative onto smooth, compactly supported test functions.
 
 In `SparseIdentification.jl`, [`WeakData`](@ref) accepts both uniform and non-uniform time grids
 ``t_1 < \dots < t_N``, and [`WeakTestBasis`](@ref) configures ``p`` (`order`), ``M``
-(`nsubdomains`), and ``K`` (`points_per_subdomain`).
+(`nsubdomains`), and ``K`` (`points_per_subdomain`). By default (`points_per_subdomain = 0`), the
+package selects ``K = \operatorname{clamp}(\lfloor N / 4 \rfloor, 5, 41)`` for ``N \ge 5``, capping
+the node count per subdomain at ``41`` so ``|I_m|`` shrinks proportionally to ``h`` on large grids;
+to obtain the fixed-width asymptotic refinement regime (``|I_m|`` fixed, ``h \to 0``,
+``K \to \infty``) of Proposition 2.3, pass an explicit `points_per_subdomain` that scales with
+``1 / h``.
 
 ## Separable Nonlinear Libraries and Variable Projection
 

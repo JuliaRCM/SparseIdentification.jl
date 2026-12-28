@@ -127,8 +127,9 @@ sensitivities via implicit differentiation. Three practical trade-offs govern it
 1. **Cost:** Every Gauss–Newton / Levenberg–Marquardt iteration solves ``N`` implicit stage
    systems per substep, making flow-map identification substantially more expensive than the
    linear solves of [`SINDyData`](@ref) and [`WeakData`](@ref).
-2. **Modified-Hamiltonian bias:** On exact continuous-flow data, the finite-step integrator
-   introduces an ``\mathcal{O}((\Delta t / n_{\mathrm{sub}})^r)`` bias (Proposition 3.3). Use
+2. **Modified-Hamiltonian bias:** On exact continuous-flow data, under flow-map identifiability
+   at a local minimiser near ``a_{\mathrm{true}}``, the finite-step integrator introduces an
+   ``\mathcal{O}((\Delta t / n_{\mathrm{sub}})^r)`` coefficient bias (Proposition 3.3). Use
    [`Gauss2Step`](@ref) (``r = 4``) or increase `nsubsteps` when ``\Delta t`` is large.
 3. **Small-step cancellation:** When ``\Delta t`` is extremely small relative to ``\|z\|``,
    the discrete increment ``z_{j+1} - z_j`` suffers floating-point cancellation, creating a

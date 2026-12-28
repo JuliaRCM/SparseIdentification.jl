@@ -106,8 +106,9 @@ Render a two-panel monograph figure for a [`ParetoSweepResult`](@ref):
 
   - Left panel: active term count `k(λ)` and model-selection score versus threshold `λ`
     (log-scaled over positive `λ`), marking the selected threshold `λ*`.
-  - Right panel: sparsity-accuracy Pareto frontier (residual MSE versus active term count),
-    highlighting the selected model and an optional `true_nterms` reference line.
+  - Right panel: sparsity-accuracy Pareto frontier (residual or rollout MSE versus active term
+    count, floored at a small positive display value for exact-zero losses), highlighting the
+    selected model and an optional `true_nterms` reference line.
 """
 function pareto_sweep_figure(psr::ParetoSweepResult;
         true_nterms::Union{Nothing, Int} = nothing,
@@ -199,24 +200,28 @@ function pareto_sweep_figure(psr::ParetoSweepResult;
     end
 
     # Panel (b): Pareto frontier (MSE vs active terms)
+    loss_label = psr.criterion === :rollout ? "Rollout MSE" : "Residual MSE"
     ax_p = Axis(fig[1, 2];
         yscale = log10,
         xticks = k_ticks,
         xlabel = L"Active terms $k$",
-        ylabel = "Residual MSE",
+        ylabel = loss_label,
         title = "(b) Sparsity–accuracy Pareto front")
 
-    valid_p = findall(l -> isfinite(l) && l > 0, psr.losses)
+    valid_p = findall(l -> isfinite(l) && l >= 0, psr.losses)
+    pos_losses = Float64[psr.losses[i] for i in valid_p if psr.losses[i] > 0]
+    loss_floor = isempty(pos_losses) ? eps(Float64) :
+                 max(1e-250, min(eps(Float64), minimum(pos_losses) / 10))
     if !isempty(valid_p)
         ord = sort(valid_p; by = i -> (psr.nterms[i], psr.losses[i]))
         ks = Int[psr.nterms[i] for i in ord]
-        ls = Float64[psr.losses[i] for i in ord]
+        ls = Float64[max(Float64(psr.losses[i]), loss_floor) for i in ord]
         lines!(ax_p, ks, ls; color = MONOGRAPH_PALETTE.sky_blue, linewidth = 1.4)
         scatter!(ax_p, ks, ls;
             color = MONOGRAPH_PALETTE.blue, markersize = 7, label = "Candidates")
     end
-    if isfinite(loss_best) && loss_best > 0
-        scatter!(ax_p, [k_best], [loss_best];
+    if isfinite(loss_best) && loss_best >= 0
+        scatter!(ax_p, [k_best], [max(loss_best, loss_floor)];
             color = MONOGRAPH_PALETTE.vermilion, marker = :star5, markersize = 14,
             strokecolor = MONOGRAPH_PALETTE.black, strokewidth = 0.7,
             label = "Selected (k = $k_best)")

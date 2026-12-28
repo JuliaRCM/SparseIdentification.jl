@@ -7,8 +7,12 @@ CurrentModule = SparseIdentification
 Hamiltonian SINDy identifies a conservative dynamical system by discovering its scalar Hamiltonian
 ``H(z)`` rather than fitting the components of ``\dot{z}`` independently [Khan2023](@ref).
 `SparseIdentification.jl` implements three complementary formulations — linear vector-field
-regression, Galerkin weak integration, and converged symplectic flow-map matching — across
-canonical, constant noncanonical, and state-dependent Poisson structures.
+regression, Galerkin weak integration, and converged symplectic Runge–Kutta flow-map matching —
+across canonical, constant noncanonical, and state-dependent Poisson structures. Symplectic
+Runge–Kutta steppers preserve the symplectic two-form identically for canonical and constant
+noncanonical skew structures, whereas for general state-dependent Poisson brackets ``B(z)`` they
+act as high-order symmetric implicit steppers rather than exact Poisson integrators
+[HairerLubichWanner2006](@ref).
 
 ## Scalar Hamiltonian Ansatz
 
@@ -145,33 +149,45 @@ differentiation (`solve_implicit`) inside `GeometricSolvers.LeastSquaresProblem`
     ```math
     \tilde{H}(z; a, h) = H(z; a) + h^r H_r(z; a) + h^{r+2} H_{r+2}(z; a) + \cdots .
     ```
-    Consequently, matching exact continuous-flow pairs ``(z_j, \Phi_{\Delta t}^{\mathrm{exact}}(z_j))``
-    with ``n_{\mathrm{sub}}`` substeps of width ``h = \Delta t / n_{\mathrm{sub}}`` recovers
-    parameters ``\hat{a}`` whose modified Hamiltonian approximates ``H_{\mathrm{true}}``,
-    introducing a systematic coefficient bias
+    Consequently, assume ``H_{\mathrm{true}} = H(\cdot\,; a_{\mathrm{true}})`` lies in the
+    library span, the stacked flow-map Jacobian ``\partial_a \Phi_{\Delta t}^{a_{\mathrm{true}}}``
+    has full column rank on the snapshots uniformly as ``h \to 0`` for fixed ``\Delta t``
+    (flow-map identifiability), and ``\hat{a}`` is the local minimiser of the flow-map objective
+    in a neighbourhood of ``a_{\mathrm{true}}``. Matching exact continuous-flow pairs
+    ``(z_j, \Phi_{\Delta t}^{\mathrm{exact}}(z_j))`` with ``n_{\mathrm{sub}}`` substeps of width
+    ``h = \Delta t / n_{\mathrm{sub}}`` then recovers parameters ``\hat{a}`` whose modified
+    Hamiltonian approximates ``H_{\mathrm{true}}``, introducing a systematic coefficient bias
     ```math
     \|\hat{a} - a_{\mathrm{true}}\| = \mathcal{O}\bigl(h^r\bigr)
     = \mathcal{O}\!\left(\left(\frac{\Delta t}{n_{\mathrm{sub}}}\right)^r\right) .
     ```
 
-**Proof sketch.** Suppose ``H_{\mathrm{true}} = H(\cdot\,; a_{\mathrm{true}})`` lies in the
-library span and the stacked symplectic-gradient matrix ``\Theta_H`` has full column rank on the
-snapshots. Expanding ``\Psi_h^a(z) = \Phi_h^{\tilde{H}(\cdot; a, h)}(z)`` around ``a_{\mathrm{true}}``
-for parameter perturbations ``a - a_{\mathrm{true}} = \mathcal{O}(h^r)`` (with only even powers of
-``h`` in ``\tilde{H}`` by time-reversal symmetry of Gauss–Legendre methods) gives
-``\Psi_h^a(z) - \Phi_h^{H_{\mathrm{true}}}(z) = h J\nabla\bigl(H(z; a) + h^r H_r(z; a_{\mathrm{true}}) - H_{\mathrm{true}}(z)\bigr) + \mathcal{O}(h^{r+2})``,
-because higher Lie-series terms for two vector fields differing by ``\mathcal{O}(h^r)`` enter at
-``\mathcal{O}(h^{r+2})`` and ``h^r\bigl(H_r(z; a) - H_r(z; a_{\mathrm{true}})\bigr) = \mathcal{O}(h^{2r}) \subseteq \mathcal{O}(h^{r+2})``
-for ``r \ge 2``. Over ``n_{\mathrm{sub}}`` substeps of width ``h = \Delta t / n_{\mathrm{sub}}``,
-minimising the flow-map residual matches the modified Hamiltonian up to an additive constant ``c``,
-``H(\cdot\,; \hat{a}) + h^r H_r(\cdot\,; \hat{a}) = H_{\mathrm{true}} + c + \mathcal{O}(h^{r+2})``
-in the least-squares sense on the snapshots, so ``\hat{a} - a_{\mathrm{true}} = \mathcal{O}(h^r)``
-whenever ``J\nabla H_r(\cdot\,; a_{\mathrm{true}})`` has a nonzero projection onto
-``\operatorname{span}\{J\nabla\varphi_k\}`` on the snapshots. ``\square``
+**Proof sketch.** Full column rank of the stacked instantaneous symplectic-gradient matrix
+``\Theta_H`` ensures flow-map identifiability for sufficiently small ``\Delta t``; for fixed
+finite ``\Delta t`` with ``n_{\mathrm{sub}}`` substeps (``h = \Delta t / n_{\mathrm{sub}}``),
+the local bias bound requires full column rank of the stacked flow-map Jacobian
+``\partial_a \Phi_{\Delta t}^{a_{\mathrm{true}}}`` together with convergence to the local
+minimiser ``\hat{a}`` near ``a_{\mathrm{true}}``. Expanding the ``n_{\mathrm{sub}}``-substep
+map ``\Phi_{\Delta t}^a(z) = (\Psi_h^a)^{n_{\mathrm{sub}}}(z) = \Phi_{\Delta t}^{\tilde{H}(\cdot; a, h)}(z)``
+around ``a_{\mathrm{true}}`` for parameter perturbations ``a - a_{\mathrm{true}} = \mathcal{O}(h^r)``
+(with only even powers of ``h`` in ``\tilde{H}`` by time-reversal symmetry of Gauss–Legendre
+methods) gives
+``\Phi_{\Delta t}^a(z) - \Phi_{\Delta t}^{H_{\mathrm{true}}}(z) = \partial_a \Phi_{\Delta t}^{a_{\mathrm{true}}}(z)\,(a - a_{\mathrm{true}}) + h^r \delta\Phi_{\Delta t, r}(z) + \mathcal{O}(h^{r+2})``,
+where ``\delta\Phi_{\Delta t, r}`` is the first-order flow perturbation induced by
+``H_r(\cdot\,; a_{\mathrm{true}})`` (since ``h^r\bigl(H_r(\cdot\,; a) - H_r(\cdot\,; a_{\mathrm{true}})\bigr) = \mathcal{O}(h^{2r}) \subseteq \mathcal{O}(h^{r+2})``
+for ``r \ge 2``). Applying the implicit function theorem to the first-order optimality condition
+``(\partial_a \Phi_{\Delta t}^{\hat{a}})^\top (\Phi_{\Delta t}^{\hat{a}} - \Phi_{\Delta t}^{\mathrm{exact}}) = 0``
+at the local minimiser ``\hat{a}`` near ``a_{\mathrm{true}}`` yields
+``\hat{a} - a_{\mathrm{true}} = \mathcal{O}(h^r)``, which is nonzero whenever
+``\delta\Phi_{\Delta t, r}`` has a nonzero projection onto
+``\operatorname{range}\bigl(\partial_a \Phi_{\Delta t}^{a_{\mathrm{true}}}\bigr)`` on the
+snapshots. ``\square``
 
 Increasing `nsubsteps` or selecting [`Gauss2Step`](@ref) (``r = 4``) reduces this bias rapidly
-when ``\Delta t`` is moderate. Conversely, if data were generated by the *same* symplectic
-integrator at step ``\Delta t``, the modified-Hamiltonian bias cancels identically.
+when ``\Delta t`` is moderate. Conversely, if the data pairs were generated by the *same*
+symplectic integrator with the *same* step size ``\Delta t`` and the *same* number of substeps
+`nsubsteps` (so that the data-generating discrete map coincides with ``\Phi_{\Delta t}^a``),
+the modified-Hamiltonian bias cancels identically.
 
 ## Comparison of Formulations
 

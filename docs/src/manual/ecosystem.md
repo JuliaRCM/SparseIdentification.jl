@@ -21,9 +21,13 @@ result   = identify(problem, method)    # SparseIdentification
 [`SINDyData`](@ref), [`TrajectoryData`](@ref), and [`WeakData`](@ref) subtype
 [`IdentificationProblem`](@ref) ``<:`` `GeometricBase.AbstractProblem`, and [`SINDy`](@ref) and
 [`HamiltonianSINDy`](@ref) subtype [`SparsificationMethod`](@ref) ``<:``
-`GeometricBase.AbstractMethod`. Standard accessors (`nsamples`, [`statedimension`](@ref),
-`timestep`, `datatype`, `arrtype`, `basis`, `parameters`, `functions`, `equations`, `name`,
-`description`, `reference`) work uniformly across problems, methods, and results.
+`GeometricBase.AbstractMethod`. Standard `GeometricBase` accessors follow the same ecosystem
+conventions by role: problems expose `nsamples`, [`statedimension`](@ref), `datatype`, and
+`arrtype`, with `timestep` on [`TrajectoryData`](@ref); methods expose `basis`, `name`,
+`description`, and `reference`; and results expose `parameters` and `datatype`, with `basis` on
+[`SINDyResult`](@ref) and [`EnsembleResult`](@ref), `functions` on [`HamiltonianSINDyResult`](@ref),
+and `equations` on [`SINDyResult`](@ref), [`HamiltonianSINDyResult`](@ref), and their compiled
+vector fields.
 
 ## Closing the Integrate–Identify–Integrate Loop
 
