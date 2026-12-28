@@ -527,30 +527,36 @@ function _build_flow_map_residual(stepper::S, stage_residual!::SR, fθ::FT,
         if ET === T
             copyto!(a_primal, a)
             offset = 0
-            @inbounds for (x₀, x₁) in zip(xs_T, ys_T)
-                copyto!(x_cur_primal, x₀)
-                fill!(Δx_primal, zero(T))
-                for step in 1:nsub
-                    _init_stage_guess!(
-                        stepper, k_primal, f_tmp_primal, fθ, x_cur_primal, a_primal, nd)
-                    k_sol, status = solve!(
-                        nl_solver, k_primal, (a_primal, x_cur_primal); refactorize = true)
-                    if status.code !== SUCCESS
-                        return _fill_nan_range!(r, m, T)
-                    end
-                    _accum_stage_increment!(stepper, Δx_primal, k_sol, h, half_h, nd)
-                    if step < nsub
-                        for i in 1:nd
-                            x_cur_primal[i] = x₀[i] + Δx_primal[i]
+            try
+                @inbounds for (x₀, x₁) in zip(xs_T, ys_T)
+                    copyto!(x_cur_primal, x₀)
+                    fill!(Δx_primal, zero(T))
+                    for step in 1:nsub
+                        _init_stage_guess!(
+                            stepper, k_primal, f_tmp_primal, fθ, x_cur_primal, a_primal, nd)
+                        k_sol, status = solve!(
+                            nl_solver, k_primal, (a_primal, x_cur_primal);
+                            refactorize = true)
+                        if status.code !== SUCCESS
+                            return _fill_nan_range!(r, m, T)
+                        end
+                        _accum_stage_increment!(stepper, Δx_primal, k_sol, h, half_h, nd)
+                        if step < nsub
+                            for i in 1:nd
+                                x_cur_primal[i] = x₀[i] + Δx_primal[i]
+                            end
                         end
                     end
+                    # Accumulate `Δx - (x₁ - x₀)` rather than `(x₀ + Δx) - x₁` to avoid losing low
+                    # bits of `Δx` against a large state `x₀`.
+                    for i in 1:nd
+                        r[offset + i] = inv_sqrt_N * (Δx_primal[i] - (x₁[i] - x₀[i]))
+                    end
+                    offset += nd
                 end
-                # Accumulate `Δx - (x₁ - x₀)` rather than `(x₀ + Δx) - x₁` to avoid losing low
-                # bits of `Δx` against a large state `x₀`.
-                for i in 1:nd
-                    r[offset + i] = inv_sqrt_N * (Δx_primal[i] - (x₁[i] - x₀[i]))
-                end
-                offset += nd
+            catch err
+                err isa DomainError || rethrow()
+                return _fill_nan_range!(r, m, T)
             end
             return r
         else
@@ -559,29 +565,34 @@ function _build_flow_map_residual(stepper::S, stage_residual!::SR, fθ::FT,
             f_tmp = Vector{ET}(undef, nd)
             k_init = Vector{ET}(undef, nstage * nd)
             offset = 0
-            for (x₀, x₁) in zip(xs_T, ys_T)
-                @inbounds for i in 1:nd
-                    x_cur[i] = x₀[i]
-                    Δx[i] = zero(ET)
-                end
-                for step in 1:nsub
-                    _init_stage_guess!(stepper, k_init, f_tmp, fθ, x_cur, a, nd)
-                    k_sol, status = solve(
-                        nl_prob, k_init, nl_method, (a, x_cur); options = nl_options)
-                    if status.code !== SUCCESS
-                        return _fill_nan_range!(r, m, ET)
+            try
+                for (x₀, x₁) in zip(xs_T, ys_T)
+                    @inbounds for i in 1:nd
+                        x_cur[i] = x₀[i]
+                        Δx[i] = zero(ET)
                     end
-                    _accum_stage_increment!(stepper, Δx, k_sol, h, half_h, nd)
-                    if step < nsub
-                        @inbounds for i in 1:nd
-                            x_cur[i] = x₀[i] + Δx[i]
+                    for step in 1:nsub
+                        _init_stage_guess!(stepper, k_init, f_tmp, fθ, x_cur, a, nd)
+                        k_sol, status = solve(
+                            nl_prob, k_init, nl_method, (a, x_cur); options = nl_options)
+                        if status.code !== SUCCESS
+                            return _fill_nan_range!(r, m, ET)
+                        end
+                        _accum_stage_increment!(stepper, Δx, k_sol, h, half_h, nd)
+                        if step < nsub
+                            @inbounds for i in 1:nd
+                                x_cur[i] = x₀[i] + Δx[i]
+                            end
                         end
                     end
+                    @inbounds for i in 1:nd
+                        r[offset + i] = inv_sqrt_N * (Δx[i] - (x₁[i] - x₀[i]))
+                    end
+                    offset += nd
                 end
-                @inbounds for i in 1:nd
-                    r[offset + i] = inv_sqrt_N * (Δx[i] - (x₁[i] - x₀[i]))
-                end
-                offset += nd
+            catch err
+                err isa DomainError || rethrow()
+                return _fill_nan_range!(r, m, ET)
             end
             return r
         end

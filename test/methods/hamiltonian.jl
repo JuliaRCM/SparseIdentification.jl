@@ -2489,6 +2489,55 @@ end
                 nloops = 0, stepper = st_nc);
             constraints = fixed(hf_nl.nparam, 3 => 0.5, 5 => 0.5, 10 => 0.25))
     end
+
+    # Stage `DomainError` (e.g. Newton trial stepping outside a PoissonStructure domain) fills
+    # primal and dual residuals with NaN and scores +Inf in `pareto_sweep`, while non-DomainError
+    # exceptions still propagate on both paths.
+    B_sqrt_num(z) = z[1] > -Inf ? [0.0 sqrt(z[1]); -sqrt(z[1]) 0.0] : [0.0 0.0; 0.0 0.0]
+    hf_sqrt = hamiltonian_functions(
+        hamiltonian_basis(polyorder = 1), 2; structure = PoissonStructure(B_sqrt_num))
+    for (st_de, Δt_de, a_de) in (
+        (ImplicitMidpointStep(), 10.0, [0.0, 1.0]),
+        (Gauss2Step(), 100.0, [0.0, -10.0])
+    )
+        flow_de! = SparseIdentification._flow_map_residual(
+            st_de, hf_sqrt.ż, [[1.0, 0.0]], [[36.0, 0.0]], Δt_de, hf_sqrt.nparam, Float64)
+        r_de = zeros(2)
+        flow_de!(r_de, a_de)
+        @test all(isnan, r_de)
+
+        ls_de = LeastSquaresProblem((res, p, _) -> flow_de!(res, p), 2)
+        s_de = init(ls_de, a_de, GaussNewton())
+        J_de = GeometricSolvers.jacobian!!(
+            similar(s_de.state.J), s_de.state.jacprep, ls_de, a_de, nothing)
+        @test all(isnan, J_de)
+        @test all(isnan, s_de.state.jacprep.rdual)
+    end
+
+    td_de_train = TrajectoryData(
+        [[1.0, 0.0], [2.0, 0.0], [4.0, 0.0]], [[1.1, 0.0], [2.14, 0.0], [4.2, 0.0]], 0.1)
+    td_de_val = TrajectoryData([[1.0, 0.0]], [[36.0, 0.0]], 10.0)
+    psr_de = pareto_sweep(td_de_train,
+        HamiltonianSINDy(;
+            polyorder = 1, structure = PoissonStructure(B_sqrt_num),
+            λ = 0.0, integrator_timestep = 0.1),
+        [0.0]; criterion = :bic, validation = td_de_val)
+    @test isinf(psr_de.losses[1]) && psr_de.losses[1] > 0
+    @test isinf(psr_de.scores[1]) && psr_de.scores[1] > 0
+
+    B_argerr(z) = z[1] > -Inf ? throw(ArgumentError("non-domain stage failure")) :
+                  [0.0 0.0; 0.0 0.0]
+    hf_argerr = hamiltonian_functions(
+        hamiltonian_basis(polyorder = 1), 2; structure = PoissonStructure(B_argerr))
+    flow_argerr! = SparseIdentification._flow_map_residual(
+        ImplicitMidpointStep(), hf_argerr.ż, [[1.0, 0.0]], [[1.0, 0.0]],
+        0.1, hf_argerr.nparam, Float64)
+    @test_throws r"^ArgumentError: non-domain stage failure$" flow_argerr!(
+        zeros(2), [0.0, 1.0])
+    ls_argerr = LeastSquaresProblem((res, p, _) -> flow_argerr!(res, p), 2)
+    s_argerr = init(ls_argerr, [0.0, 1.0], GaussNewton())
+    @test_throws r"^ArgumentError: non-domain stage failure$" GeometricSolvers.jacobian!!(
+        similar(s_argerr.state.J), s_argerr.state.jacprep, ls_argerr, [0.0, 1.0], nothing)
 end
 
 @testset "Flow-map steppers on canonical and noncanonical systems (Float32 and Float64)" begin
