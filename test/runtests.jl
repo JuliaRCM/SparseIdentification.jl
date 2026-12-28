@@ -13,6 +13,7 @@ if "core" in GROUPS
     @safetestset "SINDy" include("methods/sindy.jl")
     @safetestset "Hamiltonian SINDy" include("methods/hamiltonian.jl")
     @safetestset "Weak SINDy" include("methods/weak.jl")
+    @safetestset "Ensemble and Pareto Selection" include("methods/ensemble.jl")
     @safetestset "Reduced Complexity Modeling" include("reducedcomplexitymodeling.jl")
     @safetestset "JuliaGNI Conformance" include("integration/conformance.jl")
 end
