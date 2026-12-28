@@ -7,6 +7,7 @@
 
 - **Add Pareto and information-criterion model selection (`pareto_sweep` and `ParetoSweepResult`).**
   Sweeps candidate sparsity thresholds `λs` while preserving all method options (`normalize_columns`,
-  STRidge `γ`, `nloops`, `picard_iterations`, and forwarded `constraints`/`test_basis`), scoring
-  each model by `:aicc`, `:bic`, or held-out RK4 trajectory `:rollout` error (assigning `+Inf` to
-  diverging or saturated models) and selecting `best_index` with sparser-model tie-breaking.
+  STRidge `γ`, `nloops`, `stepper`, `structure`, and forwarded `constraints`/`test_basis`),
+  scoring each model by `:aicc`, `:bic`, or held-out RK4 trajectory `:rollout` error (assigning
+  `+Inf` to diverging or saturated models) and selecting `best_index` with sparser-model
+  tie-breaking.
