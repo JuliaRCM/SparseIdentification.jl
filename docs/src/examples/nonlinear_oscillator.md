@@ -72,7 +72,7 @@ The library here holds quadratic polynomials in four variables plus ``\sin`` and
 wavenumber one on each variable:
 
 ```@example nlosc
-calculate_nparams(2, 2, 1)     # d = 2 degrees of freedom
+nterms(hamiltonian_basis(; polyorder = 2, trigonometric = 1), 4)     # d = 2 degrees of freedom
 ```
 
 The thesis used a considerably larger library — 97 terms, fourth-order polynomials and several

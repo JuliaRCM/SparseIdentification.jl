@@ -1,8 +1,14 @@
+using AbstractNeuralNetworks: Chain, MaskedAffine, parameterlength
+using GeometricBase: StateVariable, equations
 using GeometricSolvers: QRFactorization, SVDFactorization
 using LinearAlgebra
+using NeuralNetworkParameters: NetworkParameters
 using Random
 using SparseIdentification
+using Symbolics: Symbolics, Num, substitute
 using Test
+
+include(joinpath(@__DIR__, "..", "helpers", "allocations.jl"))
 
 # The assertions below compare recovered coefficients to the truth at 1e-12 and 1e-10, which is
 # what clean data earns — but only for a well-conditioned draw. Seeding fixes the draw for a given
@@ -874,4 +880,168 @@ end
         Float64[1 2; 3 4; 5 6], Float64[1 2 3], JuliaLeastSquare();
         constraints = fixed(2, 1 => 2.0^600, 2 => 2.0^-600))
     @test Ξ_span[:, 1] == Float64[2.0 ^ 600, 2.0 ^ -600]
+end
+
+@testset "SINDyVectorField zero allocations (K6) and guards" begin
+    rng = MersenneTwister(3201)
+    x64 = randn(rng, 2, 200)
+    rhs(z) = [-0.3 * z[1] + 1.7 * z[2] + 0.4 * z[1]^2, -1.9 * z[1] - 0.2 * z[2]]
+    dx64 = reduce(hcat, [rhs(x64[:, j]) for j in axes(x64, 2)])
+    basis = CompoundBasis(polyorder = 2)
+
+    struct ZeroBasedSINDyVFVec{T, V <: AbstractVector{T}} <: AbstractVector{T}
+        parent::V
+    end
+    Base.size(a::ZeroBasedSINDyVFVec) = size(a.parent)
+    Base.axes(a::ZeroBasedSINDyVFVec) = (0:(length(a.parent) - 1),)
+    Base.getindex(a::ZeroBasedSINDyVFVec, i::Int) = a.parent[i + 1]
+    Base.setindex!(a::ZeroBasedSINDyVFVec, v, i::Int) = (a.parent[i + 1] = v)
+
+    # Positive control confirms `min_allocated` detects heap allocations.
+    @test min_allocated(collect, Float64[1.0, 2.0]) > 0
+
+    for T in (Float32, Float64)
+        res = identify(SINDyData(T.(x64), T.(dx64)), SINDy(basis; λ = T(0.05)))
+        vf = SINDyVectorField(res)
+
+        y = T[0.7, -0.3]
+        dy = zeros(T, 2)
+        vf(dy, y)
+        @test eltype(dy) === T
+        @test isapprox(dy, T.(rhs(Float64.(y))); rtol = T === Float32 ? 1.0f-4 : 1e-10)
+
+        # 0 B on both Vector{T} and StateVariable{T} for 2-arg and 4-arg calls.
+        @test min_allocated(vf, dy, y) == 0
+        @test min_allocated(vf, dy, zero(T), y, nothing) == 0
+
+        sv_y = StateVariable(copy(y))
+        sv_dy = StateVariable(zeros(T, 2))
+        @test min_allocated(vf, sv_dy, sv_y) == 0
+        @test min_allocated(vf, sv_dy, zero(T), sv_y, nothing) == 0
+        @test collect(sv_dy) ≈ dy rtol=(8 * eps(T))
+
+        # All-zero Ξ allocates 0 B on both Vector{T} and StateVariable{T}.
+        vf_zero = SINDyVectorField(basis, zeros(T, nterms(basis, 2), 2))
+        dy_z = ones(T, 2)
+        sv_dy_z = StateVariable(ones(T, 2))
+        @test min_allocated(vf_zero, dy_z, y) == 0
+        @test all(iszero, dy_z)
+        @test min_allocated(vf_zero, sv_dy_z, sv_y) == 0
+        @test all(iszero, sv_dy_z)
+    end
+
+    # ComplexF32 and ComplexF64 precision preservation and 0 B evaluation.
+    for T in (ComplexF32, ComplexF64)
+        R = real(T)
+        Ac = T[-0.2+1.3im 0.7-0.4im; -0.8+0.5im -0.1-1.1im]
+        xc = Complex{R}.(x64, 0.5 .* randn(rng, 2, 200))
+        res_c = identify(SINDyData(xc, Ac * xc), SINDy(basis; λ = R(0.05)))
+        vf_c = SINDyVectorField(res_c)
+        yc = T[0.6 - 0.2im, -0.4 + 0.8im]
+        dyc = zeros(T, 2)
+        @test min_allocated(vf_c, dyc, yc) == 0
+        @test isapprox(dyc, Ac * yc; rtol = R === Float32 ? 1.0f-4 : 1e-10)
+    end
+
+    # Length and 1-based indexing guards on y, dy, and constructor arguments.
+    vf_g = SINDyVectorField(
+        identify(SINDyData(x64, dx64), SINDy(basis; λ = 0.05)))
+    @test_throws r"^DimensionMismatch: SINDyVectorField expects state vector y of length 2, got 1$" vf_g(
+        zeros(2), [1.0])
+    @test_throws r"^DimensionMismatch: SINDyVectorField expects state vector y of length 2, got 3$" vf_g(
+        zeros(2), [1.0, 2.0, 3.0])
+    @test_throws r"^DimensionMismatch: SINDyVectorField expects output vector dy of length 2, got 1$" vf_g(
+        zeros(1), [1.0, 2.0])
+    @test_throws r"^DimensionMismatch: SINDyVectorField expects output vector dy of length 2, got 3$" vf_g(
+        zeros(3), [1.0, 2.0])
+    @test_throws r"^DimensionMismatch: SINDyVectorField expects state vector y of length 2, got 1$" vf_g(
+        zeros(2), 0.0, [1.0], nothing)
+    @test_throws r"^DimensionMismatch: SINDyVectorField expects output vector dy of length 2, got 3$" vf_g(
+        zeros(3), 0.0, [1.0, 2.0], nothing)
+    @test_throws r"^ArgumentError: offset arrays are not supported" vf_g(
+        zeros(2), ZeroBasedSINDyVFVec([1.0, 2.0]))
+    @test_throws r"^ArgumentError: offset arrays are not supported" vf_g(
+        ZeroBasedSINDyVFVec(zeros(2)), [1.0, 2.0])
+    @test_throws r"^DimensionMismatch: coefficients has 4 rows, expected 6 for basis with state dimension 2$" SINDyVectorField(
+        basis, zeros(4, 2))
+    @test_throws r"^ArgumentError: SINDyVectorField requires at least 1 state dimension, got 0$" SINDyVectorField(
+        basis, zeros(6, 0))
+end
+
+@testset "symbolic_chain(result)" begin
+    rng = MersenneTwister(3202)
+    x64 = randn(rng, 2, 200)
+    A64 = [-0.3 1.7; -1.9 -0.2]
+    basis = CompoundBasis(polyorder = 2)
+
+    for T in (Float32, Float64, ComplexF32, ComplexF64)
+        R = real(T)
+        X = T <: Complex ? Complex{R}.(x64, 0.4 .* randn(rng, 2, 200)) : T.(x64)
+        A = T <: Complex ? Complex{R}.(A64, [0.5 -0.2; 0.3 -0.6]) : T.(A64)
+        res = identify(SINDyData(X, A * X), SINDy(basis; λ = R(0.05)))
+        vf = SINDyVectorField(res)
+
+        chain, ps = symbolic_chain(res)
+        @test chain isa Chain
+        @test ps isa NetworkParameters
+        readout = last(Tuple(chain))
+        @test readout isa MaskedAffine
+        @test typeof(readout).parameters[3] === false
+        @test keys(last(values(ps))) == (:w,)
+        @test parameterlength(chain) == nterms(res)
+
+        z = T <: Complex ? T[0.6 - 0.3im, -0.4 + 0.7im] : T[0.6, -0.4]
+        dy = zeros(T, 2)
+        vf(dy, z)
+        y_chain = chain(z, ps)
+        @test eltype(y_chain) === T
+        @test isapprox(y_chain, dy; rtol = 8 * eps(R), atol = 8 * eps(R))
+    end
+
+    # All-zero Ξ produces a MaskedAffine with 0 active weights and zero output.
+    res_zero = SINDyResult(SINDy(basis; λ = 0.05), zeros(Float64, nterms(basis, 2), 2))
+    chain_z, ps_z = symbolic_chain(res_zero)
+    @test chain_z isa Chain
+    @test last(Tuple(chain_z)) isa MaskedAffine
+    @test parameterlength(chain_z) == 0
+    @test isempty(last(values(ps_z)).w)
+    @test chain_z([0.7, -0.3], ps_z) == [0.0, 0.0]
+
+    # 0-term basis throws anchored ArgumentError.
+    res_empty = SINDyResult(SINDy(TrigonometricBasis(0); λ = 0.05), zeros(Float64, 0, 2))
+    @test_throws r"^ArgumentError: symbolic_chain requires a basis with at least one term" symbolic_chain(
+        res_empty)
+end
+
+@testset "GeometricBase.equations for SINDyResult and SINDyVectorField" begin
+    rng = MersenneTwister(3203)
+    x64 = randn(rng, 2, 200)
+    A64 = [-0.3 1.7; 0.0 0.0]
+    basis = CompoundBasis(polyorder = 2)
+    z_sym = Symbolics.variables(:z, 1:2)
+
+    for T in (Float32, Float64)
+        res = identify(SINDyData(T.(x64), T.(A64 * x64)), SINDy(basis; λ = T(0.05)))
+        vf = SINDyVectorField(res)
+
+        eqs_res = equations(res)
+        eqs_vf = equations(vf)
+        @test eqs_res isa Vector{Num}
+        @test eqs_vf isa Vector{Num}
+        @test length(eqs_res) == 2
+        @test isequal(eqs_res, eqs_vf)
+
+        # Second component is all-zero -> exact Num(0), and inactive quadratic terms are omitted.
+        @test isequal(eqs_res[2], Num(0))
+        @test !occursin("^2", string(eqs_res[1]))
+
+        # Numerical substitution matches SINDyVectorField to 8 * eps(T).
+        zv = T[0.8, -0.6]
+        dy = zeros(T, 2)
+        vf(dy, zv)
+        subs = Dict(z_sym[1] => zv[1], z_sym[2] => zv[2])
+        eq_vals = [T(Symbolics.value(substitute(e, subs; fold = Val(true))))
+                   for e in eqs_res]
+        @test isapprox(eq_vals, dy; rtol = 8 * eps(T), atol = 8 * eps(T))
+    end
 end

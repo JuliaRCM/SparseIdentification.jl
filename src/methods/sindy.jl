@@ -34,7 +34,7 @@ julia> isapprox(parameters(result)[2:3, :], A'; atol = 1e-10)
 true
 ```
 """
-struct SINDy{T, BT <: AbstractBasis} <: SparsificationMethod
+struct SINDy{T, BT <: Union{AbstractBasis, Chain}} <: SparsificationMethod
     basis::BT
     λ::T
     nloops::Int
@@ -44,7 +44,8 @@ struct SINDy{T, BT <: AbstractBasis} <: SparsificationMethod
     function SINDy(basis::BT; λ = DEFAULT_LAMBDA,
             nloops::Int = DEFAULT_NLOOPS,
             normalize_columns::Bool = false,
-            γ = zero(λ)) where {BT <: AbstractBasis}
+            γ = zero(λ)) where {BT <: Union{AbstractBasis, Chain}}
+        basis isa Chain && _validate_nonempty_chain(basis)
         (isfinite(λ) && λ ≥ 0) ||
             throw(ArgumentError("sparsity threshold λ must be finite and ≥ 0, got $λ"))
         (isfinite(γ) && γ ≥ 0) ||
@@ -318,43 +319,522 @@ function sparsify(method::SINDy, Θ, ẋ, solver; constraints = nothing)
         normalize_columns(method), ridge_penalty(method), solver, constraints)
 end
 
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+# Parametric `Chain` / `NestedSymbolicChain` helpers (shared with Weak and Hamiltonian SINDy)
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+
+_is_parametric_chain(b) = b isa Chain && parameterlength(b) > 0
+_is_linear_only_solver(s) = s isa Union{JuliaLeastSquare, LinearLeastSquaresSolver}
+
+function _validate_solver_arg(solver)
+    (solver === nothing || solver isa AbstractSolver) || throw(ArgumentError(
+        "solver must be nothing or an AbstractSolver, got $(typeof(solver))"))
+    return solver
+end
+
+function _prepare_parametric_initial_params(
+        chain::Chain, ::Type{T}, initial_params, rng::Random.AbstractRNG) where {T}
+    n_p = parameterlength(chain)
+    ps_template = initialparameters(rng, GlorotUniform(), chain, CPU(), T)
+    θ_default, layout = flatten(T, ps_template)
+    part = parameter_partition(chain, ps_template)
+
+    θ_init = if initial_params === nothing
+        θ_default
+    elseif initial_params isa NetworkParameters
+        θ_raw, _ = flatten(initial_params)
+        length(θ_raw) == n_p || throw(DimensionMismatch(
+            "initial_params has length $(length(θ_raw)), expected $n_p"))
+        all(isfinite, θ_raw) || throw(ArgumentError(
+            "initial_params contains non-finite values"))
+        θ_buf = Vector{T}(undef, n_p)
+        flatten!(θ_buf, initial_params, layout)
+        all(isfinite, θ_buf) || throw(ArgumentError(
+            "initial_params contains non-finite values"))
+        θ_buf
+    elseif initial_params isa AbstractVector
+        Base.require_one_based_indexing(initial_params)
+        length(initial_params) == n_p || throw(DimensionMismatch(
+            "initial_params has length $(length(initial_params)), expected $n_p"))
+        all(x -> x isa Number && isfinite(x), initial_params) || throw(ArgumentError(
+            "initial_params contains non-finite values"))
+        θ_buf = Vector{T}(initial_params)
+        all(isfinite, θ_buf) || throw(ArgumentError(
+            "initial_params contains non-finite values"))
+        θ_buf
+    else
+        throw(ArgumentError(
+            "initial_params must be nothing, a NetworkParameters, or an AbstractVector, " *
+            "got $(typeof(initial_params))"))
+    end
+    return (θ_init, layout, part)
+end
+
+function _resolve_parametric_solver(solver, has_nonlinear::Bool, constraints)
+    _validate_solver_arg(solver)
+    eff_solver = if solver === nothing
+        has_nonlinear ? NonlinearLeastSquaresSolver() : JuliaLeastSquare()
+    else
+        solver
+    end
+    if has_nonlinear
+        _is_linear_only_solver(eff_solver) && throw(ArgumentError(
+            "parametric Chain with nonlinear parameters requires a nonlinear solver, " *
+            "got $(typeof(eff_solver))"))
+        constraints !== nothing && throw(ArgumentError(
+            "constraints are not supported for parametric Chain with nonlinear parameters"))
+    end
+    return eff_solver
+end
+
+function _scatter_parametric_sub(
+        θ_sub::AbstractVector{ET}, n_total::Int,
+        nl_range::UnitRange{Int}, active_lin_indices::Vector{Int}) where {ET}
+    θ_full = zeros(ET, n_total)
+    n_nl = length(nl_range)
+    @inbounds for i in 1:n_nl
+        θ_full[nl_range[i]] = θ_sub[i]
+    end
+    @inbounds for (k, idx) in enumerate(active_lin_indices)
+        θ_full[idx] = θ_sub[n_nl + k]
+    end
+    return θ_full
+end
+
+function _solve_parametric_step(
+        prob, x₀::Vector{T}, solver, data_scale::R) where {T, R}
+    if solver isa NonlinearLeastSquaresSolver
+        x_sol, status = solve(prob, x₀, solver.method, nothing; options = solver.options)
+        if solver.check_convergence && status.code != SUCCESS
+            floor_tol = R(64) * eps(R) * max(one(R), data_scale)
+            accepted_floor = status.code == STALLED && all(isfinite, x_sol) &&
+                             isfinite(status.fnorm) && status.fnorm ≤ floor_tol
+            accepted_floor ||
+                error("NonlinearLeastSquaresSolver did not converge: " *
+                      "code = $(status.code), iterations = $(status.iterations), " *
+                      "fnorm = $(status.fnorm)")
+        end
+        return x_sol
+    end
+    return solve(prob, x₀, solver)
+end
+
+function _solve_parametric_nonlinear(
+        eval_residual!::F, m::Int, θ_init::Vector{T}, part,
+        λ, n_loops::Int, γ, solver; use_vp::Bool = true,
+        data_scale::Real = one(real(T))) where {F, T}
+    R = real(T)
+    scale_R = R(data_scale)
+    n_total = length(θ_init)
+    nl_range = part.nonlinear
+    lin_range = part.linear
+    n_nl = length(nl_range)
+    γ_R = R(γ)
+    sγ = iszero(γ_R) ? zero(R) : sqrt(γ_R)
+
+    # Case C: purely nonlinear parameters (empty linear partition) — never call VariableProjection.
+    if isempty(lin_range)
+        out_len = iszero(γ_R) ? m : m + n_total
+        function res_c!(r, θ, _)
+            eval_residual!(r, θ)
+            if !iszero(γ_R)
+                @inbounds for i in 1:n_total
+                    r[m + i] = sγ * θ[i]
+                end
+            end
+            return r
+        end
+        return _solve_parametric_step(
+            LeastSquaresProblem(res_c!, out_len), θ_init, solver, scale_R)
+    end
+
+    # Case A: both nonlinear and linear partitions are non-empty.
+    active_lin = collect(Int, lin_range)
+    θ_cur = copy(θ_init)
+
+    function solve_active(cur_θ::Vector{T}, act_lin::Vector{Int})
+        n_act = length(act_lin)
+        out_len = iszero(γ_R) ? m : m + n_act
+        function res_a!(r, θ_sub, _)
+            θ_full = _scatter_parametric_sub(θ_sub, n_total, nl_range, act_lin)
+            eval_residual!(r, θ_full)
+            if !iszero(γ_R)
+                @inbounds for k in 1:n_act
+                    r[m + k] = sγ * θ_sub[n_nl + k]
+                end
+            end
+            return r
+        end
+        θ_sub_0 = Vector{T}(undef, n_nl + n_act)
+        @inbounds for i in 1:n_nl
+            θ_sub_0[i] = cur_θ[nl_range[i]]
+        end
+        @inbounds for (k, idx) in enumerate(act_lin)
+            θ_sub_0[n_nl + k] = cur_θ[idx]
+        end
+        ls_prob = LeastSquaresProblem(res_a!, out_len)
+        θ_sub_sol = if use_vp
+            inner_idx = (n_nl + 1):(n_nl + n_act)
+            outer_idx = 1:n_nl
+            vp_prob = VariableProjection(ls_prob, inner_idx;
+                outer = outer_idx, linsolve = SVDFactorization(),
+                jacobian_mode = :kaufman, linear_inner = true)
+            _solve_parametric_step(vp_prob, θ_sub_0, solver, scale_R)
+        else
+            _solve_parametric_step(ls_prob, θ_sub_0, solver, scale_R)
+        end
+        return _scatter_parametric_sub(θ_sub_sol, n_total, nl_range, act_lin)
+    end
+
+    θ_cur = solve_active(θ_cur, active_lin)
+
+    for _ in 1:n_loops
+        keep = Int[]
+        any_dropped = false
+        all_dropped_zero = true
+        for idx in active_lin
+            if abs(θ_cur[idx]) < λ
+                any_dropped = true
+                iszero(θ_cur[idx]) || (all_dropped_zero = false)
+                θ_cur[idx] = zero(T)
+            else
+                push!(keep, idx)
+            end
+        end
+        (!any_dropped || all_dropped_zero) && break
+        active_lin = keep
+        isempty(active_lin) && break
+        θ_cur = solve_active(θ_cur, active_lin)
+    end
+
+    return θ_cur
+end
+
+function _sindy_parametric_design_matrix(
+        chain::Chain, layout, X_mat::Matrix{T}, n_p::Int) where {T}
+    d, N = size(X_mat)
+    Θ = Matrix{T}(undef, d * N, n_p)
+    e_k = zeros(T, n_p)
+    for k in 1:n_p
+        e_k[k] = one(T)
+        ps_k = unflatten(layout, e_k)
+        offset = 0
+        for j in 1:N
+            yj = chain(view(X_mat, :, j), ps_k)
+            @inbounds for i in 1:d
+                Θ[offset + i, k] = T(yj[i])
+            end
+            offset += d
+        end
+        e_k[k] = zero(T)
+    end
+    return Θ
+end
+
+function _identify_parametric_sindy(
+        problem::SINDyData, method::SINDy, solver, constraints, initial_params, rng)
+    chain = method.basis
+    d = statedimension(problem)
+    input_dimension(chain) == d || throw(DimensionMismatch(
+        "parametric Chain expects input dimension $(input_dimension(chain)), got $d"))
+    output_dimension(chain) == d || throw(DimensionMismatch(
+        "parametric Chain for SINDy expects output dimension $d, got $(output_dimension(chain))"))
+
+    T = _concrete_numeric_float_type(
+        promote_type(_data_eltype(problem.x), _data_eltype(problem.ẋ)))
+    X_mat = _as_typed_matrix(problem.x, T)
+    dX_mat = _as_typed_matrix(problem.ẋ, T)
+    all(isfinite, X_mat) ||
+        throw(ArgumentError("state data x contains non-finite values"))
+    all(isfinite, dX_mat) ||
+        throw(ArgumentError("derivative data ẋ contains non-finite values"))
+
+    θ_init, layout, part = _prepare_parametric_initial_params(
+        chain, T, initial_params, rng)
+    has_nonlinear = !isempty(part.nonlinear)
+    eff_solver = _resolve_parametric_solver(solver, has_nonlinear, constraints)
+
+    if !has_nonlinear
+        # Case B: purely linear parameters — solve via linear design matrix without VariableProjection.
+        n_p = length(θ_init)
+        if constraints !== nothing
+            constraints isa LinearConstraints || throw(ArgumentError(
+                "constraints must be nothing or a LinearConstraints for parametric Chain, " *
+                "got $(typeof(constraints))"))
+            size(constraints.C, 2) == n_p || throw(DimensionMismatch(
+                "LinearConstraints has $(size(constraints.C, 2)) columns, expected $n_p"))
+        end
+        Θ_lin = _sindy_parametric_design_matrix(chain, layout, X_mat, n_p)
+        b_lin = vec(dX_mat)
+        θ_sol = vec(_linear_sparsify(Θ_lin, reshape(b_lin, 1, :),
+            sparsity_threshold(method), nloops(method), normalize_columns(method),
+            ridge_penalty(method), eff_solver, constraints))
+        return SINDyResult(method, θ_sol)
+    end
+
+    N = size(X_mat, 2)
+    m = d * N
+    function eval_res!(r, θ)
+        ps = unflatten(layout, θ)
+        offset = 0
+        for j in 1:N
+            yj = chain(view(X_mat, :, j), ps)
+            @inbounds for i in 1:d
+                r[offset + i] = yj[i] - dX_mat[i, j]
+            end
+            offset += d
+        end
+        return r
+    end
+
+    θ_sol = _solve_parametric_nonlinear(eval_res!, m, θ_init, part,
+        sparsity_threshold(method), nloops(method), ridge_penalty(method), eff_solver;
+        use_vp = true, data_scale = LinearAlgebra.norm(dX_mat))
+    return SINDyResult(method, θ_sol)
+end
+
 function identify(problem::SINDyData, method::SINDy;
-        solver::AbstractSolver = JuliaLeastSquare(), constraints = nothing)
-    # evaluate the library of candidate functions on the training data
+        solver = nothing, constraints = nothing,
+        initial_params = nothing, rng::Random.AbstractRNG = Random.Xoshiro(0))
+    if _is_parametric_chain(method.basis)
+        return _identify_parametric_sindy(
+            problem, method, solver, constraints, initial_params, rng)
+    end
+    initial_params === nothing || throw(ArgumentError(
+        "initial_params is only supported for parametric Chain bases"))
+    _validate_solver_arg(solver)
+    eff_solver = something(solver, JuliaLeastSquare())
+
+    # Evaluate the library of candidate functions on the training data.
     Θ = evaluate(problem.x, method.basis)
 
     # `sparsify` indexes the derivatives as a matrix, one column per snapshot. `SINDyData`
     # also accepts a vector of state vectors, which is the shape `SINDyData(solution)` builds.
-    Ξ = sparsify(method, Θ, _as_matrix_of_states(problem.ẋ), solver; constraints)
+    Ξ = sparsify(method, Θ, _as_matrix_of_states(problem.ẋ), eff_solver; constraints)
 
     SINDyResult(method, Ξ)
+end
+
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+# `symbolic_chain` and `GeometricBase.equations` for SINDy
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+
+"""
+    symbolic_chain(result::SINDyResult)
+
+Return `(chain, ps)` representing the identified model as an `AbstractNeuralNetworks.Chain`
+and `NeuralNetworkParameters.NetworkParameters`.
+
+For an [`AbstractBasis`](@ref) or parameterless `Chain`, `chain` is a `NestedSymbolicChain`
+ending in `MaskedAffine(support; use_bias = false)` with `parameterlength(chain) == nterms(result)`
+and `ps` holding the active nonzero weights in column-major `findall(support)` order. For a
+parametric `Chain`, returns `(basis(result), ps)` with the fitted unflattened parameters.
+"""
+function symbolic_chain(result::SINDyResult)
+    b = basis(result)
+    if _is_parametric_chain(b)
+        θ = parameters(result)
+        ps_template = initialparameters(
+            Random.Xoshiro(0), GlorotUniform(), b, CPU(), eltype(θ))
+        _, layout = flatten(eltype(θ), ps_template)
+        return (b, unflatten(layout, θ))
+    end
+
+    Ξ = parameters(result)
+    Base.require_one_based_indexing(Ξ)
+    n_terms, d = size(Ξ)
+    n_terms ≥ 1 || throw(ArgumentError(
+        "symbolic_chain requires a basis with at least one term, got 0 terms"))
+    d ≥ 1 || throw(ArgumentError(
+        "symbolic_chain requires at least 1 state dimension, got $d"))
+
+    feat_layers = if b isa AbstractBasis
+        layer = _basis_to_layer(b, d)
+        layer === nothing && throw(ArgumentError(
+            "symbolic_chain requires a basis with at least one term, got 0 terms"))
+        _as_feature_layers(layer)
+    else
+        _as_feature_layers(b)
+    end
+
+    support = BitMatrix(transpose(.!iszero.(Ξ)))
+    readout = MaskedAffine(support; use_bias = false)
+    chain = NestedSymbolicChain(feat_layers..., readout)
+
+    T = eltype(Ξ)
+    entries = findall(support)
+    w = T[Ξ[I[2], I[1]] for I in entries]
+    feat_ps = map(
+        l -> initialparameters(Random.Xoshiro(0), GlorotUniform(), l, CPU(), T),
+        feat_layers)
+    n_layers = length(feat_layers) + 1
+    layer_keys = ntuple(i -> Symbol("L", i), n_layers)
+    ps = NetworkParameters(NamedTuple{layer_keys}((feat_ps..., (w = w,))))
+    return (chain, ps)
+end
+
+function _sindy_equations(b::Union{AbstractBasis, Chain}, coefficients::AbstractArray)
+    if _is_parametric_chain(b)
+        d = input_dimension(b)
+        z = _symbolic_state(d)
+        ps_template = initialparameters(
+            Random.Xoshiro(0), GlorotUniform(), b, CPU(), eltype(coefficients))
+        _, layout = flatten(eltype(coefficients), ps_template)
+        part = parameter_partition(b, ps_template)
+        θ_sym = Vector{Num}(undef, length(coefficients))
+        for k in eachindex(coefficients)
+            θ_sym[k] = (k in part.linear && iszero(coefficients[k])) ? Num(0) :
+                       Num(coefficients[k])
+        end
+        ps_sym = unflatten(layout, θ_sym)
+        return Num.(b(collect(z), ps_sym))
+    end
+
+    n_terms, d = size(coefficients)
+    z = _symbolic_state(d)
+    φ = basis_functions(b, z)
+    eqs = Vector{Num}(undef, d)
+    for j in 1:d
+        terms = Num[]
+        for k in 1:n_terms
+            c = coefficients[k, j]
+            iszero(c) || push!(terms, c * φ[k])
+        end
+        eqs[j] = isempty(terms) ? Num(0) : Num(sum(terms))
+    end
+    return eqs
+end
+
+function GeometricBase.equations(result::SINDyResult)
+    _sindy_equations(
+        basis(result), result.coefficients)
+end
+
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+# Zero-allocation compiled `SINDyVectorField`
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+
+struct _ZeroVectorField end
+function (::_ZeroVectorField)(dy, z, c)
+    fill!(dy, zero(eltype(dy)))
+    return dy
+end
+
+function _compile_sindy_vectorfield(
+        b::Union{AbstractBasis, Chain}, coefficients::AbstractMatrix{DT}) where {DT}
+    Base.require_one_based_indexing(coefficients)
+    n_terms, d = size(coefficients)
+    d ≥ 1 || throw(ArgumentError(
+        "SINDyVectorField requires at least 1 state dimension, got $d"))
+    expected = nterms(b, d)
+    n_terms == expected || throw(DimensionMismatch(
+        "coefficients has $n_terms rows, expected $expected for basis with state dimension $d"))
+
+    active_indices = findall(!iszero, coefficients)
+    if isempty(active_indices)
+        return (_ZeroVectorField(), DT[], d)
+    end
+
+    z_sym = _symbolic_state(d)
+    φ = basis_functions(b, z_sym)
+    n_active = length(active_indices)
+    c_vec = Symbolics.variables(:c, 1:n_active)
+    active_coeffs = DT[coefficients[I] for I in active_indices]
+
+    col_terms = [Num[] for _ in 1:d]
+    for (idx, I) in enumerate(active_indices)
+        push!(col_terms[I[2]], c_vec[idx] * φ[I[1]])
+    end
+    dy_expr = [isempty(col_terms[j]) ? Num(0) : Num(sum(col_terms[j])) for j in 1:d]
+    f! = @RuntimeGeneratedFunction(build_function(dy_expr, collect(z_sym), c_vec)[2])
+    return (f!, active_coeffs, d)
+end
+
+function _compile_sindy_vectorfield(
+        chain::Chain, coefficients::AbstractVector{DT}) where {DT}
+    Base.require_one_based_indexing(coefficients)
+    _validate_nonempty_chain(chain)
+    n_p = parameterlength(chain)
+    length(coefficients) == n_p || throw(DimensionMismatch(
+        "coefficients has length $(length(coefficients)), expected $n_p"))
+    d = input_dimension(chain)
+    output_dimension(chain) == d || throw(DimensionMismatch(
+        "SINDyVectorField expects output dimension $d, got $(output_dimension(chain))"))
+
+    ps_template = initialparameters(
+        Random.Xoshiro(0), GlorotUniform(), chain, CPU(), real(float(DT)))
+    _, layout = flatten(real(float(DT)), ps_template)
+    part = parameter_partition(chain, ps_template)
+
+    active_indices = Int[]
+    for k in 1:n_p
+        if !(k in part.linear) || !iszero(coefficients[k])
+            push!(active_indices, k)
+        end
+    end
+    if !isempty(part.linear) && all(k -> iszero(coefficients[k]), part.linear)
+        return (_ZeroVectorField(), DT[], d)
+    end
+
+    z_sym = _symbolic_state(d)
+    n_active = length(active_indices)
+    c_vec = Symbolics.variables(:c, 1:n_active)
+    active_coeffs = DT[coefficients[k] for k in active_indices]
+
+    θ_sym = fill(Num(0), n_p)
+    for (idx, k) in enumerate(active_indices)
+        θ_sym[k] = c_vec[idx]
+    end
+    ps_sym = unflatten(layout, θ_sym)
+    dy_expr = Num.(chain(collect(z_sym), ps_sym))
+    if all(e -> isequal(e, Num(0)), dy_expr)
+        return (_ZeroVectorField(), DT[], d)
+    end
+    f! = @RuntimeGeneratedFunction(build_function(dy_expr, collect(z_sym), c_vec)[2])
+    return (f!, active_coeffs, d)
+end
+
+function _validate_sindy_vf_state(dy, y, statedim::Int)
+    Base.require_one_based_indexing(dy, y)
+    length(y) == statedim || throw(DimensionMismatch(
+        "SINDyVectorField expects state vector y of length $statedim, got $(length(y))"))
+    length(dy) == statedim || throw(DimensionMismatch(
+        "SINDyVectorField expects output vector dy of length $statedim, got $(length(dy))"))
+    return nothing
 end
 
 """
     SINDyVectorField(result)
 
-The identified vector field, callable as `vf(dy, y)` and in the `GeometricEquations`
+The identified vector field, compiled over its active nonzero terms into an in-place
+zero-allocation evaluator callable as `vf(dy, y)` and in the `GeometricEquations`
 convention `vf(dy, t, y, params)`.
 """
-struct SINDyVectorField{DT, BT, CT} <: VectorField
+struct SINDyVectorField{
+    DT, BT <: Union{AbstractBasis, Chain}, CT <: AbstractArray{DT}, FT} <:
+       VectorField
     basis::BT
     coefficients::CT
+    statedim::Int
+    f!::FT
+    active_coeffs::Vector{DT}
 
     function SINDyVectorField(basis::BT,
-            coefficients::CT) where {DT, BT <: AbstractBasis, CT <: AbstractArray{DT}}
-        new{DT, BT, CT}(basis, coefficients)
+            coefficients::CT) where {
+            DT, BT <: Union{AbstractBasis, Chain}, CT <: AbstractArray{DT}}
+        basis isa Chain && _validate_nonempty_chain(basis)
+        f!, active_coeffs, d = _compile_sindy_vectorfield(basis, coefficients)
+        new{DT, BT, CT, typeof(f!)}(basis, coefficients, d, f!, active_coeffs)
     end
 end
 
 SINDyVectorField(result::SINDyResult) = SINDyVectorField(basis(result), result.coefficients)
 
+GeometricBase.equations(vf::SINDyVectorField) = _sindy_equations(vf.basis, vf.coefficients)
+
 function (vf::SINDyVectorField)(dy, y)
-    yPool = evaluate(y, vf.basis)
-    ẏ = yPool * vf.coefficients
-    @assert axes(dy, 1) == axes(ẏ, 2)
-    for index in eachindex(dy)
-        dy[index] = ẏ[1, index]
-    end
+    _validate_sindy_vf_state(dy, y, vf.statedim)
+    vf.f!(dy, y, vf.active_coeffs)
     return dy
 end
 
