@@ -22,9 +22,13 @@ _is_valid_stepper_solver(_) = false
 function _stepper_solver_summary(solver)
     if solver isa Newton
         ls = solver.linsolve
-        ls_str = ls isa Union{LUFactorization, QRFactorization, SVDFactorization} ?
-                 string(typeof(ls)) : string(nameof(typeof(ls)))
-        return "Newton(linsolve = $ls_str)"
+        ls_name = nameof(typeof(ls))
+        if ls isa Union{LUFactorization, QRFactorization, SVDFactorization}
+            TF = typeof(ls).parameters[1]
+            tf_str = TF isa DataType ? string(nameof(TF)) : string(TF)
+            return "Newton(linsolve = $(ls_name){$tf_str})"
+        end
+        return "Newton(linsolve = $ls_name)"
     elseif solver isa Picard
         return "Picard(globalization = $(nameof(typeof(solver.globalization))))"
     end
