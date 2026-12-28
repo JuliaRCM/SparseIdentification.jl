@@ -1,162 +1,189 @@
+```@meta
+CurrentModule = SparseIdentification
+```
+
 # Hamiltonian SINDy
 
-Classical SINDy fits a vector field. If the system you are identifying is Hamiltonian, that throws
-away everything [Hamiltonian Systems](@ref) established: the fitted field will conserve no energy
-exactly, its Jacobian will satisfy the symmetry condition only to within the fitting error, and
-long-time integration will drift.
+Hamiltonian SINDy identifies a conservative dynamical system by discovering its scalar Hamiltonian
+``H(z)`` rather than fitting the components of ``\dot{z}`` independently [Khan2023](@ref).
+`SparseIdentification.jl` implements three complementary formulations — linear vector-field
+regression, Galerkin weak integration, and converged symplectic flow-map matching — across
+canonical, constant noncanonical, and state-dependent Poisson structures.
 
-Hamiltonian SINDy fixes this by identifying the **scalar Hamiltonian** instead of the vector
-field, and deriving the dynamics from it. The method is due to Khan [Khan2023](@ref), supervised by
-Michael Kraus, and this package is its reference implementation.
+## Scalar Hamiltonian Ansatz
 
-## The ansatz
+Let ``\varphi_1, \dots, \varphi_p : \mathbb{R}^n \to \mathbb{R}`` be scalar candidate functions
+with non-vanishing gradient (constant terms are removed by [`strip_constants`](@ref) because they
+lie in the kernel of ``\nabla`` and are unidentifiable up to an additive gauge constant).
 
-Parametrise the Hamiltonian sparsely over a library of ``p`` scalar candidate functions
-``\varphi_k : \mathbb{R}^{2d} \to \mathbb{R}``:
+!!! note "Definition 3.1 (Hamiltonian–Poisson SINDy ansatz)"
+    Given a skew-symmetric structure matrix ``B : \mathbb{R}^n \to \mathbb{R}^{n \times n}``
+    (``B(z)^\top = -B(z)``) and parameter vector ``a \in \mathbb{R}^p``, define the candidate
+    Hamiltonian and induced vector field
+    ```math
+    H(z; a) = \sum_{k=1}^{p} a_k\,\varphi_k(z) , \qquad
+    f(z; a) = B(z)\nabla H(z; a) = \sum_{k=1}^{p} a_k\,B(z)\nabla \varphi_k(z) .
+    ```
 
-```math
-H(z; a) = \sum_{k=1}^{p} a_k \, \varphi_k(z) ,
-```
+!!! note "Proposition 3.1 (Exact structure preservation across all parameter values)"
+    For every coefficient vector ``a \in \mathbb{R}^p`` (fitted, thresholded, or arbitrary):
 
-and take the vector field to be the symplectic gradient of *that*:
+    1. ``\frac{d}{dt} H(z; a) = \nabla H(z; a)^\top B(z) \nabla H(z; a) \equiv 0``.
+    2. Every Casimir invariant ``C`` of ``B(z)`` is conserved identically along ``\dot{z} = f(z; a)``.
+    3. Under [`CanonicalSymplectic`](@ref) (``n = 2d``, ``B(z) = J``), the rotated Jacobian
+       ``J^{-1}\partial_z f(z; a) = \nabla^2 H(z; a)`` is symmetric identically and the exact flow
+       of ``f(\cdot\,; a)`` is symplectic.
 
-```math
-\dot z = J \nabla H(z; a) = \sum_{k=1}^{p} a_k \, J \nabla \varphi_k(z) .
-```
+**Proof.** Since ``H(\cdot\,; a)`` is a smooth scalar function for every ``a \in \mathbb{R}^p``,
+all three statements follow immediately from Propositions 1.1 and 1.2. ``\square``
 
-The constant term is omitted from the library: it contributes nothing to ``\nabla H`` and is
-therefore unidentifiable. More generally, ``H`` is only ever determined **up to an additive
-constant**, which is a gauge freedom you should expect to see in results.
+The script `scripts/verify_thesis_examples.jl` verifies Property 3 numerically on an unfitted
+arbitrary coefficient vector, confirming ``\|J^{-1}\partial_z f - (J^{-1}\partial_z f)^\top\| = 0``
+to floating-point precision.
 
-## Structure preservation is exact
+## Linear Vector-Field and Weak Formulations
 
-Every candidate the fit considers is a symplectic gradient field, whatever the coefficients happen
-to be. Non-Hamiltonian candidates are not penalised — they are *unrepresentable*.
+Because differentiation and multiplication by ``B(z)`` are linear operators on ``H``, the
+parameter vector ``a`` enters ``f(z; a)`` strictly linearly.
 
-Concretely, for any ``a`` at all, fitted or arbitrary, the Jacobian satisfies
+!!! note "Proposition 3.2 (Exact linearity of vector-field and weak Hamiltonian SINDy)"
+    Define the single-snapshot symplectic-gradient design block
+    ```math
+    \Theta_H(z) = \bigl[\, B(z)\nabla\varphi_1(z) \;\big|\; \cdots \;\big|\; B(z)\nabla\varphi_p(z) \,\bigr]
+    \in \mathbb{R}^{n \times p} .
+    ```
+    Then:
 
-```math
-J^{-1} \, \partial f = \nabla^2 H(\cdot\,; a) , \qquad \text{symmetric.}
-```
+    1. **Vector-field matching ([`SINDyData`](@ref)):** Stacking ``\Theta_H(z_j)`` and ``\dot{z}_j``
+       over ``j = 1, \dots, N`` produces one coupled linear system
+       ```math
+       \begin{pmatrix} \Theta_H(z_1) \\ \vdots \\ \Theta_H(z_N) \end{pmatrix} a
+       \approx
+       \begin{pmatrix} \dot{z}_1 \\ \vdots \\ \dot{z}_N \end{pmatrix}
+       \in \mathbb{R}^{nN} .
+       ```
+    2. **Weak Hamiltonian SINDy ([`WeakData`](@ref)):** Projecting ``\dot{z} = \Theta_H(z) a``
+       onto the compactly supported test basis ``\{\psi_m\}_{m=1}^M`` of Definition 2.5 yields the
+       coupled linear system ``G_H a \approx b_H \in \mathbb{R}^{nM}`` with blocks
+       ```math
+       (G_H)_{m, :, k} = \frac{1}{L_m}\int_{I_m} \psi_m(t)\,B(z(t))\nabla\varphi_k(z(t))\,dt , \qquad
+       (b_H)_{m, :} = -\frac{1}{L_m}\int_{I_m} \psi_m'(t)\,z(t)\,dt .
+       ```
 
-This is verified numerically in `scripts/verify_thesis_examples.jl`, on a deliberately arbitrary
-coefficient vector that was never fitted to anything:
+**Proof.** By linearity of ``\nabla``, ``B(z)\nabla\bigl(\sum_k a_k \varphi_k(z)\bigr) = \sum_k a_k B(z)\nabla\varphi_k(z) = \Theta_H(z) a``.
+Integrating both sides against ``\psi_m(t)/L_m`` and integrating the left-hand side by parts
+with ``\psi_m(\partial I_m) = 0`` gives ``(b_H)_{m, :} = \sum_k a_k (G_H)_{m, :, k}``. ``\square``
 
-```
-6. Is the identified field Hamiltonian for ANY coefficients?
-     ‖J⁻¹∂f - (J⁻¹∂f)ᵀ‖ = 0.000e+00
-```
+!!! note "Remark 3.1 (Coupled single support and contrast with nonlinear derivative fits)"
+    Unlike classical SINDy, where each state component has an independent coefficient column in
+    ``\Xi \in \mathbb{R}^{p \times d}``, Hamiltonian SINDy fits a **single shared vector**
+    ``a \in \mathbb{R}^p`` across all ``n`` state components simultaneously. Every basis function
+    ``\varphi_k`` is therefore kept or pruned jointly across all equations of motion.
 
-Compare this with a fit-then-project approach, which identifies ``f`` freely and afterwards
-projects onto the Hamiltonian ones: there, the projection distance is an error you must monitor,
-and the intermediate model is not physical.
+    Whereas [Khan2023](@ref) solves Hamiltonian identification via nonlinear optimisation even when
+    derivatives are known, Proposition 3.2 shows that both `identify(::SINDyData, ::HamiltonianSINDy)`
+    and `identify(::WeakData, ::HamiltonianSINDy)` are exact linear least-squares problems solved
+    deterministically by [`JuliaLeastSquare`](@ref) or [`LinearLeastSquaresSolver`](@ref) with
+    optional column normalisation, STRidge ``\ell^2`` regularisation, and [`LinearConstraints`](@ref).
 
-## The key structural consequence: the problem is linear
+## Noncanonical and State-Dependent Poisson Structures
 
-Because ``\nabla`` is linear and each ``a_k`` enters ``H`` linearly,
+The `structure` keyword of [`HamiltonianSINDy`](@ref) selects ``B(z)``:
 
-```math
-\dot z = \sum_{k=1}^{p} a_k \, J \nabla \varphi_k(z)
-```
+- [`CanonicalSymplectic`](@ref) (default): ``B(z) = J`` on ``2d``-dimensional ``(q, p)`` space.
+- [`ConstantStructure`](@ref) (or a bare skew-symmetric `AbstractMatrix`): constant ``B \in \mathbb{R}^{n \times n}``
+  validated at construction against ``\|B + B^\top\|_F \le 64\,\varepsilon \max(1, \|B\|_F)``.
+- [`PoissonStructure`](@ref): state-dependent callable ``B(z)`` validated for square shape,
+  finiteness, and skew-symmetry on every snapshot before regression. When ``B(z)`` admits symbolic
+  evaluation in `Symbolics.Num`, the compiled field ``B(z)\nabla H(z; a)`` is generated in closed
+  symbolic form; otherwise it evaluates ``B(z)`` numerically against the compiled gradient
+  ``\nabla H(z; a)``.
 
-is **linear in the coefficient vector ``a``.**
+Every skew-symmetric structure satisfies `isenergypreserving(method) == true`, while
+`issymplectic(method)` is `true` specifically for [`CanonicalSymplectic`](@ref).
 
-Define the library matrix by stacking the symplectic gradients of the basis functions,
+## Symplectic Flow-Map Matching
 
-```math
-\Theta_H(z) = \big[\; J\nabla\varphi_1(z) \;\big|\; J\nabla\varphi_2(z) \;\big|\; \cdots \;\big|\; J\nabla\varphi_p(z) \;\big] \in \mathbb{R}^{2d \times p} ,
-```
+When time derivatives are unavailable and trajectories are given as discrete pairs
+``(z_j, z_{j+1})`` separated by a uniform time step ``\Delta t`` ([`TrajectoryData`](@ref)),
+[`HamiltonianSINDy`](@ref) matches the discrete flow map directly [Khan2023](@ref).
 
-and the model is simply ``\dot z = \Theta_H(z)\, a``.
+!!! note "Definition 3.2 (Symplectic flow-map regression)"
+    Let ``\Phi_{\Delta t}^a`` denote one step of width ``\Delta t`` (split into `nsubsteps`
+    substeps of width ``h = \Delta t / n_{\mathrm{sub}}``) of a converged symplectic
+    Runge–Kutta stepper applied to ``\dot{z} = B(z)\nabla H(z; a)``. Flow-map identification
+    minimises the normalised nonlinear least-squares loss
+    ```math
+    \mathcal{L}(a) = \frac{1}{N} \sum_{j=1}^{N} \bigl\|\Phi_{\Delta t}^a(z_j) - z_{j+1}\bigr\|_2^2
+    ```
+    with optional STRidge augmentation and [`LinearConstraints`](@ref) nullspace restriction,
+    alternated with sequential thresholding on ``a``.
 
-This matters because it means **fitting a Hamiltonian against measured derivatives is an ordinary
-linear least-squares problem** — one backslash and a thresholding loop — not a nonlinear
-optimisation. It is verified in `scripts/verify_thesis_examples.jl`:
+Two converged symplectic Runge–Kutta steppers ([`AbstractFlowMapStepper`](@ref)) are provided:
 
-```
-1. Is J∇H linear in the coefficients?
-     ‖J∇H(αa₁+βa₂) - (α J∇H(a₁) + β J∇H(a₂))‖ = 0.000e+00
-     ‖Θa - J∇H(a)‖ = 2.220e-16
-```
+- [`ImplicitMidpointStep`](@ref) (default): 1-stage, 2nd-order Gauss–Legendre method solving
+  ``k_1 - f(z + \tfrac{h}{2} k_1; a) = 0`` with increment ``\Delta z = h k_1``.
+- [`Gauss2Step`](@ref): 2-stage, 4th-order Gauss–Legendre method solving
+  ``k_i - f\bigl(z + h \sum_{j=1}^2 a_{ij} k_j;\, a\bigr) = 0`` (``i = 1, 2``) with Butcher
+  coefficients ``a_{11} = a_{22} = \tfrac{1}{4}``, ``a_{12} = \tfrac{1}{4} - \tfrac{\sqrt{3}}{6}``,
+  ``a_{21} = \tfrac{1}{4} + \tfrac{\sqrt{3}}{6}`` and increment ``\Delta z = \tfrac{h}{2}(k_1 + k_2)``.
 
-!!! note "This differs from the thesis"
-    The thesis states that in Hamiltonian SINDy "the coefficients cannot be as easily factorized
-    into a linear system of equations […] the vector field usually depends linearly on the
-    coefficients and thus can, in principle, be transformed into a matrix-vector product. It is
-    just much more involved to do this." It therefore uses BFGS throughout, including where
-    derivative data is available.
+Each substep solves the implicit stage system to tolerance `abstol` (default ``10^{-12}``, floored
+at ``16\varepsilon`` in the working precision) via `GeometricSolvers.NonlinearProblem` (`Newton()`
+by default, or `Picard()`), using preallocated dual-safe buffers and implicit-function-theorem
+differentiation (`solve_implicit`) inside `GeometricSolvers.LeastSquaresProblem` solved by
+`GaussNewton(; globalization = LevenbergMarquardt())`.
 
-    The linearity is exact, not approximate, and the transformation is not involved: it is one
-    symbolic gradient per basis function, computed once. Where ``\dot z`` is available, the linear
-    formulation is both faster and deterministic.
+### Modified-Hamiltonian Bias
 
-There is one important structural difference from classical SINDy. In classical SINDy each state
-component has its own coefficient column, and the refits are independent. Here there is a **single
-coefficient vector shared across all ``2d`` components**, because they all come from one scalar
-``H``. The regression is therefore one joint least-squares problem over the stacked residual, not
-``2d`` separate ones.
+!!! note "Proposition 3.3 (Modified-Hamiltonian truncation bias of flow-map matching)"
+    Let ``\Phi_h^{\mathrm{exact}}`` be the exact time-``h`` flow of ``\dot{z} = J\nabla H(z)`` and
+    let ``\Psi_h^a`` be a symmetric symplectic Runge–Kutta method of even order ``r \in \{2, 4\}``
+    applied to ``\dot{z} = J\nabla H(z; a)``. By backward error analysis
+    [HairerLubichWanner2006](@ref), ``\Psi_h^a`` formally coincides with the exact time-``h`` flow
+    of the **modified Hamiltonian**
+    ```math
+    \tilde{H}(z; a, h) = H(z; a) + h^r H_r(z; a) + h^{r+2} H_{r+2}(z; a) + \cdots .
+    ```
+    Consequently, matching exact continuous-flow pairs ``(z_j, \Phi_{\Delta t}^{\mathrm{exact}}(z_j))``
+    with ``n_{\mathrm{sub}}`` substeps of width ``h = \Delta t / n_{\mathrm{sub}}`` recovers
+    parameters ``\hat{a}`` whose modified Hamiltonian approximates ``H_{\mathrm{true}}``,
+    introducing a systematic coefficient bias
+    ```math
+    \|\hat{a} - a_{\mathrm{true}}\| = \mathcal{O}\bigl(h^r\bigr)
+    = \mathcal{O}\!\left(\left(\frac{\Delta t}{n_{\mathrm{sub}}}\right)^r\right) .
+    ```
 
-## Fitting without derivative data
+**Proof sketch.** Expanding ``\Psi_h^a(z) = \Phi_h^{\tilde{H}(\cdot; a, h)}(z)`` in powers of
+``h`` (with only even powers appearing by time-reversal symmetry of Gauss–Legendre methods) gives
+``\Psi_h^a(z) - \Phi_h^{H_{\mathrm{true}}}(z) = h J\nabla\bigl(H(z; a) + h^r H_r(z; a) - H_{\mathrm{true}}(z)\bigr) + \mathcal{O}(h^{r+2})``.
+Minimising the residual forces ``H(\cdot; \hat{a}) + h^r H_r(\cdot; \hat{a}) = H_{\mathrm{true}} + \mathcal{O}(h^{r+2})``,
+so ``\hat{a} - a_{\mathrm{true}} = \mathcal{O}(h^r)`` whenever ``H_r`` has a nonzero projection
+onto the library span. ``\square``
 
-Derivative data is often unavailable — in many-body systems it is expensive to compute, and in
-experimental settings it may not be measurable at all. The thesis's answer, and the formulation
-currently implemented in this package, is to match the **flow map** instead.
+Increasing `nsubsteps` or selecting [`Gauss2Step`](@ref) (``r = 4``) reduces this bias rapidly
+when ``\Delta t`` is moderate. Conversely, if data were generated by the *same* symplectic
+integrator at step ``\Delta t``, the modified-Hamiltonian bias cancels identically.
 
-Given consecutive states ``z_j`` and ``z_{j+1} = \Phi_{\Delta t}(z_j)`` separated by a short
-interval, minimise
+## Comparison of Formulations
 
-```math
-\mathcal{L}(a) = \frac{1}{N} \sum_{j=1}^{N} \big\lVert \Phi^a_{\Delta t}(z_j) - z_{j+1} \big\rVert^2 ,
-```
+| Formulation | Data type | Regression type | Default solver | Dominant error source |
+|:--|:--|:--|:--|:--|
+| **Vector-field** | [`SINDyData`](@ref) | Linear least squares (coupled ``a``) | [`JuliaLeastSquare`](@ref) | Derivative measurement noise |
+| **Weak Galerkin** | [`WeakData`](@ref) | Linear least squares (coupled ``a``) | [`JuliaLeastSquare`](@ref) | Quadrature error and high-amplitude state noise |
+| **Symplectic flow-map** | [`TrajectoryData`](@ref) | Nonlinear least squares (`LeastSquaresProblem`) | [`NonlinearLeastSquaresSolver`](@ref) (`GaussNewton` + `LevenbergMarquardt`) | Stepper truncation ``\mathcal{O}(h^r)``, state noise, and small-``\Delta t`` cancellation |
 
-where ``\Phi^a_{\Delta t}`` is one step of a converged symplectic Runge–Kutta integrator applied to
-the candidate field ``B(\cdot)\nabla H(\cdot\,; a)``. The `stepper` keyword of
-[`HamiltonianSINDy`](@ref) selects the integrator — [`ImplicitMidpointStep`](@ref) (1-stage,
-order 2; default) or [`Gauss2Step`](@ref) (2-stage Gauss–Legendre, order 4). Each substep of
-width ``h = \Delta t / \text{nsubsteps}`` solves the implicit stage equations to tolerance
-`abstol` (default ``10^{-12}``, floored at ``16\varepsilon`` in the working precision) with
-`GeometricSolvers.NonlinearProblem` (`Newton()` by default, or `Picard()`), and propagates exact
-parameter sensitivities via implicit differentiation.
+When exact or clean derivatives are available, [`SINDyData`](@ref) is fastest and deterministic.
+When only noisy trajectories are observed on uniform or non-uniform grids, [`WeakData`](@ref)
+remains linear while avoiding differentiation. When trajectories are given as short state pairs
+with known uniform step ``\Delta t``, [`TrajectoryData`](@ref) matches the symplectic flow map
+directly.
 
-Both steppers are symplectic, so the fitted model is compared against data through a
-structure-preserving integrator rather than a generic one.
+## Parametric Hamiltonian Chains
 
-This formulation is **nonlinear in ``a``** — the coefficients enter through the integrator — so it
-genuinely needs a nonlinear least-squares solver, with coefficients initialised to zero.
-
-!!! note "Configuring the flow-map stepper"
-    Accuracy in flow-map matching is controlled by the `stepper` argument
-    ([`ImplicitMidpointStep`](@ref) or [`Gauss2Step`](@ref)), its `nsubsteps`, `abstol`,
-    `maxiter`, and inner `solver` (`Newton` or `Picard`). For larger time steps ``\Delta t``,
-    use `Gauss2Step()` or increase `nsubsteps` to reduce the integrator's truncation error.
-
-## Which formulation to use
-
-Only flow-map matching is implemented; the vector-field column below describes what the
-formulation would offer and is included because it is what the comparison is against. The
-package therefore does not yet pick for you in practice — but the two suit genuinely different
-data, and silently applying one to data meant for the other would give a wrong answer rather than
-an error.
-
-| | vector-field matching | flow-map matching |
-|:--|:--|:--|
-| **needs** | states and derivatives ``\dot z`` | consecutive states ``z_j, z_{j+1}`` |
-| **problem type** | linear least squares | nonlinear optimisation |
-| **cost** | one `\` per threshold pass | BFGS over the whole trajectory set |
-| **determinism** | exact and reproducible | depends on optimiser convergence |
-| **accuracy** | limited by derivative noise | limited by the symplectic stepper order and step size |
-
-```@docs; canonical=false
-SparseIdentification.HamiltonianSINDy
-```
-
-## Sparsification
-
-The thresholding loop is the same as classical SINDy's, with one difference forced by the shared
-coefficient vector: there is one support, not ``2d`` of them. Coefficients below ``\lambda`` are
-zeroed, and the model is refitted over the survivors.
-
-The thesis's guidance on ``\lambda``, borne out by its results tables, is that it should sit near
-the noise amplitude — and that raising it as noise rises improves accuracy. On the nonlinear
-oscillator at 10 % noise, raising ``\lambda`` from 0.05 to 0.1 halved the maximum coefficient
-residual, from 0.04 to 0.02. See [Choosing λ](@ref).
+[`HamiltonianSINDy`](@ref) also accepts a scalar-output parametric `AbstractNeuralNetworks.Chain`
+representing ``H(z; \theta)``. On [`SINDyData`](@ref) and [`WeakData`](@ref), when
+`parameter_partition` identifies both nonlinear and linear parameters, the package solves the
+reduced problem with `GeometricSolvers.VariableProjection` (Definition 2.6) and applies sequential
+thresholding to the linear readout weights; on [`TrajectoryData`](@ref), it optimises all
+parameters through the converged symplectic stepper using `LeastSquaresProblem`.

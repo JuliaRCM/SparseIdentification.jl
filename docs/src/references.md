@@ -1,22 +1,34 @@
 # References
 
-## The method implemented here
+## Structure-Preserving Sparse Identification
 
 - [Khan2023](@id Khan2023)
   **Nigel Bruce Khan**, *Sparse Identification of Symplectic Hamiltonian Dynamics for Predictive
   Modeling and Analysis*. Master's Thesis, Technische Universität München, 30 November 2023.
-  Examiner: Univ.-Prof. Dr. Eric Sonnendrücker; scientific advisor: Dr. Michael Kraus.
   [mediaTUM 1747893](https://mediatum.ub.tum.de/1747893)
 
-  The source of the Hamiltonian-SINDy method and of this package. Introduces both the
-  Hamiltonian-SINDy algorithm and an Auto-Encoder-Hamiltonian-SINDy variant that discovers
-  canonical conjugate coordinates jointly with the dynamics; only the former is implemented here.
+  Origin of the Hamiltonian SINDy formulation and this package. Claims cited from this thesis are
+  checked in `scripts/verify_thesis_examples.jl`; corrections to printed equations are documented
+  in [Nonlinear Oscillator](@ref) and [Failure Modes and Scope](@ref).
 
-  Statements taken from this thesis are checked in `scripts/verify_thesis_examples.jl` rather than
-  transcribed. Three of its equations do not hold as printed — see
-  [Nonlinear Oscillator](@ref) and [When It Fails](@ref).
+- [LeeTraskStinis2021](@id LeeTraskStinis2021)
+  **Kookjin Lee, Nathaniel Trask, Panos Stinis**, *Structure-preserving Sparse Identification of
+  Nonlinear Dynamics for Data-driven Modeling*. Proceedings of Mathematical and Scientific Machine
+  Learning, PMLR **190**, 65–80, 2022.
+  [arXiv:2109.05364](https://arxiv.org/abs/2109.05364)
 
-## Foundational SINDy
+  Bracket-based sparse identification covering conservative (Poisson) and dissipative (metric)
+  structure.
+
+- [Greydanus2019](@id Greydanus2019)
+  **Samuel Greydanus, Misko Dzamba, Jason Yosinski**, *Hamiltonian Neural Networks*. Advances in
+  Neural Information Processing Systems (NeurIPS), 2019.
+  [arXiv:1906.01563](https://arxiv.org/abs/1906.01563)
+
+  Neural parametrisation of the scalar Hamiltonian ``H``; contrasts dense neural models against
+  sparse symbolic identification.
+
+## Foundational SINDy, Convergence, Weak Forms, and Ensembles
 
 - [BruntonProctorKutz2016](@id BruntonProctorKutz2016)
   **Steven L. Brunton, Joshua L. Proctor, J. Nathan Kutz**, *Discovering governing equations from
@@ -25,8 +37,8 @@
   [doi:10.1073/pnas.1517384113](https://doi.org/10.1073/pnas.1517384113) ·
   [arXiv:1509.03580](https://arxiv.org/abs/1509.03580)
 
-  The original method: the library formulation ``\dot X = \Theta(X)\Xi``, sequentially thresholded
-  least squares, and the Lorenz and damped-oscillator examples reproduced in this documentation.
+  Foundational SINDy formulation, sequentially thresholded least squares (STLSQ), and the damped
+  linear oscillator and Lorenz benchmarks.
 
 - [ZhangSchaeffer2019](@id ZhangSchaeffer2019)
   **Linan Zhang, Hayden Schaeffer**, *On the Convergence of the SINDy Algorithm*. Multiscale
@@ -34,12 +46,9 @@
   [doi:10.1137/18M1189828](https://doi.org/10.1137/18M1189828) ·
   [arXiv:1805.06445](https://arxiv.org/abs/1805.06445)
 
-  The convergence analysis: STLSQ as a fixed-point iteration on
-  ``\lVert Ax-b\rVert_2^2 + \lambda^2\lVert x\rVert_0``, termination in at most ``p`` steps, strict
-  decrease, and convergence to a local minimiser. Also the ridge variant (STRidge) and the reason
-  ``\lambda`` and ``\gamma`` compose rather than trade off.
-
-## Extensions referenced in the text
+  Convergence theory for STLSQ and STRidge on the ``\ell^0``-penalised least-squares objective:
+  finite termination in at most ``p`` steps, monotone objective decrease, and local-minimiser
+  characterisation.
 
 - [MessengerBortz2021](@id MessengerBortz2021)
   **Daniel A. Messenger, David M. Bortz**, *Weak SINDy: Galerkin-Based Data-Driven Model
@@ -47,17 +56,9 @@
   [doi:10.1137/20M1343166](https://doi.org/10.1137/20M1343166) ·
   [arXiv:2005.04339](https://arxiv.org/abs/2005.04339)
 
-  The weak formulation, which integrates against compactly supported test functions and so never
-  differentiates noisy data. The principal answer to the derivative-estimation problem discussed in
-  [Sparse Identification](@ref). Not yet implemented here.
-
-- [Champion2019](@id Champion2019)
-  **Kathleen Champion, Bethany Lusch, J. Nathan Kutz, Steven L. Brunton**, *Data-driven discovery
-  of coordinates and governing equations*. PNAS **116**(45), 22445–22451, 2019.
-  [doi:10.1073/pnas.1906995116](https://doi.org/10.1073/pnas.1906995116) ·
-  [arXiv:1904.02107](https://arxiv.org/abs/1904.02107)
-
-  The autoencoder–SINDy coupling that the thesis's Auto-Encoder-Hamiltonian-SINDy builds on.
+  Galerkin weak formulation using compactly supported test functions to bypass numerical
+  differentiation on noisy trajectory data; implemented via [`WeakData`](@ref) and
+  [`WeakTestBasis`](@ref).
 
 - [Fasel2022](@id Fasel2022)
   **Urban Fasel, J. Nathan Kutz, Bingni W. Brunton, Steven L. Brunton**, *Ensemble-SINDy: Robust
@@ -66,36 +67,100 @@
   [doi:10.1098/rspa.2021.0904](https://doi.org/10.1098/rspa.2021.0904) ·
   [arXiv:2111.10992](https://arxiv.org/abs/2111.10992)
 
+  Bagging and subsampling ensemble aggregation for empirical term inclusion probabilities and
+  uncertainty quantification; implemented via [`ensemble_identify`](@ref).
+
+- [Champion2019](@id Champion2019)
+  **Kathleen Champion, Bethany Lusch, J. Nathan Kutz, Steven L. Brunton**, *Data-driven discovery
+  of coordinates and governing equations*. Proceedings of the National Academy of Sciences
+  **116**(45), 22445–22451, 2019.
+  [doi:10.1073/pnas.1906995116](https://doi.org/10.1073/pnas.1906995116) ·
+  [arXiv:1904.02107](https://arxiv.org/abs/1904.02107)
+
+  Autoencoder–SINDy architecture for joint coordinate discovery and sparse regression.
+
 - [Kaptanoglu2022](@id Kaptanoglu2022)
   **Alan A. Kaptanoglu et al.**, *PySINDy: A comprehensive Python package for robust sparse system
   identification*. Journal of Open Source Software **7**(69), 3994, 2022.
   [doi:10.21105/joss.03994](https://doi.org/10.21105/joss.03994)
 
-  The reference implementation in Python, and a useful checklist of optimizers and feature
-  libraries.
+  Reference Python software ecosystem for sparse system identification.
 
-## Structure-preserving identification
+## Variable Projection and Model Selection
 
-- [LeeTraskStinis2021](@id LeeTraskStinis2021)
-  **Kookjin Lee, Nathaniel Trask, Panos Stinis**, *Structure-preserving Sparse Identification of
-  Nonlinear Dynamics for Data-driven Modeling*. Proceedings of Mathematical and Scientific Machine
-  Learning, PMLR **190**, 65–80, 2022. [arXiv:2109.05364](https://arxiv.org/abs/2109.05364)
+- [GolubPereyra1973](@id GolubPereyra1973)
+  **Gene H. Golub, Victor Pereyra**, *The Differentiation of Pseudo-Inverses and Nonlinear Least
+  Squares Problems Whose Variables Separate*. SIAM Journal on Numerical Analysis **10**(2),
+  413–432, 1973.
+  [doi:10.1137/0710036](https://doi.org/10.1137/0710036)
 
-  A more general bracket-based framework covering both Poisson (conservative) and metric
-  (dissipative) structure.
+  Variable projection elimination of linear parameters in separable nonlinear least squares.
 
-- [Greydanus2019](@id Greydanus2019)
-  **Samuel Greydanus, Misko Dzamba, Jason Yosinski**, *Hamiltonian Neural Networks*. NeurIPS 2019.
-  [arXiv:1906.01563](https://arxiv.org/abs/1906.01563)
+- [Kaufman1975](@id Kaufman1975)
+  **Linda Kaufman**, *A variable projection method for solving separable nonlinear least squares
+  problems*. BIT Numerical Mathematics **15**(1), 49–57, 1975.
+  [doi:10.1007/BF01932995](https://doi.org/10.1007/BF01932995)
 
-  The neural counterpart: parametrise ``H`` by a network rather than a sparse basis. Accurate but
-  not interpretable, which is the trade-off sparse identification exists to avoid.
+  Kaufman projected Jacobian approximation used by `GeometricSolvers.VariableProjection` for
+  parametric `Chain` identification.
+
+- [HurvichTsai1989](@id HurvichTsai1989)
+  **Clifford M. Hurvich, Chih-Ling Tsai**, *Regression and time series model selection in small
+  samples*. Biometrika **76**(2), 297–307, 1989.
+  [doi:10.1093/biomet/76.2.297](https://doi.org/10.1093/biomet/76.2.297)
+
+  Small-sample corrected Akaike information criterion (`:aicc` in [`pareto_sweep`](@ref)).
+
+- [Schwarz1978](@id Schwarz1978)
+  **Gideon Schwarz**, *Estimating the Dimension of a Model*. The Annals of Statistics **6**(2),
+  461–464, 1978.
+  [doi:10.1214/aos/1176344136](https://doi.org/10.1214/aos/1176344136)
+
+  Bayesian information criterion (`:bic` in [`pareto_sweep`](@ref)).
+
+## Geometric Mechanics and Symplectic Integration
+
+- [HairerLubichWanner2006](@id HairerLubichWanner2006)
+  **Ernst Hairer, Christian Lubich, Gerhard Wanner**, *Geometric Numerical Integration:
+  Structure-Preserving Algorithms for Ordinary Differential Equations*, 2nd ed., Springer Series in
+  Computational Mathematics **31**, Springer, 2006.
+  [doi:10.1007/3-540-30666-8](https://doi.org/10.1007/3-540-30666-8) ·
+  ISBN `978-3-540-30663-4`
+
+  Symplectic Runge–Kutta integrators, backward error analysis, and modified Hamiltonians.
+
+- [MarsdenRatiu1999](@id MarsdenRatiu1999)
+  **Jerrold E. Marsden, Tudor S. Ratiu**, *Introduction to Mechanics and Symmetry: A Basic
+  Exposition of Classical Mechanical Systems*, 2nd ed., Texts in Applied Mathematics **17**,
+  Springer, 1999.
+  [doi:10.1007/978-0-387-21792-5](https://doi.org/10.1007/978-0-387-21792-5) ·
+  ISBN `978-0-387-98643-2`
+
+  Canonical Hamiltonian mechanics, Poisson brackets, Lie–Poisson systems, and Casimir invariants.
+
+- [Morrison1998](@id Morrison1998)
+  **Philip J. Morrison**, *Hamiltonian description of the ideal fluid*. Reviews of Modern Physics
+  **70**(2), 467–521, 1998.
+  [doi:10.1103/RevModPhys.70.467](https://doi.org/10.1103/RevModPhys.70.467)
+
+  Noncanonical Hamiltonian and Poisson formulations of fluid and plasma dynamics.
+
+- [Littlejohn1983](@id Littlejohn1983)
+  **Robert G. Littlejohn**, *Variational principles of guiding centre motion*. Journal of Plasma
+  Physics **29**(1), 111–125, 1983.
+  [doi:10.1017/S002237780000060X](https://doi.org/10.1017/S002237780000060X)
+
+  Noncanonical Hamiltonian structure of guiding-centre dynamics in plasma physics.
 
 ## Software
 
 - **GeometricIntegrators.jl** — symplectic and variational integrators.
   <https://github.com/JuliaGNI/GeometricIntegrators.jl>
-- **GeometricProblems.jl** — the reference test systems used in this documentation.
+- **GeometricSolvers.jl** — linear, nonlinear, and variable-projection solvers.
+  <https://github.com/JuliaGNI/GeometricSolvers.jl>
+- **GeometricProblems.jl** — reference dynamical systems.
   <https://github.com/JuliaGNI/GeometricProblems.jl>
-- **Symbolics.jl** — the symbolic layer that builds the basis and differentiates the Hamiltonian.
+- **AbstractNeuralNetworks.jl** — symbolic and differentiable layer architectures.
+  <https://github.com/JuliaGML/AbstractNeuralNetworks.jl>
+- **Symbolics.jl** — symbolic basis construction and Hamiltonian differentiation.
   <https://github.com/JuliaSymbolics/Symbolics.jl>
