@@ -37,7 +37,7 @@ Because ``\dot{p}_i = -\partial H / \partial q_i = \sin(q_i)`` enters with a pos
 origin ``(q_1, q_2) = (0, 0)`` is a hyperbolic equilibrium and ``(q_1, q_2) = (\pm \pi, \pm \pi)``
 are elliptic centres.
 
-!!! warning "Correction to Equation (4.2) of [Khan2023](@ref)"
+!!! warning "Correction to Equation (4.2) of Khan (2023)"
     Equation (4.2) of [Khan2023](@ref) prints this Hamiltonian as
     ``H = \frac{1}{2}p_1^2 + \frac{1}{2}p_1^2 + \cos(q_1) + \cos(q_2)``, repeating
     ``\frac{1}{2}p_1^2`` and omitting ``p_2`` entirely. With that misprint,
