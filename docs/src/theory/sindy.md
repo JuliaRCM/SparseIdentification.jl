@@ -64,33 +64,61 @@ against collinear library columns, whereas ``\lambda`` is a hard threshold on co
 applied after each refit rather than an ``\ell^1`` shrinkage penalty.
 
 !!! note "Proposition 2.1 (Finite termination and monotone descent)"
-    Suppose ``A \in \mathbb{R}^{N \times p}`` has full column rank (or ``\gamma > 0``). Define the
-    ``\ell^0``-penalised objective
+    Suppose ``A \in \mathbb{R}^{N \times p}`` has full column rank (or ``\gamma > 0``), so that
+    ``\tilde{A} = \begin{bmatrix} A \\ \sqrt{\gamma}\, I_p \end{bmatrix}`` has full column rank
+    and spectral norm squared ``\|\tilde{A}\|_2^2 = \|A\|_2^2 + \gamma > 0``. Define the
+    spectrally scaled ``\ell^0``-penalised objective
     ```math
-    F_\gamma(\xi) = \|A\xi - b\|_2^2 + \gamma \|\xi\|_2^2 + \lambda^2 \|\xi\|_0 .
+    F_\gamma(\xi) = \|A\xi - b\|_2^2 + \gamma \|\xi\|_2^2 + \lambda^2 \bigl(\|A\|_2^2 + \gamma\bigr) \|\xi\|_0 .
     ```
-    Then the STRidge iteration of Definition 2.2 satisfies:
+    Then the STRidge iteration of Definition 2.2 satisfies [ZhangSchaeffer2019](@ref):
 
     1. **Finite termination:** the support sequence ``S^{(0)} \supseteq S^{(1)} \supseteq \cdots``
        stabilises in at most ``p`` iterations.
-    2. **Monotone descent:** at every step where a nonzero coefficient is pruned,
-       ``F_\gamma(\xi^{(m+1)}) \le F_\gamma(\xi^{(m)})``; moreover, under the Zhang–Schaeffer
-       optimality conditions [ZhangSchaeffer2019](@ref), ``F_\gamma`` strictly decreases and the
-       limit ``\xi^*`` is a local minimiser of ``F_\gamma`` (and every global minimiser is a fixed
-       point).
+    2. **Monotone descent:** ``F_\gamma(\xi^{(m+1)}) \le F_\gamma(\xi^{(m)})`` at every pass,
+       with strict decrease ``F_\gamma(\xi^{(m+1)}) < F_\gamma(\xi^{(m)})`` whenever at least one
+       nonzero coefficient is pruned.
+    3. **Local optimality and fixed points:** the limit ``\xi^*`` is a strict local minimiser of
+       ``F_\gamma``, and every global minimiser of ``F_\gamma`` is a fixed point of the
+       refit-and-threshold map.
 
-**Proof sketch.** Because ``S^{(m+1)} \subseteq S^{(m)}`` and the iteration halts as soon as
+    In particular, whenever ``A`` and ``\gamma`` are scaled so that ``\|A\|_2^2 + \gamma \le 1``
+    (for instance ``\|A\|_2 \le 1`` in STLSQ with ``\gamma = 0``), properties 1–3 hold for the
+    unscaled objective ``\|A\xi - b\|_2^2 + \gamma \|\xi\|_2^2 + \lambda^2 \|\xi\|_0`` as well.
+
+**Proof.** Because ``S^{(m+1)} \subseteq S^{(m)}`` and the iteration halts as soon as
 ``S^{(m+1)} = S^{(m)}``, at least one index leaves ``S^{(m)}`` at each non-terminating step,
-giving at most ``p`` steps. Writing ``\tilde{A} = [A;\, \sqrt{\gamma}\, I]`` and
-``\tilde{b} = [b;\, 0]``, let ``\hat{\xi}`` denote ``\xi^{(m)}`` with dropped entries
-``D = S^{(m)} \setminus S^{(m+1)}`` zeroed. By optimality of ``\xi^{(m+1)}`` on ``S^{(m+1)}``,
+giving at most ``p`` steps. When ``\lambda = 0``, ``S^{(1)} = S^{(0)}`` and ``\xi^{(0)}`` is the
+unique global minimiser, so assume ``\lambda > 0``. Let ``\tilde{b} = [b;\, 0]``,
+``D_+ = \{k \in S^{(m)} : 0 < |\xi^{(m)}_k| < \lambda\}``, and let ``\hat{\xi}`` denote
+``\xi^{(m)}`` with entries outside ``S^{(m+1)}`` zeroed, so ``\hat{\xi} - \xi^{(m)} = -\xi^{(m)}_{D_+}``.
+Because ``\xi^{(m)}`` minimises ``\|\tilde{A}w - \tilde{b}\|_2^2`` over ``S^{(m)}`` and
+``\xi^{(m+1)}`` minimises it over ``S^{(m+1)}``, the two normal equations eliminate the cross
+terms and give
 ```math
-\|\tilde{A}\xi^{(m+1)} - \tilde{b}\|_2^2 \le \|\tilde{A}\hat{\xi} - \tilde{b}\|_2^2 ,
+\|\tilde{A}\xi^{(m+1)} - \tilde{b}\|_2^2 - \|\tilde{A}\xi^{(m)} - \tilde{b}\|_2^2
+= \|\tilde{A}\xi^{(m)}_{D_+}\|_2^2 - \|\tilde{A}(\xi^{(m+1)} - \hat{\xi})\|_2^2
+\le \bigl(\|A\|_2^2 + \gamma\bigr) \sum_{k \in D_+} |\xi^{(m)}_k|^2 .
 ```
-while the quadratic expansion around the unconstrained minimiser ``\xi^{(m)}`` on ``S^{(m)}``
-relates the residual increase ``\|\tilde{A}(\hat{\xi} - \xi^{(m)})\|_2^2`` to the pruned
-magnitudes ``|\xi^{(m)}_k| < \lambda``; see [ZhangSchaeffer2019](@ref) for the sharp spectral
-descent theorem and local-minimiser characterisation. ``\square``
+Since ``\lambda > 0``, every index in ``S^{(m+1)}`` was nonzero in ``\xi^{(m)}``, hence
+``\|\xi^{(m+1)}\|_0 - \|\xi^{(m)}\|_0 \le |S^{(m+1)}| - (|S^{(m+1)}| + |D_+|) = -|D_+|``.
+Combining the two bounds yields
+```math
+F_\gamma(\xi^{(m+1)}) - F_\gamma(\xi^{(m)})
+\le \bigl(\|A\|_2^2 + \gamma\bigr) \sum_{k \in D_+} \bigl(|\xi^{(m)}_k|^2 - \lambda^2\bigr)
+\le 0 ,
+```
+which is strictly negative whenever ``D_+ \ne \emptyset`` (and the same bound gives strict
+decrease for the unscaled penalty ``\lambda^2\|\xi\|_0`` when ``\|A\|_2^2 + \gamma \le 1``).
+Because ``\tilde{A}`` has full column rank, ``\xi^*`` uniquely minimises the smooth quadratic on
+its support ``S^*``, while any sufficiently small perturbation outside ``S^*`` increases
+``\|\xi\|_0`` by at least ``1`` and raises ``F_\gamma``; hence ``\xi^*`` is a strict local
+minimiser. Finally, if ``\xi^{\mathrm{glob}}`` is a global minimiser with support ``S``, then
+dropping any ``k \in S`` increases ``\|\tilde{A}\xi - \tilde{b}\|_2^2`` by at most
+``\|\tilde{A}_{:, k}\|_2^2 |\xi^{\mathrm{glob}}_k|^2 \le (\|A\|_2^2 + \gamma)|\xi^{\mathrm{glob}}_k|^2``,
+so global optimality requires ``|\xi^{\mathrm{glob}}_k| \ge \lambda`` for all ``k \in S`` (and
+likewise when ``\|A\|_2^2 + \gamma \le 1`` with penalty ``\lambda^2\|\xi\|_0``), making
+``\xi^{\mathrm{glob}}`` a fixed point. ``\square``
 
 !!! note "Remark 2.1 (Local versus global recovery)"
     Proposition 2.1 guarantees convergence to a *local* minimiser of ``F_\gamma``. Exact recovery
@@ -170,12 +198,28 @@ derivative onto smooth, compactly supported test functions.
     B_{j, m} = -\frac{1}{L_m} \int_{I_m} \psi_m'(t)\,x_j(t)\,dt .
     ```
 
-!!! note "Proposition 2.3 (High-order trapezoidal accuracy and noise attenuation)"
-    Because ``\psi_m`` and its derivatives up to order ``p - 1`` vanish at the endpoints of
-    ``I_m``, the Euler–Maclaurin boundary corrections vanish up to order ``p`` on uniform grids.
-    Consequently, composite trapezoidal quadrature approximates the weak integrals to high order
-    without boundary artifacts while averaging zero-mean additive state noise across all ``K``
-    nodes in each subdomain.
+!!! note "Proposition 2.3 (Trapezoidal accuracy and noise attenuation)"
+    Assume ``x`` and ``\theta_k \circ x`` are smooth on ``I_m``, discretised on a uniform grid of
+    spacing ``h``. For the test function ``\psi_m(t) = (1 - \tau^2)^p`` (``p \ge 2``) of
+    Definition 2.5, composite trapezoidal quadrature satisfies:
+
+    1. **Left-hand side ``G_{m,k}`` (and normalisation ``L_m``):** ``\psi_m`` vanishes through
+       derivative order ``p - 1`` at ``\partial I_m``, so every odd-order Euler–Maclaurin boundary
+       term ``h^{2r} g^{(2r-1)}`` with ``2r - 1 \le p - 1`` vanishes, giving quadrature error
+       ``\mathcal{O}\bigl(h^{2\lfloor p/2 \rfloor + 2}\bigr)`` (i.e. ``\mathcal{O}(h^{p+2})`` for
+       even ``p`` and ``\mathcal{O}(h^{p+1})`` for odd ``p``: order ``4`` at ``p \in \{2, 3\}``
+       and order ``6`` at ``p \in \{4, 5\}``).
+    2. **Right-hand side ``B_{j,m}``:** ``\psi_m'`` vanishes only through derivative order ``p - 2``
+       at ``\partial I_m``, so only odd-order Euler–Maclaurin boundary terms with
+       ``2r - 1 \le p - 2`` vanish, giving quadrature error
+       ``\mathcal{O}\bigl(h^{2\lceil p/2 \rceil}\bigr)`` (i.e. ``\mathcal{O}(h^p)`` for even ``p``
+       and ``\mathcal{O}(h^{p+1})`` for odd ``p``: plain order ``2`` at ``p = 2``, order ``4`` at
+       ``p \in \{3, 4\}``, and order ``6`` at ``p \in \{5, 6\}``).
+
+    The overall weak system ``G\Xi = B^\top`` therefore converges at the right-hand-side rate
+    ``\mathcal{O}\bigl(h^{2\lceil p/2 \rceil}\bigr)`` (fourth order at the default `order = 4`),
+    while averaging zero-mean additive state noise across all ``K`` nodes in each subdomain
+    without differentiating the data.
 
 In `SparseIdentification.jl`, [`WeakData`](@ref) accepts both uniform and non-uniform time grids
 ``t_1 < \dots < t_N``, and [`WeakTestBasis`](@ref) configures ``p`` (`order`), ``M``
@@ -227,9 +271,24 @@ Single-shot thresholding on noisy data can be sensitive to outliers and to the c
     and standard deviation diagnostics in [`EnsembleResult`](@ref).
 
 For automated threshold selection across a grid ``\{\lambda_1, \dots, \lambda_L\}``,
-[`pareto_sweep`](@ref) evaluates each candidate model of complexity ``k = \text{nterms}`` on a
-scale-safe log-RMS residual ``\log \mathrm{MSE}_{\mathrm{eff}} = 2 \max\bigl(\log r_{\mathrm{rms}},\, \log(\varepsilon \cdot y_{\mathrm{rms}})\bigr)``
-using one of three criteria:
+[`pareto_sweep`](@ref) evaluates each candidate model of complexity ``k = \text{nterms}`` using a
+scale-safe effective log-MSE built from the residual RMS ``r_{\mathrm{rms}}`` and target RMS
+``y_{\mathrm{rms}}`` (returning ``+\infty`` if either is non-finite):
+```math
+\ell_{\mathrm{floor}} =
+\begin{cases}
+\log \varepsilon , & y_{\mathrm{rms}} = 0 , \\
+\log \varepsilon + \log y_{\mathrm{rms}} , & y_{\mathrm{rms}} > 0 ,
+\end{cases}
+\qquad
+\log \mathrm{MSE}_{\mathrm{eff}} =
+\begin{cases}
+2\,\ell_{\mathrm{floor}} , & r_{\mathrm{rms}} = 0 , \\
+2 \max\bigl(\log r_{\mathrm{rms}},\, \ell_{\mathrm{floor}}\bigr) , & r_{\mathrm{rms}} > 0 ,
+\end{cases}
+```
+where ``\varepsilon = \operatorname{eps}(R)`` is machine epsilon in the working floating type ``R``.
+Three scoring criteria are supported:
 
 - **Corrected Akaike information criterion (`:aicc`)** [HurvichTsai1989](@ref):
   ```math

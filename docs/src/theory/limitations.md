@@ -111,7 +111,8 @@ Simultaneously discovering an unknown state-dependent Poisson tensor ``B(z)`` to
     the conjugate coordinates are the scaled planar positions
     ``(\sqrt{\Gamma_i}\,x_i,\; \sqrt{\Gamma_i}\,y_i)`` (for positive ``\Gamma_i``), with
     ```math
-    H = -\frac{1}{4\pi} \sum_{i < j} \Gamma_i \Gamma_j \log \|\mathbf{r}_i - \mathbf{r}_j\|_2 .
+    H = -\frac{1}{2\pi} \sum_{i < j} \Gamma_i \Gamma_j \log \|\mathbf{r}_i - \mathbf{r}_j\|_2
+      = -\frac{1}{4\pi} \sum_{i \ne j} \Gamma_i \Gamma_j \log \|\mathbf{r}_i - \mathbf{r}_j\|_2 .
     ```
     Point vortices are therefore canonically Hamiltonian in planar position coordinates rather
     than noncanonical in ``(q, \Gamma)``.

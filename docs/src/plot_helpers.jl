@@ -100,7 +100,7 @@ end
 
 """
     pareto_sweep_figure(psr::ParetoSweepResult;
-        true_nterms = nothing, size = (860, 340))
+        true_nterms = nothing, size = (860, 380))
 
 Render a two-panel monograph figure for a [`ParetoSweepResult`](@ref):
 
@@ -111,7 +111,7 @@ Render a two-panel monograph figure for a [`ParetoSweepResult`](@ref):
 """
 function pareto_sweep_figure(psr::ParetoSweepResult;
         true_nterms::Union{Nothing, Int} = nothing,
-        size::Tuple{Int, Int} = (860, 340))
+        size::Tuple{Int, Int} = (860, 380))
     apply_monograph_theme!()
 
     pos_idx = findall(>(0), psr.lambdas)
@@ -159,30 +159,43 @@ function pareto_sweep_figure(psr::ParetoSweepResult;
     hidespines!(ax_s, :l, :b, :t)
     linkxaxes!(ax_k, ax_s)
 
+    sweep_entries = Any[]
+    sweep_labels = Any[]
+
     if !isempty(pos_idx)
-        lines!(ax_k, λ_pos, k_pos; color = MONOGRAPH_PALETTE.blue)
-        scatter!(
-            ax_k, λ_pos, k_pos; color = MONOGRAPH_PALETTE.blue, label = L"$k(\lambda)$")
+        l_k = lines!(ax_k, λ_pos, k_pos; color = MONOGRAPH_PALETTE.blue)
+        s_k = scatter!(ax_k, λ_pos, k_pos; color = MONOGRAPH_PALETTE.blue)
+        push!(sweep_entries, [l_k, s_k])
+        push!(sweep_labels, L"$k(\lambda)$")
 
         finite_s = findall(isfinite, s_pos)
         if !isempty(finite_s)
-            lines!(ax_s, λ_pos[finite_s], s_pos[finite_s];
+            l_s = lines!(ax_s, λ_pos[finite_s], s_pos[finite_s];
                 color = MONOGRAPH_PALETTE.vermilion, linestyle = :dash)
-            scatter!(ax_s, λ_pos[finite_s], s_pos[finite_s];
-                color = MONOGRAPH_PALETTE.vermilion, marker = :utriangle,
-                label = crit_label)
+            s_s = scatter!(ax_s, λ_pos[finite_s], s_pos[finite_s];
+                color = MONOGRAPH_PALETTE.vermilion, marker = :utriangle)
+            push!(sweep_entries, [l_s, s_s])
+            push!(sweep_labels, crit_label)
         end
     end
 
     if true_nterms !== nothing
-        hlines!(ax_k, [true_nterms];
-            color = MONOGRAPH_PALETTE.bluish_green, linestyle = :dot, linewidth = 1.4,
-            label = "True support ($true_nterms)")
+        h_true = hlines!(ax_k, [true_nterms];
+            color = MONOGRAPH_PALETTE.bluish_green, linestyle = :dot, linewidth = 1.4)
+        push!(sweep_entries, h_true)
+        push!(sweep_labels, "True support ($true_nterms)")
     end
     if λ_best > 0
-        vlines!(ax_k, [λ_best];
-            color = MONOGRAPH_PALETTE.grey, linestyle = :dashdot, linewidth = 1.2,
-            label = "Selected λ*")
+        v_best = vlines!(ax_k, [λ_best];
+            color = MONOGRAPH_PALETTE.grey, linestyle = :dashdot, linewidth = 1.2)
+        push!(sweep_entries, v_best)
+        push!(sweep_labels, L"Selected $\lambda^*$")
+    end
+
+    if !isempty(sweep_entries)
+        Legend(fig[2, 1], sweep_entries, sweep_labels;
+            orientation = :horizontal, nbanks = 2,
+            tellheight = true, tellwidth = false)
     end
 
     # Panel (b): Pareto frontier (MSE vs active terms)
