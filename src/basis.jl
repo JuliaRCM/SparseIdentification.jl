@@ -61,6 +61,8 @@ Base.hash(a::_ExpScaled, h::UInt) = hash(a.α, hash(:_ExpScaled, h))
 struct _LogAbs end
 (::_LogAbs)(u) = log(abs(u))
 
+const _BitSigned = Union{Int8, Int16, Int32, Int64, Int128}
+
 struct _AbsPow{P}
     k::P
 end
@@ -68,7 +70,7 @@ function _abs_pow_numeric(u, k::Integer)
     a = float(abs(u))
     if k > 0
         return inv(a)^k
-    elseif k < 0 && k == typemin(typeof(k))
+    elseif k isa _BitSigned && k == typemin(typeof(k))
         return (a^typemax(typeof(k))) * a
     else
         return a^(-k)
@@ -77,7 +79,7 @@ end
 _abs_pow_numeric(u, k) = float(abs(u))^(-k)
 function (f::_AbsPow)(u::Num)
     k = f.k
-    exp_val = (k isa Integer && k < 0 && k == typemin(typeof(k))) ? -widen(k) : -k
+    exp_val = (k isa _BitSigned && k == typemin(typeof(k))) ? -widen(k) : -k
     return abs(u)^exp_val
 end
 (f::_AbsPow)(u) = _abs_pow_numeric(u, f.k)
@@ -168,16 +170,16 @@ end
 
 Base.copy(D::_DifferenceMatrix) = _DifferenceMatrix(copy(D.pos), copy(D.neg), D.ncols)
 
-function Base.:*(D::_DifferenceMatrix, x::StridedVector)
+function _diff_mul(D::_DifferenceMatrix, x::AbstractVector)
     Base.require_one_based_indexing(x)
     length(x) == D.ncols || throw(DimensionMismatch(
         "matrix has $(D.ncols) columns, vector has length $(length(x))"))
-    return [x[D.pos[i]] - x[D.neg[i]] for i in eachindex(D.pos)]
+    return [one(Int) * x[D.pos[i]] - one(Int) * x[D.neg[i]] for i in eachindex(D.pos)]
 end
 
-function Base.:*(D::_DifferenceMatrix, x::GeometricBase.StateVariable)
-    return D * parent(x)
-end
+Base.:*(D::_DifferenceMatrix, x::StridedVector) = _diff_mul(D, x)
+Base.:*(D::_DifferenceMatrix, x::SubArray{<:Any, 1}) = _diff_mul(D, x)
+Base.:*(D::_DifferenceMatrix, x::GeometricBase.StateVariable) = D * parent(x)
 
 function _difference_matrix(a::Differences, d::Int)
     _validate_basis_args(a, d)
@@ -616,7 +618,7 @@ end
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 
 _snapshot(x::Vector) = x
-_snapshot(x::SubArray{<:Any, 1, <:Array}) = x
+_snapshot(x::SubArray{<:Any, 1, <:Array, <:Any, true}) = x
 _snapshot(x::AbstractVector) = convert(Vector, x)
 
 _tuple_promote(::Type{Tuple{}}) = Union{}

@@ -1,4 +1,5 @@
-using AbstractNeuralNetworks: Chain, DictionaryLayer, NestedSymbolicChain, PolynomialLayer
+using AbstractNeuralNetworks: Chain, DictionaryLayer, FixedLinear, NestedSymbolicChain,
+                              PolynomialLayer
 using GeometricBase: StateVariable
 using Random
 using SparseIdentification
@@ -15,6 +16,13 @@ Base.axes(a::ZeroBasedBasisArray) = map(n -> 0:(n - 1), size(a.parent))
 function Base.getindex(a::ZeroBasedBasisArray{T, N}, I::Vararg{Int, N}) where {T, N}
     a.parent[(I .+ 1)...]
 end
+
+struct OneBasedVectorWrapper{T, V <: AbstractVector{T}} <: AbstractVector{T}
+    parent::V
+end
+Base.size(a::OneBasedVectorWrapper) = size(a.parent)
+Base.IndexStyle(::Type{<:OneBasedVectorWrapper}) = IndexLinear()
+Base.getindex(a::OneBasedVectorWrapper, i::Int) = a.parent[i]
 
 @testset "Polynomial basis" begin
     # Two degrees of freedom, degrees 0 through 3: 1 + 2 + 3 + 4 = 10 terms.
@@ -135,12 +143,13 @@ end
         xv = X[:, 1]
         xvecs = [X[:, j] for j in axes(X, 2)]
 
+        exp_rate = T <: Union{Float32, ComplexF32} ? R(-0.7) : R(-0.6)
         bases_list = (
             PolynomialBasis(0),
             PolynomialBasis(1),
             PolynomialBasis(2),
             TrigonometricBasis(2),
-            ExponentialBasis(; rates = (R(-0.7),)),
+            ExponentialBasis(; rates = (exp_rate,)),
             LogarithmicBasis(),
             RationalBasis(; powers = (1, 2)),
             CompoundBasis(polyorder = 2, trigonometric = 1)
@@ -355,8 +364,82 @@ end
             y_sv = evaluate(StateVariable(z_bad), LogarithmicBasis(Differences(1:2)))
             @test eltype(y_sv) === T
             @test isfinite(y_sv[1, 1]) && isapprox(y_sv[1, 1], log(T(2)); rtol = 8 * eps(T))
+
+            # Non-strided SubArray and custom non-strided AbstractVector wrapper isolate NaN/Inf.
+            v_fancy = view(z_bad, [1, 2, 3])
+            @test SparseIdentification._snapshot(v_fancy) isa Vector
+            @test SparseIdentification._snapshot(view(z_bad, 1:3)) === view(z_bad, 1:3)
+
+            y_fancy_log = evaluate(v_fancy, LogarithmicBasis(Differences(1:2)))
+            @test eltype(y_fancy_log) === T
+            @test isfinite(y_fancy_log[1, 1]) &&
+                  isapprox(y_fancy_log[1, 1], log(T(2)); rtol = 8 * eps(T))
+
+            y_fancy_exp = evaluate(v_fancy, ExponentialBasis(Differences(1:2); rates = (one(T),)))
+            @test eltype(y_fancy_exp) === T
+            @test isfinite(y_fancy_exp[1, 1]) &&
+                  isapprox(y_fancy_exp[1, 1], exp(T(2)); rtol = 8 * eps(T))
+
+            y_fancy_vov = evaluate([v_fancy], LogarithmicBasis(Differences(1:2)))
+            @test eltype(y_fancy_vov) === T
+            @test isfinite(y_fancy_vov[1, 1]) &&
+                  isapprox(y_fancy_vov[1, 1], log(T(2)); rtol = 8 * eps(T))
+
+            w_bad = OneBasedVectorWrapper(z_bad)
+            y_wrap_log = evaluate(w_bad, LogarithmicBasis(Differences(1:2)))
+            @test eltype(y_wrap_log) === T
+            @test isfinite(y_wrap_log[1, 1]) &&
+                  isapprox(y_wrap_log[1, 1], log(T(2)); rtol = 8 * eps(T))
+
+            # Direct FixedLinear(_DifferenceMatrix) on non-strided SubArray and view(StateVariable).
+            D3 = SparseIdentification._difference_matrix(Differences(1:2), 3)
+            fl = FixedLinear(D3)
+            d_fancy = fl(v_fancy, NamedTuple())
+            @test eltype(d_fancy) === T
+            @test isfinite(d_fancy[1]) && isapprox(d_fancy[1], T(2); rtol = 8 * eps(T))
+
+            d_sv_view = fl(view(StateVariable(z_bad), 1:3), NamedTuple())
+            @test eltype(d_sv_view) === T
+            @test isfinite(d_sv_view[1]) && isapprox(d_sv_view[1], T(2); rtol = 8 * eps(T))
+        end
+
+        # Non-power-of-2 scale probes for FixedLinear(_DifferenceMatrix) on non-strided SubArrays.
+        D3 = SparseIdentification._difference_matrix(Differences(1:2), 3)
+        fl = FixedLinear(D3)
+        for z_scaled in (T[1.3e-8, 3.7e-8, NaN], T[1.3e8, 3.7e8, NaN])
+            v_sc = view(z_scaled, [1, 2, 3])
+            d_sc = fl(v_sc, NamedTuple())
+            @test eltype(d_sc) === T
+            @test isfinite(d_sc[1]) &&
+                  isapprox(d_sc[1], z_scaled[2] - z_scaled[1]; rtol = 8 * eps(T))
         end
     end
+
+    # ComplexF32 and ComplexF64 FixedLinear(_DifferenceMatrix) on non-strided SubArrays with NaN/Inf.
+    for T in (ComplexF32, ComplexF64)
+        R = real(T)
+        D3 = SparseIdentification._difference_matrix(Differences(1:2), 3)
+        fl = FixedLinear(D3)
+        for bad in (Complex{R}(NaN, zero(R)), Complex{R}(Inf, zero(R)), Complex{R}(-Inf, zero(R)))
+            z_bad = T[Complex{R}(1.3, -0.5), Complex{R}(3.7, 1.25), bad]
+            v_fancy = view(z_bad, [1, 2, 3])
+            d_c = fl(v_fancy, NamedTuple())
+            @test eltype(d_c) === T
+            @test isfinite(d_c[1]) &&
+                  isapprox(d_c[1], z_bad[2] - z_bad[1]; rtol = 8 * eps(R))
+        end
+    end
+
+    # Unsigned integer promotion in _DifferenceMatrix (matches Matrix{Int} * x, no wrap).
+    D2 = SparseIdentification._difference_matrix(Differences(1:2), 2)
+    du = D2 * UInt8[3, 1]
+    @test eltype(du) === Int
+    @test du == Int[-2]
+
+    D3_u = SparseIdentification._difference_matrix(Differences(1:2), 3)
+    du_fancy = FixedLinear(D3_u)(view(UInt8[3, 1, 0], [1, 2, 3]), NamedTuple())
+    @test eltype(du_fancy) === Int
+    @test du_fancy == Int[-2]
 
     # Abstract-eltype rates and powers containers promote from actual elements without narrowing.
     y_exp = evaluate(Float32[1.0f0; 1.0f0;;], ExponentialBasis(; rates = Any[1.0f0, 100.0]))
@@ -382,14 +465,32 @@ end
     @test eltype(y_empty_any) === Float32
     @test size(y_empty_any) == (1, 0)
 
-    # RationalBasis with typemin(Int) avoids signed negation wrap.
-    y_tmin64 = evaluate(Float64[2.0 0.5], RationalBasis(; powers = (typemin(Int),)))
+    # RationalBasis with typemin(Int8)/typemin(Int64) avoids signed negation wrap,
+    # and BigInt powers do not call typemin(BigInt).
+    y_tmin8 = evaluate(Float64[2.0], RationalBasis(; powers = (typemin(Int8),)))
+    @test eltype(y_tmin8) === Float64
+    @test isapprox(y_tmin8[1, 1], 2.0^(-widen(typemin(Int8))); rtol = 8 * eps(Float64))
+
+    z1 = Symbolics.variables(:z, 1:1)
+    bf_tmin8 = basis_functions(RationalBasis(; powers = (typemin(Int8),)), z1)
+    @test isequal(bf_tmin8, [abs(z1[1])^(-widen(typemin(Int8)))])
+
+    y_tmin64_1 = evaluate(Float64[1.0], RationalBasis(; powers = (typemin(Int64),)))
+    @test eltype(y_tmin64_1) === Float64
+    @test y_tmin64_1[1, 1] === 1.0
+    y_tmin64 = evaluate(Float64[2.0 0.5], RationalBasis(; powers = (typemin(Int64),)))
     @test eltype(y_tmin64) === Float64
     @test y_tmin64[1, 1] === Inf
     @test y_tmin64[2, 1] === 0.0
     y_tmin32 = evaluate(Float32[2.0f0;;], RationalBasis(; powers = (typemin(Int),)))
     @test eltype(y_tmin32) === Float32
     @test y_tmin32[1, 1] === Inf32
+
+    y_big = evaluate([big(2.0)], RationalBasis(; powers = (big(-1),)))
+    @test eltype(y_big) === BigFloat
+    @test y_big == transpose([big(2.0)])
+    bf_big = basis_functions(RationalBasis(; powers = (big(-1),)), z1)
+    @test isequal(bf_big, [abs(z1[1])])
 
     # Snapshot-dependent DictionaryLayer op promotes across all snapshots without InexactError.
     ch_mix1 = NestedSymbolicChain(DictionaryLayer(1, (x -> x > 0 ? x : 0,)))
