@@ -1663,6 +1663,28 @@ end
             r"^NonlinearLeastSquaresSolver did not converge: code = NONFINITE, iterations = \d+, fnorm = \S+$",
             err_nf.msg)
 
+        # STALLED status throws ErrorException when check_convergence = true.
+        function stalled_vp_res!(r, x, _)
+            r[1] = x[1]^2 + T(1e-3)
+            r[2] = x[2]
+            r[3] = x[1] * x[2]
+            return r
+        end
+        vp_stall = VariableProjection(LeastSquaresProblem(stalled_vp_res!, 3), 2:2; outer = 1:1)
+        err_st = try
+            solve(vp_stall, T[0.0, 0.0], NonlinearLeastSquaresSolver())
+            nothing
+        catch e
+            e
+        end
+        @test err_st isa ErrorException
+        @test occursin(
+            r"^NonlinearLeastSquaresSolver did not converge: code = STALLED, iterations = \d+, fnorm = \S+$",
+            err_st.msg)
+        x_st_un = solve(vp_stall, T[0.0, 0.0],
+            NonlinearLeastSquaresSolver(; check_convergence = false))
+        @test x_st_un isa Vector{T}
+
         # Offset initial guess is rejected.
         @test_throws r"^ArgumentError: offset arrays are not supported" solve(
             vp_prob, ZeroBasedVPVector(x₀), NonlinearLeastSquaresSolver(); p = p_data)

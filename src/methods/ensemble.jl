@@ -485,6 +485,27 @@ function _prepare_residual_eval(
     dX_mat = _as_typed_matrix(eval_problem.ẋ, T)
     (all(isfinite, X_mat) && all(isfinite, dX_mat)) ||
         throw(ArgumentError("evaluation SINDyData contains non-finite values"))
+    if _is_parametric_chain(basis(first_res))
+        chain = basis(first_res)::Chain
+        d, N = size(X_mat)
+        ps_template = initialparameters(
+            Random.Xoshiro(0), GlorotUniform(), chain, CPU(), real(float(T)))
+        _, layout = flatten(real(float(T)), ps_template)
+        n_obs = length(dX_mat)
+        target_rms = _rms_norm(dX_mat, R)
+        r = Matrix{T}(undef, d, N)
+        return function (res::SINDyResult)
+            θ = convert(Vector{T}, parameters(res))
+            ps = unflatten(layout, θ)
+            for j in 1:N
+                yj = chain(view(X_mat, :, j), ps)
+                @inbounds for i in 1:d
+                    r[i, j] = T(yj[i]) - dX_mat[i, j]
+                end
+            end
+            return (_rms_norm(r, R), n_obs, target_rms)
+        end
+    end
     Θ = convert(Matrix{T}, evaluate(X_mat, basis(first_res)))::Matrix{T}
     target = Matrix{T}(transpose(dX_mat))
     n_obs = length(target)
@@ -503,6 +524,24 @@ function _prepare_residual_eval(
     dX_mat = _as_typed_matrix(eval_problem.ẋ, T)
     (all(isfinite, X_mat) && all(isfinite, dX_mat)) ||
         throw(ArgumentError("evaluation SINDyData contains non-finite values"))
+    if _is_parametric_chain(first_res.method.basis)
+        fθ = first_res.hamiltonian.ż
+        nd, N = size(X_mat)
+        n_obs = length(dX_mat)
+        target_rms = _rms_norm(dX_mat, R)
+        f_buf = Vector{T}(undef, nd)
+        r = Matrix{T}(undef, nd, N)
+        return function (res::HamiltonianSINDyResult)
+            a = convert(Vector{T}, parameters(res))
+            for j in 1:N
+                fθ(f_buf, view(X_mat, :, j), a)
+                @inbounds for i in 1:nd
+                    r[i, j] = f_buf[i] - dX_mat[i, j]
+                end
+            end
+            return (_rms_norm(r, R), n_obs, target_rms)
+        end
+    end
     Θ_H = _hamiltonian_design_matrix(first_res.hamiltonian, eachcol(X_mat), T)
     b_H = vec(dX_mat)
     n_obs = length(b_H)
@@ -523,9 +562,42 @@ function _prepare_residual_eval(
     all(isfinite, X_mat) ||
         throw(ArgumentError("WeakData state data x contains non-finite values"))
     starts, K, w_ψ, w_dψ = _weak_quadrature(test_basis, eval_problem.t, R)
+    B = _weak_integrate_rhs(X_mat, starts, K, w_dψ)
+    if _is_parametric_chain(basis(first_res))
+        chain = basis(first_res)::Chain
+        d, N = size(X_mat)
+        M = length(starts)
+        n_obs = length(B)
+        target_rms = _rms_norm(B, R)
+        ps_template = initialparameters(
+            Random.Xoshiro(0), GlorotUniform(), chain, CPU(), real(float(T)))
+        _, layout = flatten(real(float(T)), ps_template)
+        Y_pred = Matrix{T}(undef, d, N)
+        r = Matrix{T}(undef, d, M)
+        return function (res::SINDyResult)
+            θ = convert(Vector{T}, parameters(res))
+            ps = unflatten(layout, θ)
+            for j in 1:N
+                yj = chain(view(X_mat, :, j), ps)
+                @inbounds for i in 1:d
+                    Y_pred[i, j] = T(yj[i])
+                end
+            end
+            @inbounds for m_idx in 1:M
+                i1 = starts[m_idx]
+                for i in 1:d
+                    acc = zero(T)
+                    for l in 1:K
+                        acc += w_ψ[l, m_idx] * Y_pred[i, i1 + l - 1]
+                    end
+                    r[i, m_idx] = acc - B[i, m_idx]
+                end
+            end
+            return (_rms_norm(r, R), n_obs, target_rms)
+        end
+    end
     Θ = evaluate(X_mat, basis(first_res))
     G = _weak_integrate_basis(Θ, starts, K, w_ψ, T)
-    B = _weak_integrate_rhs(X_mat, starts, K, w_dψ)
     target = Matrix{T}(transpose(B))
     n_obs = length(target)
     target_rms = _rms_norm(target, R)
@@ -542,6 +614,41 @@ function _prepare_residual_eval(
     test_basis = get(kwargs, :test_basis, WeakTestBasis())
     test_basis isa WeakTestBasis || throw(ArgumentError(
         "test_basis must be a WeakTestBasis, got $(typeof(test_basis))"))
+    if _is_parametric_chain(first_res.method.basis)
+        X_mat = _as_typed_matrix(eval_problem.x, T)
+        all(isfinite, X_mat) ||
+            throw(ArgumentError("WeakData state data x contains non-finite values"))
+        starts, K, w_ψ, w_dψ = _weak_quadrature(test_basis, eval_problem.t, R)
+        B_rhs = _weak_integrate_rhs(X_mat, starts, K, w_dψ)
+        nd, N = size(X_mat)
+        M = length(starts)
+        n_obs = length(B_rhs)
+        target_rms = _rms_norm(B_rhs, R)
+        fθ = first_res.hamiltonian.ż
+        f_buf = Vector{T}(undef, nd)
+        F_all = Matrix{T}(undef, nd, N)
+        r = Matrix{T}(undef, nd, M)
+        return function (res::HamiltonianSINDyResult)
+            a = convert(Vector{T}, parameters(res))
+            for j in 1:N
+                fθ(f_buf, view(X_mat, :, j), a)
+                @inbounds for i in 1:nd
+                    F_all[i, j] = f_buf[i]
+                end
+            end
+            @inbounds for m_idx in 1:M
+                i1 = starts[m_idx]
+                for i in 1:nd
+                    acc = zero(T)
+                    for l in 1:K
+                        acc += w_ψ[l, m_idx] * F_all[i, i1 + l - 1]
+                    end
+                    r[i, m_idx] = acc - B_rhs[i, m_idx]
+                end
+            end
+            return (_rms_norm(r, R), n_obs, target_rms)
+        end
+    end
     G_H, b_H = _eval_weak_hamiltonian_system(
         eval_problem, first_res.hamiltonian, test_basis, T)
     n_obs = length(b_H)

@@ -64,9 +64,22 @@ struct _LogAbs end
 struct _AbsPow{P}
     k::P
 end
-_abs_pow_numeric(u, k::Integer) = k > 0 ? inv(float(abs(u)))^k : float(abs(u))^(-k)
+function _abs_pow_numeric(u, k::Integer)
+    a = float(abs(u))
+    if k > 0
+        return inv(a)^k
+    elseif k < 0 && k == typemin(typeof(k))
+        return (a^typemax(typeof(k))) * a
+    else
+        return a^(-k)
+    end
+end
 _abs_pow_numeric(u, k) = float(abs(u))^(-k)
-(f::_AbsPow)(u::Num) = abs(u)^(-f.k)
+function (f::_AbsPow)(u::Num)
+    k = f.k
+    exp_val = (k isa Integer && k < 0 && k == typemin(typeof(k))) ? -widen(k) : -k
+    return abs(u)^exp_val
+end
 (f::_AbsPow)(u) = _abs_pow_numeric(u, f.k)
 Base.:(==)(a::_AbsPow, b::_AbsPow) = a.k == b.k
 Base.hash(a::_AbsPow, h::UInt) = hash(a.k, hash(:_AbsPow, h))
@@ -140,30 +153,58 @@ function _validate_basis_args(a::Differences, d::Int)
     return nothing
 end
 
+struct _DifferenceMatrix <: AbstractMatrix{Int}
+    pos::Vector{Int}
+    neg::Vector{Int}
+    ncols::Int
+end
+
+Base.size(D::_DifferenceMatrix) = (length(D.pos), D.ncols)
+
+function Base.getindex(D::_DifferenceMatrix, i::Int, j::Int)
+    @boundscheck checkbounds(D, i, j)
+    return j == D.pos[i] ? 1 : (j == D.neg[i] ? -1 : 0)
+end
+
+Base.copy(D::_DifferenceMatrix) = _DifferenceMatrix(copy(D.pos), copy(D.neg), D.ncols)
+
+function Base.:*(D::_DifferenceMatrix, x::StridedVector)
+    Base.require_one_based_indexing(x)
+    length(x) == D.ncols || throw(DimensionMismatch(
+        "matrix has $(D.ncols) columns, vector has length $(length(x))"))
+    return [x[D.pos[i]] - x[D.neg[i]] for i in eachindex(D.pos)]
+end
+
+function Base.:*(D::_DifferenceMatrix, x::GeometricBase.StateVariable)
+    return D * parent(x)
+end
+
 function _difference_matrix(a::Differences, d::Int)
     _validate_basis_args(a, d)
     idx = a.indices
     if a.consecutive
         m = length(idx) - 1
-        D = zeros(Int, m, d)
+        pos = Vector{Int}(undef, m)
+        neg = Vector{Int}(undef, m)
         @inbounds for i in 1:m
-            D[i, idx[i + 1]] = 1
-            D[i, idx[i]] = -1
+            pos[i] = idx[i + 1]
+            neg[i] = idx[i]
         end
-        return D
+        return _DifferenceMatrix(pos, neg, d)
     else
         n_idx = length(idx)
         m = (n_idx * (n_idx - 1)) ÷ 2
-        D = zeros(Int, m, d)
+        pos = Vector{Int}(undef, m)
+        neg = Vector{Int}(undef, m)
         row = 0
         @inbounds for i in 1:n_idx
             for j in 1:(i - 1)
                 row += 1
-                D[row, idx[i]] = 1
-                D[row, idx[j]] = -1
+                pos[row] = idx[i]
+                neg[row] = idx[j]
             end
         end
-        return D
+        return _DifferenceMatrix(pos, neg, d)
     end
 end
 
@@ -196,6 +237,9 @@ struct PolynomialBasis <: AbstractBasis
     end
 end
 
+function PolynomialBasis(p::Bool)
+    throw(ArgumentError("polynomial degree p must not be Bool, got $p"))
+end
 PolynomialBasis(p) = PolynomialBasis(convert(Int, p))
 
 """
@@ -586,15 +630,29 @@ _collection_eltype(::Type{R}) where {R} = eltype(R)
 
 _basis_eltype(::PolynomialBasis, ::Type{T}) where {T} = T
 _basis_eltype(::TrigonometricBasis, ::Type{T}) where {T} = typeof(sin(one(T)))
-function _basis_eltype(::ExponentialBasis{A, R}, ::Type{T}) where {A, R, T}
+function _basis_eltype(b::ExponentialBasis{A, R}, ::Type{T}) where {A, R, T}
     ET = _collection_eltype(R)
-    (ET === Union{} || !isconcretetype(ET)) && return float(T)
+    if ET === Union{}
+        return float(T)
+    elseif !isconcretetype(ET)
+        ET_rt = _element_type(b.rates)
+        ET_rt === Union{} && return float(T)
+        isconcretetype(ET_rt) || return Any
+        return typeof(exp(zero(ET_rt) * one(T)))
+    end
     return typeof(exp(zero(ET) * one(T)))
 end
 _basis_eltype(::LogarithmicBasis, ::Type{T}) where {T} = typeof(log(abs(one(T))))
-function _basis_eltype(::RationalBasis{A, P}, ::Type{T}) where {A, P, T}
+function _basis_eltype(b::RationalBasis{A, P}, ::Type{T}) where {A, P, T}
     PT = _collection_eltype(P)
-    (PT === Union{} || !isconcretetype(PT)) && return float(real(T))
+    if PT === Union{}
+        return float(real(T))
+    elseif !isconcretetype(PT)
+        PT_rt = _element_type(b.powers)
+        PT_rt === Union{} && return float(real(T))
+        isconcretetype(PT_rt) || return Any
+        return typeof(_abs_pow_numeric(one(T), zero(PT_rt)))
+    end
     return typeof(_abs_pow_numeric(one(T), zero(PT)))
 end
 
@@ -612,7 +670,7 @@ function _eval_layer_matrix(layer, ps, snapshots, ::Type{T_out})::Matrix{T_out} 
     @inbounds for (i, snap) in enumerate(snapshots)
         y = layer(_snapshot(snap), ps)
         for k in 1:n_terms
-            Θ[i, k] = T_out(y[k])
+            Θ[i, k] = convert(T_out, y[k])
         end
     end
     return Θ
@@ -625,7 +683,7 @@ function _eval_layer_vector(
     y = layer(_snapshot(snap), ps)
     out = Vector{T_out}(undef, n_terms)
     @inbounds for k in 1:n_terms
-        out[k] = T_out(y[k])
+        out[k] = convert(T_out, y[k])
     end
     return transpose(out)
 end
@@ -673,24 +731,6 @@ function _validate_eval_vov(data::AbstractVector{<:AbstractVector})
     return (d, length(data))
 end
 
-"""
-    evaluate(data, basis)
-
-Evaluate every candidate function of `basis` (an [`AbstractBasis`](@ref) or parameterless
-`AbstractNeuralNetworks.Chain`) on every snapshot of `data`.
-
-`data` is a matrix whose columns are snapshots, a vector of state vectors, or a single state
-vector. The result `Θ` has one row per snapshot and one column per candidate function.
-
-# Examples
-
-```jldoctest
-julia> Θ = evaluate([1.0 2.0; 3.0 4.0], CompoundBasis(polyorder = 1));
-
-julia> size(Θ)      # 2 snapshots × (1 constant + 2 linear) terms
-(2, 3)
-```
-"""
 function _evaluate_matrix_concrete(data::AbstractMatrix{T}, basis::AbstractBasis,
         d::Int, n::Int)::Matrix{_basis_eltype(basis, T)} where {T}
     T_out = _basis_eltype(basis, T)
@@ -766,6 +806,24 @@ function _evaluate_vov_dispatch(::Val{false}, data::AbstractVector{<:AbstractVec
     return _eval_heterogeneous_matrix(layer, _zero_layer_params(layer), data)
 end
 
+"""
+    evaluate(data, basis)
+
+Evaluate every candidate function of `basis` (an [`AbstractBasis`](@ref) or parameterless
+`AbstractNeuralNetworks.Chain`) on every snapshot of `data`.
+
+`data` is a matrix whose columns are snapshots, a vector of state vectors, or a single state
+vector. The result `Θ` has one row per snapshot and one column per candidate function.
+
+# Examples
+
+```jldoctest
+julia> Θ = evaluate([1.0 2.0; 3.0 4.0], CompoundBasis(polyorder = 1));
+
+julia> size(Θ)      # 2 snapshots × (1 constant + 2 linear) terms
+(2, 3)
+```
+"""
 function evaluate(data::AbstractMatrix, basis::AbstractBasis)
     d, n = _validate_eval_matrix(data)
     return _evaluate_matrix_dispatch(Val(isconcretetype(eltype(data))), data, basis, d, n)
@@ -784,17 +842,55 @@ function evaluate(data::AbstractVector{<:AbstractVector}, basis::AbstractBasis)
         Val(isconcretetype(eltype(eltype(data)))), data, basis, d, n)
 end
 
+function _chain_eval_matrix_widen(
+        chain::Chain, ps, snapshots, Θ_prev::Matrix{T_prev},
+        start_i::Int, y_start) where {T_prev}
+    n_snaps, n_terms = size(Θ_prev)
+    T_start = isconcretetype(eltype(y_start)) ? eltype(y_start) : _element_type(y_start)
+    T_new = promote_type(T_prev, T_start)
+    if !isconcretetype(T_new)
+        return _eval_heterogeneous_matrix(chain, ps, snapshots)
+    end
+    Θ = Matrix{T_new}(undef, n_snaps, n_terms)
+    @inbounds for r in 1:(start_i - 1), k in 1:n_terms
+
+        Θ[r, k] = Θ_prev[r, k]
+    end
+    @inbounds for k in 1:n_terms
+        Θ[start_i, k] = y_start[k]
+    end
+    for i in (start_i + 1):n_snaps
+        yi = chain(_snapshot(snapshots[i]), ps)
+        T_i = eltype(yi)
+        if T_i !== T_new && promote_type(T_new, T_i) !== T_new
+            return _chain_eval_matrix_widen(chain, ps, snapshots, Θ, i, yi)
+        end
+        @inbounds for k in 1:n_terms
+            Θ[i, k] = yi[k]
+        end
+    end
+    return Θ
+end
+
 function _chain_eval_matrix(chain::Chain, ps, snapshots)
     n_snaps = length(snapshots)
     y1 = chain(_snapshot(first(snapshots)), ps)
+    T_cur = eltype(y1)
+    if !isconcretetype(T_cur)
+        return _eval_heterogeneous_matrix(chain, ps, snapshots)
+    end
     n_terms = length(y1)
-    Θ = Matrix{eltype(y1)}(undef, n_snaps, n_terms)
+    Θ = Matrix{T_cur}(undef, n_snaps, n_terms)
     @inbounds for k in 1:n_terms
         Θ[1, k] = y1[k]
     end
-    @inbounds for i in 2:n_snaps
+    for i in 2:n_snaps
         yi = chain(_snapshot(snapshots[i]), ps)
-        for k in 1:n_terms
+        T_i = eltype(yi)
+        if T_i !== T_cur && promote_type(T_cur, T_i) !== T_cur
+            return _chain_eval_matrix_widen(chain, ps, snapshots, Θ, i, yi)
+        end
+        @inbounds for k in 1:n_terms
             Θ[i, k] = yi[k]
         end
     end

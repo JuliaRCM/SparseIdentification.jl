@@ -289,7 +289,8 @@ function _identify_parametric_weak_sindy(
     θ_init, layout, part = _prepare_parametric_initial_params(
         chain, T, initial_params, rng)
     has_nonlinear = !isempty(part.nonlinear)
-    eff_solver = _resolve_parametric_solver(solver, has_nonlinear, constraints)
+    eff_solver = _resolve_parametric_solver(
+        solver, has_nonlinear, constraints, normalize_columns(method))
 
     M = length(starts)
     N = size(X_mat, 2)
@@ -303,6 +304,8 @@ function _identify_parametric_weak_sindy(
                 "LinearConstraints has $(size(constraints.C, 2)) columns, expected $n_p"))
         end
         Θ_snap = _sindy_parametric_design_matrix(chain, layout, X_mat, n_p)
+        all(isfinite, Θ_snap) || throw(ArgumentError(
+            "parametric Chain design matrix contains non-finite values"))
         G_lin = Matrix{T}(undef, M * d, n_p)
         @inbounds for k in 1:n_p
             for m_idx in 1:M
@@ -317,6 +320,8 @@ function _identify_parametric_weak_sindy(
                 end
             end
         end
+        all(isfinite, G_lin) ||
+            throw(ArgumentError("weak quadrature produced non-finite values"))
         b_lin = vec(B_rhs)
         θ_sol = vec(_linear_sparsify(G_lin, reshape(b_lin, 1, :),
             sparsity_threshold(method), nloops(method), normalize_columns(method),
@@ -407,7 +412,8 @@ function _identify_parametric_weak_hamiltonian(
     θ_init, layout, part = _prepare_parametric_initial_params(
         chain, T, initial_params, rng)
     has_nonlinear = !isempty(part.nonlinear)
-    eff_solver = _resolve_parametric_solver(solver, has_nonlinear, constraints)
+    eff_solver = _resolve_parametric_solver(
+        solver, has_nonlinear, constraints, normalize_columns(method))
 
     hfuns = _build_parametric_hamiltonian_functions(chain, nd, method.structure, layout)
     M = length(starts)
@@ -432,6 +438,8 @@ function _identify_parametric_weak_hamiltonian(
                 end
             end
         end
+        all(isfinite, G_H) || throw(ArgumentError(
+            "weak Hamiltonian quadrature produced non-finite values"))
         b_H = vec(B_rhs)
         γ_eff = _linear_hamiltonian_ridge(method, T, constraints)
         coeffs = vec(_linear_sparsify(

@@ -1,3 +1,5 @@
+using AbstractNeuralNetworks: ConcatLayer, DictionaryLayer, FixedLinear, Linear,
+                              NestedSymbolicChain, PolynomialLayer
 using GeometricEquations: HODEProblem, ODEProblem
 using GeometricIntegrators: ExplicitMidpoint, ImplicitMidpoint, integrate
 using GeometricProblems.HarmonicOscillator: hodeproblem, odeproblem
@@ -1358,4 +1360,28 @@ end
         @test eltype(parameters(res_r32)) === Float32
         @test isapprox(parameters(res_r32), a32_ho; atol = 2.0f-3)
     end
+end
+
+@testset "Parametric Chain WeakData guards" begin
+    # Case B non-finite snapshot design matrix must throw ArgumentError instead of returning NaN.
+    t_w = collect(range(0.0, 1.0; length = 20))
+    x_w = reshape(collect(range(-0.5, 0.5; length = 20)), 1, :)
+    x_w[1, 5] = 0.0
+    c_sing = NestedSymbolicChain(DictionaryLayer(1, (u -> inv(u),)), Linear(1, 1))
+    @test_throws r"^ArgumentError: parametric Chain design matrix contains non-finite values$" identify(
+        WeakData(t_w, x_w), SINDy(c_sing; λ = 0.0))
+
+    # normalize_columns = true rejected on nonlinear parametric Chain WeakData (SINDy & HamiltonianSINDy).
+    x_ok = reshape(collect(range(0.2, 1.2; length = 40)), 1, :)
+    t_ok = collect(range(0.0, 1.0; length = 40))
+    c_nl = NestedSymbolicChain(
+        PolynomialLayer(1, 1), Linear(1, 1), DictionaryLayer(1, (exp,)), Linear(1, 1))
+    @test_throws r"^ArgumentError: normalize_columns = true is not supported for parametric Chain with nonlinear parameters$" identify(
+        WeakData(t_ok, x_ok), SINDy(c_nl; λ = 0.05, normalize_columns = true))
+
+    c_hnl = NestedSymbolicChain(
+        FixedLinear([1 0]), Linear(1, 1), DictionaryLayer(1, (cos,)), Linear(1, 1))
+    X2_ok = vcat(x_ok, x_ok)
+    @test_throws r"^ArgumentError: normalize_columns = true is not supported for parametric Chain with nonlinear parameters$" identify(
+        WeakData(t_ok, X2_ok), HamiltonianSINDy(c_hnl; λ = 0.05, normalize_columns = true))
 end

@@ -1,3 +1,4 @@
+using AbstractNeuralNetworks: Chain, DictionaryLayer, NestedSymbolicChain, PolynomialLayer
 using GeometricBase: StateVariable
 using Random
 using SparseIdentification
@@ -310,6 +311,10 @@ end
     @test_throws r"^ArgumentError: polynomial degree p must be ≥ 0, got -1$" PolynomialBasis(-1)
     @test_throws r"^ArgumentError: polynomial degree p must be ≥ 0, got -1$" PolynomialBasis(
         Int32(-1))
+    @test_throws r"^ArgumentError: polynomial degree p must not be Bool, got true$" PolynomialBasis(
+        true)
+    @test_throws r"^ArgumentError: polynomial degree p must not be Bool, got false$" PolynomialBasis(
+        false)
     @test PolynomialBasis(Int32(2)) == PolynomialBasis(2)
     @test nterms(PolynomialBasis(0), 2) == 1
 
@@ -321,4 +326,96 @@ end
     @test_throws r"^ArgumentError: polyorder must be ≥ 0, got -1$" CompoundBasis(polyorder = -1)
     @test_throws r"^ArgumentError: trigonometric must be ≥ 0, got -1$" CompoundBasis(trigonometric = -1)
     @test nterms(CompoundBasis(polyorder = 0, trigonometric = 0), 2) == 1
+end
+
+@testset "Differences sign, unrelated NaN isolation, and Chain guards" begin
+    # Consecutive Differences sign: z[i+1] - z[i] (kills MU2).
+    x_asym = [1.0, 4.0, 2.0]
+    b_consec = ExponentialBasis(Differences(1:3; consecutive = true); rates = (1.0,))
+    Θ_consec = evaluate(x_asym, b_consec)
+    @test isapprox(vec(Θ_consec), [exp(3.0), exp(-2.0)]; rtol = 8 * eps(Float64))
+
+    # All-pairs Differences sign: z[i] - z[j] for i > j (kills OWN1).
+    b_pairs = ExponentialBasis(Differences(1:3; consecutive = false); rates = (1.0,))
+    Θ_pairs = evaluate(x_asym, b_pairs)
+    @test isapprox(vec(Θ_pairs), [exp(3.0), exp(1.0), exp(-2.0)]; rtol = 8 * eps(Float64))
+
+    # Unrelated non-finite components do not poison Differences outputs.
+    for T in (Float32, Float64)
+        for bad in (T(NaN), T(Inf), -T(Inf))
+            z_bad = T[1.0, 3.0, bad]
+            y_log = evaluate(reshape(z_bad, :, 1), LogarithmicBasis(Differences(1:2)))
+            @test eltype(y_log) === T
+            @test isfinite(y_log[1, 1]) &&
+                  isapprox(y_log[1, 1], log(T(2)); rtol = 8 * eps(T))
+            y_exp = evaluate(z_bad, ExponentialBasis(Differences(1:2); rates = (one(T),)))
+            @test eltype(y_exp) === T
+            @test isfinite(y_exp[1, 1]) &&
+                  isapprox(y_exp[1, 1], exp(T(2)); rtol = 8 * eps(T))
+            y_sv = evaluate(StateVariable(z_bad), LogarithmicBasis(Differences(1:2)))
+            @test eltype(y_sv) === T
+            @test isfinite(y_sv[1, 1]) && isapprox(y_sv[1, 1], log(T(2)); rtol = 8 * eps(T))
+        end
+    end
+
+    # Abstract-eltype rates and powers containers promote from actual elements without narrowing.
+    y_exp = evaluate(Float32[1.0f0; 1.0f0;;], ExponentialBasis(; rates = Any[1.0f0, 100.0]))
+    @test eltype(y_exp) === Float64
+    @test all(isfinite, y_exp)
+    @test isapprox(y_exp[1, 3], exp(100.0); rtol = 8 * eps(Float64))
+
+    y_prec = evaluate(Float32[1.0f0;;], ExponentialBasis(;
+        rates = Real[1.0f0, 1.0 + 1e-12]))
+    @test eltype(y_prec) === Float64
+    @test isapprox(y_prec[1, 2], exp(1.0 + 1e-12); rtol = 8 * eps(Float64))
+
+    y_cplx = evaluate(Float32[1.0f0;;], ExponentialBasis(;
+        rates = Number[1.0f0, 1.0 + 2.0im]))
+    @test eltype(y_cplx) === ComplexF64
+    @test isapprox(y_cplx[1, 2], exp(1.0 + 2.0im); rtol = 8 * eps(Float64))
+
+    y_rat = evaluate(Float32[2.0f0;;], RationalBasis(; powers = Any[1, 1.0 + 1e-12]))
+    @test eltype(y_rat) === Float64
+    @test isapprox(y_rat[1, 2], 2.0^(-(1.0 + 1e-12)); rtol = 8 * eps(Float64))
+
+    y_empty_any = evaluate(Float32[1.0f0;;], ExponentialBasis(; rates = Any[]))
+    @test eltype(y_empty_any) === Float32
+    @test size(y_empty_any) == (1, 0)
+
+    # RationalBasis with typemin(Int) avoids signed negation wrap.
+    y_tmin64 = evaluate(Float64[2.0 0.5], RationalBasis(; powers = (typemin(Int),)))
+    @test eltype(y_tmin64) === Float64
+    @test y_tmin64[1, 1] === Inf
+    @test y_tmin64[2, 1] === 0.0
+    y_tmin32 = evaluate(Float32[2.0f0;;], RationalBasis(; powers = (typemin(Int),)))
+    @test eltype(y_tmin32) === Float32
+    @test y_tmin32[1, 1] === Inf32
+
+    # Snapshot-dependent DictionaryLayer op promotes across all snapshots without InexactError.
+    ch_mix1 = NestedSymbolicChain(DictionaryLayer(1, (x -> x > 0 ? x : 0,)))
+    Θ_mix1 = evaluate(Float64[-0.5 0.5], ch_mix1)
+    @test eltype(Θ_mix1) === Float64
+    @test Θ_mix1 == reshape([0.0, 0.5], 2, 1)
+
+    ch_mix2 = NestedSymbolicChain(DictionaryLayer(1, (x -> x > 0 ? x : 1.5,)))
+    Θ_mix2 = evaluate(Int[1 -2], ch_mix2)
+    @test eltype(Θ_mix2) === Float64
+    @test Θ_mix2 == reshape([1.0, 1.5], 2, 1)
+
+    # Type-stable Chain stays @inferred.
+    ch_stable = NestedSymbolicChain(PolynomialLayer(2, 2))
+    @test eltype(@inferred evaluate(Float32[1.0 2.0; 3.0 4.0], ch_stable)) === Float32
+
+    # Empty Chain guard (kills MU11 in unit suite).
+    empty_ch = Chain()
+    @test_throws r"^ArgumentError: Chain must contain at least one layer$" evaluate(
+        [1.0; 2.0;;], empty_ch)
+    @test_throws r"^ArgumentError: Chain must contain at least one layer$" basis_functions(
+        empty_ch, Symbolics.variables(:z, 1:2))
+    @test_throws r"^ArgumentError: Chain must contain at least one layer$" nterms(empty_ch, 2)
+
+    # Docstring attached to SparseIdentification.evaluate.
+    doc_eval = string(@doc SparseIdentification.evaluate)
+    @test !occursin("No documentation found", doc_eval)
+    @test occursin("Evaluate every candidate function", doc_eval)
 end

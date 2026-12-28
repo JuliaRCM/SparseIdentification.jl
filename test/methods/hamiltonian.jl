@@ -1,3 +1,4 @@
+using AbstractNeuralNetworks: NestedSymbolicChain, PolynomialLayer
 using GeometricBase: GeometricBase, interface_violations
 using GeometricEquations: GeometricEquations, HODEProblem, ODEProblem
 using GeometricIntegrators: ImplicitMidpoint, integrate
@@ -3140,4 +3141,34 @@ end
     vf_raw = HamiltonianSINDyVectorField(ones(hf_raw.nparam), hf_raw.ż, 2)
     @test_throws r"^ArgumentError: symbolic equations are unavailable for this HamiltonianSINDyVectorField" equations(
         vf_raw)
+
+    # 6) Defensive copy of caller coefficients & synchronization of equations(vf) with vf.coefficients.
+    let
+        c_mut = copy(parameters(res_rb))
+        res_mut = HamiltonianSINDyResult(res_rb.method, c_mut, res_rb.hamiltonian)
+        vf_mut = HamiltonianSINDyVectorField(res_mut)
+        eq_orig = equations(vf_mut)
+        c_mut .= 0.0
+        @test vf_mut.coefficients == parameters(res_rb)
+        @test isequal(equations(vf_mut), eq_orig)
+        # Mutating vf.coefficients in place keeps equations(vf) in sync with vf(dz, z).
+        vf_mut.coefficients .= 0.0
+        @test all(e -> isequal(e, Num(0)), equations(vf_mut))
+    end
+
+    # 7) Parameterless Chain dispatch in strip_constants and hamiltonian_functions (kills MU12).
+    let
+        z2 = Symbolics.variables(:z, 1:2)
+        ch_const = NestedSymbolicChain(PolynomialLayer(2, 1; include_constant = true))
+        φ_stripped = strip_constants(ch_const, z2)
+        @test length(φ_stripped) == 2
+        @test isequal(φ_stripped, Num[z2[1], z2[2]])
+
+        ch_poly2 = NestedSymbolicChain(PolynomialLayer(2, 2; include_constant = true))
+        hf_ch = hamiltonian_functions(ch_poly2, 1)
+        @test hf_ch.nparam == 5
+        dz_ch = zeros(2)
+        hf_ch.ż(dz_ch, [1.5, -0.7], [0.0, 0.0, 0.5, 0.0, 0.5])
+        @test isapprox(dz_ch, [-0.7, -1.5]; rtol = 8 * eps(Float64))
+    end
 end

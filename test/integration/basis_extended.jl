@@ -589,7 +589,7 @@ end
         x_w1[1, k + 1] = rk4_1d(x -> 2.5 * exp(-0.7 * x), x_w1[1, k], dt_w1)
     end
     res_aw = identify(WeakData(t_w1, x_w1), SINDy(chain_det; λ = 0.05);
-        initial_params = [-0.5, 0.0],
+        initial_params = [-0.5, 1e8],
         test_basis = WeakTestBasis(; order = 4, nsubdomains = 30,
             points_per_subdomain = 21))
     @test eltype(parameters(res_aw)) === Float64
@@ -649,11 +649,61 @@ end
         @test isapprox(
             [T(Symbolics.value(substitute(e, subs; fold = Val(true)))) for e in ż_ha], dz;
             rtol = 8 * eps(T), atol = 8 * eps(T))
+
+        # Defensive copy of caller coefficients & dynamic synchronization of equations(vf).
+        if T === Float64
+            c_copy = copy(parameters(res_ha))
+            res_copy = HamiltonianSINDyResult(res_ha.method, c_copy, res_ha.hamiltonian)
+            vf_copy = HamiltonianSINDyVectorField(res_copy)
+            eq_copy = equations(vf_copy)
+            c_copy .= 0.0
+            @test vf_copy.coefficients == parameters(res_ha)
+            @test isequal(equations(vf_copy), eq_copy)
+            vf_copy.coefficients .= 0.0
+            @test all(e -> isequal(e, Num(0)), equations(vf_copy))
+        end
+    end
+
+    # VP-vs-direct separating fixture on HamiltonianSINDy Case A: large linear initial guess
+    # succeeds via VariableProjection elimination while direct LM stalls.
+    res_ha_vpsep = identify(SINDyData(X_h64, dX_h64),
+        HamiltonianSINDy(ham_chain_a; λ = 0.1, nloops = 5);
+        initial_params = [0.6, 0.8, 1e6, -1e6, 1e6])
+    @test isapprox(abs(parameters(res_ha_vpsep)[1]), ω_ham; atol = 1e-8)
+    @test isapprox(parameters(res_ha_vpsep)[3], 0.5; atol = 1e-8)
+    @test isapprox(parameters(res_ha_vpsep)[4], c_ham; atol = 1e-8)
+    @test parameters(res_ha_vpsep)[5] === 0.0
+
+    # Case A HamiltonianSINDy on WeakData (Float32 and Float64).
+    t_wh = collect(range(0.0, 3.0; length = 240))
+    dt_wh = t_wh[2] - t_wh[1]
+    X_wh64 = Matrix{Float64}(undef, 2, length(t_wh))
+    X_wh64[:, 1] = [0.8, 0.3]
+    ham_rhs(z) = [z[2], c_ham * ω_ham * sin(ω_ham * z[1])]
+    for k in 1:(length(t_wh) - 1)
+        z = X_wh64[:, k]
+        k1 = ham_rhs(z)
+        k2 = ham_rhs(z .+ (dt_wh / 2) .* k1)
+        k3 = ham_rhs(z .+ (dt_wh / 2) .* k2)
+        k4 = ham_rhs(z .+ dt_wh .* k3)
+        X_wh64[:, k + 1] = z .+ (dt_wh / 6) .* (k1 .+ 2 .* k2 .+ 2 .* k3 .+ k4)
+    end
+    tb_wh = WeakTestBasis(; order = 4, nsubdomains = 35, points_per_subdomain = 21)
+    for T in (Float32, Float64)
+        res_haw = identify(WeakData(T.(t_wh), T.(X_wh64)),
+            HamiltonianSINDy(ham_chain_a; λ = T(0.1), nloops = 5);
+            initial_params = T[1.4, 0.8, 0.0, 0.0, 0.0], test_basis = tb_wh)
+        θ_haw = parameters(res_haw)
+        @test eltype(θ_haw) === T
+        tol_w = T === Float32 ? 5.0f-3 : 1e-3
+        @test isapprox(abs(θ_haw[1]), T(ω_ham); atol = tol_w)
+        @test isapprox(θ_haw[3], T(0.5); atol = tol_w)
+        @test isapprox(θ_haw[4], T(c_ham); atol = tol_w)
+        @test θ_haw[5] === zero(T)
     end
 
     # Case A HamiltonianSINDy on TrajectoryData (uses LeastSquaresProblem + linear thresholding).
     Δt_ha = 0.02
-    ham_rhs(z) = [z[2], c_ham * ω_ham * sin(ω_ham * z[1])]
     function midpoint_step_2d(f, z, h)
         k = f(z)
         for _ in 1:30
@@ -709,6 +759,39 @@ end
             atol = T === Float32 ? 1.0f-4 : 1e-10)
     end
 
+    # Case B HamiltonianSINDy on WeakData and TrajectoryData.
+    t_bh = collect(range(0.0, 3.0; length = 200))
+    dt_bh = t_bh[2] - t_bh[1]
+    X_bh_w = Matrix{Float64}(undef, 2, length(t_bh))
+    X_bh_w[:, 1] = [1.0, 0.2]
+    lin_ham_rhs(z) = [2.6 * z[2], -1.4 * z[1]]
+    for k in 1:(length(t_bh) - 1)
+        z = X_bh_w[:, k]
+        k1 = lin_ham_rhs(z)
+        k2 = lin_ham_rhs(z .+ (dt_bh / 2) .* k1)
+        k3 = lin_ham_rhs(z .+ (dt_bh / 2) .* k2)
+        k4 = lin_ham_rhs(z .+ dt_bh .* k3)
+        X_bh_w[:, k + 1] = z .+ (dt_bh / 6) .* (k1 .+ 2 .* k2 .+ 2 .* k3 .+ k4)
+    end
+    res_bh_w = identify(WeakData(t_bh, X_bh_w), HamiltonianSINDy(chain_b_ham; λ = 0.05);
+        test_basis = tb_wh)
+    @test eltype(parameters(res_bh_w)) === Float64
+    @test nterms(res_bh_w) == 2
+    dz_bh_w = zeros(2)
+    HamiltonianSINDyVectorField(res_bh_w)(dz_bh_w, [0.7, -0.4])
+    @test isapprox(dz_bh_w, [2.6 * -0.4, -1.4 * 0.7]; atol = 1e-3)
+
+    Δt_bh_tr = 0.02
+    xs_bh_tr = [X_b64[:, j] for j in 1:30]
+    ys_bh_tr = [midpoint_step_2d(lin_ham_rhs, x, Δt_bh_tr) for x in xs_bh_tr]
+    res_bh_tr = identify(TrajectoryData(xs_bh_tr, ys_bh_tr, Δt_bh_tr),
+        HamiltonianSINDy(chain_b_ham; λ = 0.05, integrator_timestep = Δt_bh_tr))
+    @test eltype(parameters(res_bh_tr)) === Float64
+    @test nterms(res_bh_tr) == 2
+    dz_bh_tr = zeros(2)
+    HamiltonianSINDyVectorField(res_bh_tr)(dz_bh_tr, [0.7, -0.4])
+    @test isapprox(dz_bh_tr, [2.6 * -0.4, -1.4 * 0.7]; atol = 1e-4)
+
     # ── Case C (!isempty(part.nonlinear) && isempty(part.linear)) ──────────────────────────────
     chain_c_sindy = NestedSymbolicChain(
         PolynomialLayer(1, 1), Linear(1, 1), DictionaryLayer(1, (sin,)))
@@ -745,6 +828,33 @@ end
         @test isapprox(abs(parameters(res_ch)[2]), T(α_c);
             atol = T === Float32 ? 1.0f-3 : 1e-8)
     end
+
+    # Case C HamiltonianSINDy on WeakData and TrajectoryData.
+    ham_c_rhs(z) = [2 * α_c^2 * z[2], ω_c * sin(ω_c * z[1])]
+    X_ch_w = Matrix{Float64}(undef, 2, length(t_bh))
+    X_ch_w[:, 1] = [0.7, 0.25]
+    for k in 1:(length(t_bh) - 1)
+        z = X_ch_w[:, k]
+        k1 = ham_c_rhs(z)
+        k2 = ham_c_rhs(z .+ (dt_bh / 2) .* k1)
+        k3 = ham_c_rhs(z .+ (dt_bh / 2) .* k2)
+        k4 = ham_c_rhs(z .+ dt_bh .* k3)
+        X_ch_w[:, k + 1] = z .+ (dt_bh / 6) .* (k1 .+ 2 .* k2 .+ 2 .* k3 .+ k4)
+    end
+    res_ch_w = identify(WeakData(t_bh, X_ch_w), HamiltonianSINDy(chain_c_ham; λ = 0.05);
+        initial_params = [1.4, 0.6], test_basis = tb_wh)
+    @test eltype(parameters(res_ch_w)) === Float64
+    @test isapprox(abs(parameters(res_ch_w)[1]), ω_c; atol = 1e-3)
+    @test isapprox(abs(parameters(res_ch_w)[2]), α_c; atol = 1e-3)
+
+    xs_ch_tr = [X_h64[:, j] for j in 1:30]
+    ys_ch_tr = [midpoint_step_2d(ham_c_rhs, x, Δt_ha) for x in xs_ch_tr]
+    res_ch_tr = identify(TrajectoryData(xs_ch_tr, ys_ch_tr, Δt_ha),
+        HamiltonianSINDy(chain_c_ham; λ = 0.05, integrator_timestep = Δt_ha);
+        initial_params = [1.4, 0.6])
+    @test eltype(parameters(res_ch_tr)) === Float64
+    @test isapprox(abs(parameters(res_ch_tr)[1]), ω_c; atol = 1e-4)
+    @test isapprox(abs(parameters(res_ch_tr)[2]), α_c; atol = 1e-4)
 
     # ── Guard tests for parametric Chain ───────────────────────────────────────────────────────
     data_1d = SINDyData(x1_64, dx1_64)
@@ -813,4 +923,28 @@ end
         data_1d, SINDy(chain_a_sindy; λ = 0.05); constraints = exclude(6, 1))
     @test_throws r"^ArgumentError: constraints are not supported for parametric Chain with nonlinear parameters$" identify(
         data_2d, HamiltonianSINDy(ham_chain_a; λ = 0.05); constraints = exclude(5, 1))
+
+    # normalize_columns = true rejected across all nonlinear parametric Chain paths.
+    @test_throws r"^ArgumentError: normalize_columns = true is not supported for parametric Chain with nonlinear parameters$" identify(
+        data_1d, SINDy(chain_a_sindy; λ = 0.05, normalize_columns = true))
+    @test_throws r"^ArgumentError: normalize_columns = true is not supported for parametric Chain with nonlinear parameters$" identify(
+        data_2d, HamiltonianSINDy(ham_chain_a; λ = 0.05, normalize_columns = true))
+    @test_throws r"^ArgumentError: normalize_columns = true is not supported for parametric Chain with nonlinear parameters$" identify(
+        TrajectoryData(xs_ha, ys_ha, Δt_ha),
+        HamiltonianSINDy(ham_chain_a; λ = 0.05, integrator_timestep = Δt_ha,
+            normalize_columns = true))
+
+    # Small-scale Float32 STALLED with fnorm ≈ data_norm must throw ErrorException.
+    c_h_stall = NestedSymbolicChain(
+        FixedLinear([1 0]), Linear(1, 1), DictionaryLayer(1, (cos,)), Linear(1, 1))
+    Xh32_s = Float32.(vcat(
+        transpose(collect(range(-1.0, 1.0; length = 50))),
+        transpose(collect(range(-0.5, 0.5; length = 50)))))
+    dXh32_s = Float32.(1e-8 .* vcat(
+        transpose(sin.(20.0 .* Xh32_s[1, :])),
+        transpose(cos.(20.0 .* Xh32_s[1, :]))))
+    @test_throws r"^NonlinearLeastSquaresSolver did not converge: code = STALLED" identify(
+        SINDyData(Xh32_s, dXh32_s),
+        HamiltonianSINDy(c_h_stall; λ = 0.0f0);
+        initial_params = Float32[0.0, 0.0])
 end

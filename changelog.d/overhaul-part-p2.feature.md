@@ -18,8 +18,10 @@
   sequential thresholding on linear readout weights.
 
 - **Add `symbolic_chain`, zero-allocation `SINDyVectorField`, and `GeometricBase.equations`.**
-  Exports `symbolic_chain(result::SINDyResult)` returning `(chain, ps)` with a sparse
-  `MaskedAffine` readout, compiles `SINDyVectorField` over active nonzero terms for `0 B`
-  in-place evaluation on both `Vector` and `GeometricBase.StateVariable` in `Float32` and
-  `Float64`, and implements `GeometricBase.equations` for `SINDyResult`, `SINDyVectorField`,
-  `HamiltonianSINDyResult`, and `HamiltonianSINDyVectorField`.
+  Exports `symbolic_chain(result::SINDyResult)` returning `(chain, ps)` — appending a sparse
+  `MaskedAffine` readout for `AbstractBasis` and parameterless `Chain` results, and returning the
+  original `Chain` with unflattened fitted parameters for parametric `Chain` results — compiles
+  `SINDyVectorField` over active nonzero terms for `0 B` in-place evaluation on disjoint `Vector`
+  and `GeometricBase.StateVariable` arguments in `Float32` and `Float64`, and implements
+  `GeometricBase.equations` for `SINDyResult`, `SINDyVectorField`, `HamiltonianSINDyResult`, and
+  `HamiltonianSINDyVectorField`.

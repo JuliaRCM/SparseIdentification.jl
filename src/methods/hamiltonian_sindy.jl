@@ -932,15 +932,9 @@ function _identify_parametric_hamiltonian_trajectory(
     θ_init, layout, part = _prepare_parametric_initial_params(
         chain, T, initial_params, rng)
     has_nonlinear = !isempty(part.nonlinear)
-    _validate_solver_arg(solver)
-    eff_solver = something(solver, NonlinearLeastSquaresSolver())
-    if has_nonlinear
-        _is_linear_only_solver(eff_solver) && throw(ArgumentError(
-            "parametric Chain with nonlinear parameters requires a nonlinear solver, " *
-            "got $(typeof(eff_solver))"))
-        constraints !== nothing && throw(ArgumentError(
-            "constraints are not supported for parametric Chain with nonlinear parameters"))
-    end
+    eff_solver = _resolve_parametric_solver(
+        solver, has_nonlinear, constraints, normalize_columns(method);
+        default_linear_solver = NonlinearLeastSquaresSolver())
 
     hfuns = _build_parametric_hamiltonian_functions(chain, nd, method.structure, layout)
     if !has_nonlinear
@@ -1014,7 +1008,8 @@ function _identify_parametric_hamiltonian_sindydata(
     θ_init, layout, part = _prepare_parametric_initial_params(
         chain, T, initial_params, rng)
     has_nonlinear = !isempty(part.nonlinear)
-    eff_solver = _resolve_parametric_solver(solver, has_nonlinear, constraints)
+    eff_solver = _resolve_parametric_solver(
+        solver, has_nonlinear, constraints, normalize_columns(method))
 
     hfuns = _build_parametric_hamiltonian_functions(chain, nd, method.structure, layout)
     if !has_nonlinear
@@ -1138,21 +1133,27 @@ In the four-argument form, `params.a` supplies the coefficients when `params` is
 `nothing` nor `GeometricBase.NullParameters`; otherwise the stored `vf.coefficients` are
 used.
 """
-struct HamiltonianSINDyVectorField{DT, CT, GHT, SZT <: Union{Nothing, Vector{Num}}} <:
+struct HamiltonianSINDyVectorField{
+    DT, CT, GHT, AT <: Union{Nothing, Vector{Num}}, SZT <: Union{Nothing, Vector{Num}}} <:
        VectorField
     coefficients::CT
     fθ::GHT
     statedim::Int
+    a_vars::AT
     symbolic_ż::SZT
 
     function HamiltonianSINDyVectorField(coefficients::CT, fθ::GHT,
             statedim::Int,
-            symbolic_ż::SZT = nothing) where {
-            DT, CT <: AbstractVector{DT}, GHT, SZT <: Union{Nothing, Vector{Num}}}
+            symbolic_ż::SZT = nothing,
+            a_vars::AT = nothing) where {
+            DT, CT <: AbstractVector{DT}, GHT,
+            AT <: Union{Nothing, Vector{Num}}, SZT <: Union{Nothing, Vector{Num}}}
         Base.require_one_based_indexing(coefficients)
         statedim ≥ 2 || throw(ArgumentError(
             "HamiltonianSINDyVectorField state dimension must be ≥ 2, got $statedim"))
-        new{DT, CT, GHT, SZT}(coefficients, fθ, statedim, symbolic_ż)
+        coeffs_copy = copy(coefficients)
+        new{DT, typeof(coeffs_copy), GHT, AT, SZT}(
+            coeffs_copy, fθ, statedim, a_vars, symbolic_ż)
     end
 end
 
@@ -1160,9 +1161,13 @@ function HamiltonianSINDyVectorField(result::HamiltonianSINDyResult)
     length(result.coefficients) == result.hamiltonian.nparam || throw(DimensionMismatch(
         "result.coefficients has length $(length(result.coefficients)), " *
         "expected $(result.hamiltonian.nparam)"))
-    sym_ż = _hamiltonian_symbolic_ż(result.hamiltonian, result.coefficients)
-    HamiltonianSINDyVectorField(
-        result.coefficients, result.hamiltonian.ż, statedimension(result), sym_ż)
+    hf = result.hamiltonian
+    if hf.ż_expr !== nothing && hf.a_vars !== nothing
+        return HamiltonianSINDyVectorField(
+            result.coefficients, hf.ż, statedimension(result), hf.ż_expr, hf.a_vars)
+    end
+    return HamiltonianSINDyVectorField(
+        result.coefficients, hf.ż, statedimension(result), nothing, nothing)
 end
 
 function GeometricBase.equations(result::HamiltonianSINDyResult)
@@ -1175,6 +1180,10 @@ end
 function GeometricBase.equations(vf::HamiltonianSINDyVectorField)
     vf.symbolic_ż === nothing && throw(ArgumentError(
         "symbolic equations are unavailable for this HamiltonianSINDyVectorField"))
+    if vf.a_vars !== nothing
+        subs = _hamiltonian_symbolic_subs(vf.a_vars, vf.coefficients)
+        return Num[Num(substitute(e, subs)) for e in vf.symbolic_ż]
+    end
     return copy(vf.symbolic_ż)
 end
 

@@ -1,7 +1,8 @@
-using AbstractNeuralNetworks: Chain, Linear, MaskedAffine, NestedSymbolicChain,
-                              PolynomialLayer, parameterlength
+using AbstractNeuralNetworks: Chain, DictionaryLayer, Linear, MaskedAffine,
+                              NestedSymbolicChain, PolynomialLayer, parameterlength
 using GeometricBase: StateVariable, equations
-using GeometricSolvers: QRFactorization, SVDFactorization
+using GeometricSolvers: LeastSquaresProblem, QRFactorization, STALLED, SVDFactorization,
+                        solve
 using LinearAlgebra
 using NeuralNetworkParameters: NetworkParameters
 using Random
@@ -967,6 +968,57 @@ end
         basis, zeros(4, 2))
     @test_throws r"^ArgumentError: SINDyVectorField requires at least 1 state dimension, got 0$" SINDyVectorField(
         basis, zeros(6, 0))
+    @test_throws r"^ArgumentError: SINDyVectorField with a vector of coefficients requires a parametric Chain" SINDyVectorField(
+        NestedSymbolicChain(PolynomialLayer(2, 1)), Float64[])
+
+    # Aliasing safety: identical buffers, overlapping views, StateVariable, and parametric Chain.
+    let
+        b_al = CompoundBasis(polyorder = 1)
+        Ξ_al = [0.0 0.0; -0.3 -1.9; 1.7 -0.2]
+        vf_al = SINDyVectorField(b_al, Ξ_al)
+        y_ref = [1.5, -2.3]
+        dy_ref = zeros(2)
+        vf_al(dy_ref, y_ref)
+
+        y_same = copy(y_ref)
+        vf_al(y_same, y_same)
+        @test isapprox(y_same, dy_ref; rtol = 8 * eps(Float64))
+
+        buf = [1.0, 2.0, 3.0]
+        dy_ov_ref = zeros(2)
+        vf_al(dy_ov_ref, buf[1:2])
+        vf_al(view(buf, 2:3), view(buf, 1:2))
+        @test isapprox(buf[2:3], dy_ov_ref; rtol = 8 * eps(Float64))
+
+        vf_al32 = SINDyVectorField(b_al, Float32.(Ξ_al))
+        sv_ref = StateVariable(zeros(Float32, 2))
+        sv_same = StateVariable(Float32[1.5, -2.3])
+        vf_al32(sv_ref, sv_same)
+        vf_al32(sv_same, sv_same)
+        @test isapprox(collect(sv_same), collect(sv_ref); rtol = 8 * eps(Float32))
+
+        c_al = NestedSymbolicChain(PolynomialLayer(2, 1), Linear(2, 2))
+        vf_c_al = SINDyVectorField(c_al, [-0.3, -1.9, 1.7, -0.2])
+        yc = copy(y_ref)
+        dyc_ref = zeros(2)
+        vf_c_al(dyc_ref, yc)
+        vf_c_al(yc, yc)
+        @test isapprox(yc, dyc_ref; rtol = 8 * eps(Float64))
+    end
+
+    # Defensive copy of coefficients prevents desync between vf(dy, y), vf.coefficients, and equations(vf).
+    let
+        b_cp = PolynomialBasis(1)
+        C_mut = [1.0 0.0; 0.0 1.0]
+        vf_cp = SINDyVectorField(b_cp, C_mut)
+        eq_before = equations(vf_cp)
+        C_mut[1, 1] = 10.0
+        @test vf_cp.coefficients[1, 1] == 1.0
+        @test isequal(equations(vf_cp), eq_before)
+        dy_cp = zeros(2)
+        vf_cp(dy_cp, [2.0, 3.0])
+        @test dy_cp == [2.0, 3.0]
+    end
 end
 
 @testset "symbolic_chain(result)" begin
@@ -1008,13 +1060,31 @@ end
     @test isempty(last(values(ps_z)).w)
     @test chain_z([0.7, -0.3], ps_z) == [0.0, 0.0]
 
-    # 0-term basis throws anchored ArgumentError.
+    # 0-term basis and 0-row coefficient matrix throw anchored ArgumentError (kills OWN7).
     res_empty = SINDyResult(SINDy(TrigonometricBasis(0); λ = 0.05), zeros(Float64, 0, 2))
-    @test_throws r"^ArgumentError: symbolic_chain requires a basis with at least one term" symbolic_chain(
+    @test_throws r"^ArgumentError: symbolic_chain requires a basis with at least one term, got 0 terms$" symbolic_chain(
         res_empty)
+    res_empty_poly = SINDyResult(SINDy(PolynomialBasis(1); λ = 0.05), zeros(Float64, 0, 2))
+    @test_throws r"^ArgumentError: symbolic_chain requires a basis with at least one term, got 0 terms$" symbolic_chain(
+        res_empty_poly)
+
+    # Parameterless Chain validates input_dimension and row count in symbolic_chain.
+    ch_dim2 = NestedSymbolicChain(PolynomialLayer(2, 1))
+    @test_throws r"^DimensionMismatch: Chain expects input dimension 2, got 3$" symbolic_chain(
+        SINDyResult(SINDy(ch_dim2), zeros(2, 3)))
+    @test_throws r"^DimensionMismatch: coefficients has 3 rows, expected 2 for Chain$" symbolic_chain(
+        SINDyResult(SINDy(ch_dim2), zeros(3, 2)))
+
+    # Parametric Chain validates 1-based indexing and length in symbolic_chain and equations.
+    c_int = NestedSymbolicChain(PolynomialLayer(2, 1; include_constant = false), Linear(2, 2))
+    @test_throws r"^ArgumentError: offset arrays are not supported" symbolic_chain(
+        SINDyResult(SINDy(c_int), ZeroBasedSINDyVFVec([1.0, 0.0, 2.0, -3.0])))
+    @test_throws r"^ArgumentError: offset arrays are not supported" equations(
+        SINDyResult(SINDy(c_int), ZeroBasedSINDyVFVec([1.0, 0.0, 2.0, -3.0])))
+    @test_throws r"^DimensionMismatch: coefficients has length 2, expected 4$" symbolic_chain(
+        SINDyResult(SINDy(c_int), [1.0, 2.0]))
 
     # Parametric Chain with integer coefficients preserves Int element type in symbolic_chain and equations.
-    c_int = NestedSymbolicChain(PolynomialLayer(2, 1; include_constant = false), Linear(2, 2))
     res_p_int = SINDyResult(SINDy(c_int), Int[1, 0, 2, -3])
     ch_pi, ps_pi = symbolic_chain(res_p_int)
     @test ch_pi === c_int
@@ -1056,4 +1126,90 @@ end
                    for e in eqs_res]
         @test isapprox(eq_vals, dy; rtol = 8 * eps(T), atol = 8 * eps(T))
     end
+
+    # ComplexF32 and ComplexF64 equations on both AbstractBasis and parametric Chain.
+    for T in (ComplexF32, ComplexF64)
+        R = real(T)
+        b_c = CompoundBasis(polyorder = 1)
+        C_c = T[1+2im 0; 0 3-1im; -0.5+0.25im 0]
+        res_c = SINDyResult(SINDy(b_c; λ = R(0.05)), C_c)
+        vf_c = SINDyVectorField(res_c)
+        eqs_c = equations(res_c)
+        @test eqs_c isa Vector{Complex{Num}}
+        @test length(eqs_c) == 2
+        @test isequal(equations(vf_c), eqs_c)
+
+        ch_c = NestedSymbolicChain(PolynomialLayer(2, 1), Linear(2, 2))
+        res_pc = SINDyResult(SINDy(ch_c), T[1 + im, 0, 2, 3 - im])
+        eqs_pc = equations(res_pc)
+        @test eqs_pc isa Vector{Complex{Num}}
+        @test length(eqs_pc) == 2
+        @test isequal(equations(SINDyVectorField(res_pc)), eqs_pc)
+    end
+end
+
+@testset "Parametric Chain SINDy unit checks" begin
+    # Case A with distractor (kills MU13 and MU15 in unit suite).
+    chain_a = NestedSymbolicChain(
+        PolynomialLayer(1, 1), Linear(1, 3), DictionaryLayer(3, (exp, sin, cos)), Linear(3, 1))
+    x1 = reshape(collect(range(-1.5, 1.5; length = 50)), 1, :)
+    dx1 = 2.5 .* exp.(-0.7 .* x1) .- 1.3 .* sin.(1.8 .* x1)
+    res_a = identify(SINDyData(x1, dx1), SINDy(chain_a; λ = 0.1, nloops = 5);
+        initial_params = [-0.5, 1.5, 0.9, 0.0, 0.0, 0.0])
+    θ_a = parameters(res_a)
+    @test isapprox(θ_a[1], -0.7; atol = 1e-8)
+    @test isapprox(θ_a[2], 1.8; atol = 1e-8)
+    @test isapprox(θ_a[4], 2.5; atol = 1e-8)
+    @test isapprox(θ_a[5], -1.3; atol = 1e-8)
+    @test θ_a[6] === 0.0
+
+    # Case C (empty linear partition, kills MU14 in unit suite).
+    chain_c = NestedSymbolicChain(
+        PolynomialLayer(1, 1), Linear(1, 1), DictionaryLayer(1, (sin,)))
+    res_c = identify(SINDyData(x1, sin.(1.7 .* x1)), SINDy(chain_c; λ = 0.05);
+        initial_params = [1.4])
+    @test isapprox(parameters(res_c)[1], 1.7; atol = 1e-8)
+
+    # Guards: linear solver (MU16), constraints, normalize_columns, initial_params (OWN12), tiny-signal STALLED.
+    data_1d = SINDyData(x1, dx1)
+    @test_throws r"^ArgumentError: parametric Chain with nonlinear parameters requires a nonlinear solver" identify(
+        data_1d, SINDy(chain_a; λ = 0.05); solver = JuliaLeastSquare())
+    @test_throws r"^ArgumentError: constraints are not supported for parametric Chain with nonlinear parameters$" identify(
+        data_1d, SINDy(chain_a; λ = 0.05); constraints = exclude(6, 1))
+    @test_throws r"^ArgumentError: normalize_columns = true is not supported for parametric Chain with nonlinear parameters$" identify(
+        data_1d, SINDy(chain_a; λ = 0.05, normalize_columns = true);
+        initial_params = [-0.5, 1.5, 0.9, 0.0, 0.0, 0.0])
+    @test_throws r"^ArgumentError: normalize_columns = true is not supported for parametric Chain with nonlinear parameters$" identify(
+        SINDyData(x1, sin.(1.7 .* x1)),
+        SINDy(chain_c; λ = 0.05, normalize_columns = true); initial_params = [1.4])
+    @test_throws r"^ArgumentError: initial_params contains non-finite values$" identify(
+        data_1d, SINDy(chain_a; λ = 0.05);
+        initial_params = [NaN, 1.0, 1.0, 0.0, 0.0, 0.0])
+    @test_throws r"^ArgumentError: initial_params contains non-finite values$" identify(
+        data_1d, SINDy(chain_a; λ = 0.05);
+        initial_params = Any["bad", 1.0, 1.0, 0.0, 0.0, 0.0])
+    @test_throws r"^ArgumentError: initial_params overflows to non-finite values when converted to Float32$" identify(
+        SINDyData(Float32.(x1), Float32.(dx1)), SINDy(chain_a; λ = 0.05f0);
+        initial_params = [1e300, 1.0, 1.0, 0.0, 0.0, 0.0])
+    @test_throws r"^ArgumentError: initial_params contains complex values for a real-valued \(Float64\) problem$" identify(
+        data_1d, SINDy(chain_a; λ = 0.05);
+        initial_params = ComplexF64[-0.5 + 1im, 1.5, 0.9, 0.0, 0.0, 0.0])
+
+    # Case B non-finite design matrix rejected.
+    x_sing = copy(x1)
+    x_sing[1, 5] = 0.0
+    c_sing = NestedSymbolicChain(DictionaryLayer(1, (u -> inv(u),)), Linear(1, 1))
+    @test_throws r"^ArgumentError: parametric Chain design matrix contains non-finite values$" identify(
+        SINDyData(x_sing, dx1), SINDy(c_sing; λ = 0.0))
+
+    # Tiny-signal STALLED must throw ErrorException rather than accept fnorm > data_scale.
+    f_tiny!(r, x, _) = (
+        r[1] = x[1]^2 + 2.0f-6; r[2] = x[2]^2 + 2.0f-6; r[3] = x[1] * x[2]; r)
+    ls_tiny = LeastSquaresProblem(f_tiny!, 3)
+    s_nls = NonlinearLeastSquaresSolver()
+    _, st_tiny = solve(
+        ls_tiny, Float32[0.0, 0.0], s_nls.method, nothing; options = s_nls.options)
+    @test st_tiny.code == STALLED
+    @test_throws r"^NonlinearLeastSquaresSolver did not converge: code = STALLED" SparseIdentification._solve_parametric_step(
+        ls_tiny, Float32[0.0, 0.0], s_nls, 1.0f-6)
 end
