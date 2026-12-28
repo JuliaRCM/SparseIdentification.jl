@@ -5,10 +5,14 @@
 Sparse Identification of Nonlinear Dynamics (Brunton, Proctor & Kutz, PNAS 2016) with optional
 column normalisation and STRidge ℓ² regularisation.
 
-Fits `ẋ = Θ(x) Ξ` over the fixed library `basis` and sparsifies `Ξ` by sequentially thresholded
-least squares (or sequentially thresholded ridge regression when `γ > 0`): threshold every
-coefficient below `λ` to zero, refit on the surviving support, and repeat until the support stops
-changing or `nloops` is reached.
+Fits `ẋ = Θ(x) Ξ` over a fixed library `basis` (an [`AbstractBasis`](@ref) or parameterless
+`AbstractNeuralNetworks.Chain`) and sparsifies `Ξ` by sequentially thresholded least squares
+(or sequentially thresholded ridge regression when `γ > 0`): threshold every coefficient below
+`λ` to zero, refit on the surviving support, and repeat until the support stops changing or
+`nloops` is reached. Also accepts a parametric `AbstractNeuralNetworks.Chain` model, fitting
+nonlinear and linear parameters via `GeometricSolvers.VariableProjection` (or linear
+regression when all parameters are linear) with sequential thresholding on linear readout
+weights.
 
 When `normalize_columns = true`, nonzero columns of `Θ` are equilibrated by their Euclidean norms
 before solving and thresholding (`‖Θ[:, k]‖₂ |Ξ[k, j]| < λ`), and returned coefficients are

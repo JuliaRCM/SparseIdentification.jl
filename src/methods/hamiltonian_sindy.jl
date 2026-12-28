@@ -182,7 +182,9 @@ HamiltonianSINDy(hamiltonian_basis(polyorder = 2) ⊕
 ```
 
 The keyword form `HamiltonianSINDy(; polyorder, trigonometric)` builds the polynomial and
-trigonometric library and is equivalent to passing [`hamiltonian_basis`](@ref).
+trigonometric library and is equivalent to passing [`hamiltonian_basis`](@ref). `basis` also
+accepts an `AbstractNeuralNetworks.Chain` — either a parameterless feature library or a
+scalar-output parametric Hamiltonian model.
 """
 struct HamiltonianSINDy{T, BT <: Union{AbstractBasis, Chain},
     ST <: AbstractSymplecticStructure,

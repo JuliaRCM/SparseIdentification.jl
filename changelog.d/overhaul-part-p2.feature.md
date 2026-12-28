@@ -8,10 +8,10 @@
   validating empty, zero-dimensional, and offset inputs.
 
 - **Add direct `Chain` / `NestedSymbolicChain` support, 3D inverse norms, and `VariableProjection`.**
-  Extends `SINDy` and `HamiltonianSINDy` to accept parameterless and parametric
-  `AbstractNeuralNetworks.Chain` models directly across `SINDyData`, `WeakData`, and
-  `TrajectoryData`, including 3D gravitational inverse-norm feature libraries
-  `1 / ‖qᵢ - qⱼ‖₂`. Parametric chains partition parameters with
+  Extends `SINDy` (on `SINDyData` and `WeakData`) and `HamiltonianSINDy` (on `SINDyData`,
+  `WeakData`, and `TrajectoryData`) to accept parameterless and parametric
+  `AbstractNeuralNetworks.Chain` models directly, including 3D gravitational inverse-norm
+  feature libraries `1 / ‖qᵢ - qⱼ‖₂`. Parametric chains partition parameters with
   `parameter_partition` and couple separable nonlinear/linear models to
   `GeometricSolvers.VariableProjection` (via a new
   `solve(::VariableProjection, ::AbstractVector, ::NonlinearLeastSquaresSolver)` method) with
