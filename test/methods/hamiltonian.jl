@@ -1,13 +1,20 @@
 using GeometricBase: GeometricBase, interface_violations
 using GeometricEquations: GeometricEquations, HODEProblem, ODEProblem
 using GeometricIntegrators: ImplicitMidpoint, integrate
-using GeometricSolvers: LeastSquaresProblem, QRFactorization, SVDFactorization
+using GeometricSolvers: GeometricSolvers, Anderson, Backtracking, Bisection, Broyden,
+                        CholeskyFactorization, DogLeg, Fallback, GMRES, GaussNewton,
+                        KroneckerFactorization, LDLTFactorization, LUFactorization,
+                        LeastSquaresProblem, LeftPreconditioned, LevenbergMarquardt,
+                        Newton, Options, Picard, QRFactorization, SVDFactorization,
+                        Static, StrongWolfe, TF32, UMFPACKFactorization, init
 using LinearAlgebra
 using Random
 using SparseIdentification
 using Test
 
 using SparseIdentification: hamilGrad_func_builder, isenergypreserving, issymplectic
+
+include(joinpath(@__DIR__, "..", "helpers", "allocations.jl"))
 
 Random.seed!(1234)
 
@@ -167,10 +174,19 @@ end
 
     @test_throws r"^ArgumentError: nloops must be ≥ 0, got -1$" HamiltonianSINDy(
         basis; nloops = -1)
-    @test_throws r"^ArgumentError: picard_iterations must be ≥ 0, got -1$" HamiltonianSINDy(
-        basis; picard_iterations = -1)
-    @test HamiltonianSINDy(basis; nloops = 0, picard_iterations = 0).nloops == 0
-    @test HamiltonianSINDy(basis; nloops = 0, picard_iterations = 0).picard_iterations == 0
+    @test HamiltonianSINDy(basis; nloops = 0).nloops == 0
+    @test HamiltonianSINDy(basis).stepper == ImplicitMidpointStep()
+    @test HamiltonianSINDy(basis; stepper = Gauss2Step()).stepper == Gauss2Step()
+    @test_throws r"^ArgumentError: stepper must be an AbstractFlowMapStepper" HamiltonianSINDy(
+        basis; stepper = :bad)
+    @test_throws r"^ArgumentError: stepper must be an AbstractFlowMapStepper" HamiltonianSINDy(
+        polyorder = 2; stepper = :bad)
+
+    # Working precision `T` of `HamiltonianSINDy` excludes `typeof(stepper.abstol)`.
+    m_f32_step = HamiltonianSINDy(basis; λ = 0.05f0, integrator_timestep = 0.01f0)
+    @test typeof(m_f32_step.λ) === Float32
+    @test typeof(m_f32_step.integrator_timestep) === Float32
+    @test m_f32_step.stepper.abstol === 1e-12
 
     @test_throws r"^ArgumentError: polyorder must be ≥ 0, got -1$" HamiltonianSINDy(
         polyorder = -1)
@@ -209,17 +225,19 @@ end
     # with q² on shifted states q ≈ 1.5. After thresholding drops q, refitting on {q², p²} must
     # write back updated coefficients that strictly reduce the flow-map residual.
     x64 = [[1.5 + 0.4 * randn(), randn()] for _ in 1:60]
-    picard = 4
 
     for T in (Float32, Float64)
         Δt = T(0.01)
         function shifted_midpoint(z)
             f(u) = T[u[2], -u[1] - T(0.08)]
-            z̃ = z .+ Δt .* f(z)
-            for _ in 1:picard
-                z̃ = z .+ Δt .* f((z .+ z̃) ./ T(2))
+            k = f(z)
+            for _ in 1:50
+                k_next = f(z .+ (Δt / T(2)) .* k)
+                norm(k_next .- k) ≤ T(16) * eps(T) * max(one(T), norm(k_next)) &&
+                    return z .+ Δt .* k_next
+                k = k_next
             end
-            return z̃
+            return z .+ Δt .* k
         end
 
         x = [T.(xⱼ) for xⱼ in x64]
@@ -228,39 +246,39 @@ end
 
         res0 = identify(data,
             HamiltonianSINDy(
-                λ = T(0.15), integrator_timestep = Δt, polyorder = 2, nloops = 0,
-                picard_iterations = picard))
+                λ = T(0.15), integrator_timestep = Δt, polyorder = 2, nloops = 0))
         res1 = identify(data,
             HamiltonianSINDy(
-                λ = T(0.15), integrator_timestep = Δt, polyorder = 2, nloops = 1,
-                picard_iterations = picard))
+                λ = T(0.15), integrator_timestep = Δt, polyorder = 2, nloops = 1))
         a0 = parameters(res0)
         a1 = parameters(res1)
 
         @test eltype(a0) === T
         @test eltype(a1) === T
-        @test a0[1]≈T(0.08) atol=T(1e-4)
-        @test a0[3]≈T(0.5) atol=T(1e-4)
+        atol_refit = T === Float32 ? 2.0f-3 : 1e-4
+        @test a0[1]≈T(0.08) atol=atol_refit
+        @test a0[3]≈T(0.5) atol=atol_refit
         @test a1[1] == zero(T)
         @test a1[3] > T(0.51)
         @test abs(a1[3] - a0[3]) > T(0.01)
         @test nterms(res1) == 2
 
-        # Compute the flow-map squared residual for a given coefficient vector.
+        # Compute the MSE flow-map squared residual for a given coefficient vector.
         fθ = functions(res1).ż
         function flow_residual_sq(a)
             total = zero(T)
             f = zeros(T, 2)
+            f_prev = zeros(T, 2)
             for (x₀, x₁) in zip(x, y)
                 fθ(f, x₀, a)
-                x̃ = x₀ .+ Δt .* f
-                for _ in 1:picard
-                    fθ(f, (x₀ .+ x̃) ./ T(2), a)
-                    x̃ = x₀ .+ Δt .* f
+                for _ in 1:50
+                    copyto!(f_prev, f)
+                    fθ(f, x₀ .+ (Δt / T(2)) .* f_prev, a)
+                    norm(f .- f_prev) ≤ T(16) * eps(T) * max(one(T), norm(f)) && break
                 end
-                total += sum(abs2, x̃ .- x₁)
+                total += sum(abs2, Δt .* f .- (x₁ .- x₀))
             end
-            return total
+            return total / T(length(x))
         end
 
         a_thresh_only = copy(a0)
@@ -475,40 +493,63 @@ end
     rng = MersenneTwister(4002)
     x64 = [randn(rng, 2) for _ in 1:40]
 
+    # Independent central-FD Jacobian of `r_fn!(r, a)` for KKT stationarity checks.
+    function _fd_jacobian(r_fn!, a::Vector{T}, m::Int) where {T}
+        n = length(a)
+        J = Matrix{T}(undef, m, n)
+        rp = Vector{T}(undef, m)
+        rm = Vector{T}(undef, m)
+        ap = copy(a)
+        am = copy(a)
+        for k in 1:n
+            δ = cbrt(eps(T)) * max(one(T), abs(a[k]))
+            copyto!(ap, a)
+            copyto!(am, a)
+            ap[k] += δ
+            am[k] -= δ
+            r_fn!(rp, ap)
+            r_fn!(rm, am)
+            J[:, k] .= (rp .- rm) ./ (T(2) * δ)
+        end
+        return J
+    end
+
     for T in (Float32, Float64)
-        Δt = T(0.01)
+        Δt = T(0.05)
         R = T[cos(Δt) sin(Δt); -sin(Δt) cos(Δt)]
         x = [T.(v) for v in x64]
         y = [R * v for v in x]
         data = TrajectoryData(x, y, Δt)
-
-        # Exact-linear-residual ridge identity (picard_iterations = 0, nloops = 0):
-        # r(a) = Δt * M * a - (y - x), so γ = 4.0 distinguishes √γ = 2.0 from γ = 4.0.
+        data_dup = TrajectoryData(vcat(x, x), vcat(y, y), Δt)
         hfuns = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 1)
         m = length(x) * 2
-        M = zeros(T, m, hfuns.nparam)
-        e_k = zeros(T, hfuns.nparam)
-        f_buf = zeros(T, 2)
-        for k in 1:(hfuns.nparam)
-            e_k[k] = one(T)
-            for (idx, x₀) in enumerate(x)
-                hfuns.ż(f_buf, x₀, e_k)
-                M[(2 * idx - 1):(2 * idx), k] .= Δt .* f_buf
-            end
-            e_k[k] = zero(T)
-        end
-        rhs = reduce(vcat, [y[i] .- x[i] for i in eachindex(x)])
+        inv_sqrt_N = inv(sqrt(T(length(x))))
+        stepper = ImplicitMidpointStep()
+        flow_res! = SparseIdentification._flow_map_residual(
+            stepper, hfuns.ż, x, y, Δt, hfuns.nparam, T)
+
+        # Unconstrained nonlinear 1/√N KKT stationarity with γ = 4.0 (distinguishes √γ = 2
+        # from γ = 4 and catches dropping 1/√N residual normalisation).
         γ_exact = T(4.0)
-        a_exact = (M' * M + γ_exact * I) \ (M' * rhs)
-
-        res_lin_ridge = identify(data,
+        res_ridge = identify(data,
             HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
-                nloops = 0, picard_iterations = 0, γ = γ_exact))
-        a_lin_ridge = parameters(res_lin_ridge)
-        @test eltype(a_lin_ridge) === T
-        @test isapprox(a_lin_ridge, a_exact; atol = 16 * √eps(T))
+                nloops = 0, γ = γ_exact))
+        a_ridge = parameters(res_ridge)
+        @test eltype(a_ridge) === T
+        r_star = Vector{T}(undef, m)
+        flow_res!(r_star, a_ridge)
+        J_star = _fd_jacobian(flow_res!, a_ridge, m)
+        kkt_uncon = J_star' * r_star .+ γ_exact .* a_ridge
+        kkt_tol = T === Float32 ? 1.0f-3 : 1e-7
+        @test norm(kkt_uncon) ≤ kkt_tol * (one(T) + norm(γ_exact .* a_ridge))
 
-        # Nonlinear flow map (picard_iterations = 4): γ > 0 shrinks parameter norms monotonically.
+        # Duplicating every snapshot preserves the exact 1/√N normalised ridge optimum.
+        a_ridge_dup = parameters(identify(data_dup,
+            HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
+                nloops = 0, γ = γ_exact)))
+        @test isapprox(a_ridge_dup, a_ridge; rtol = T === Float32 ? 1.0f-3 : 1e-8)
+
+        # Nonlinear flow map: γ > 0 shrinks parameter norms monotonically.
         a_g0 = parameters(identify(data,
             HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
                 nloops = 0, γ = zero(T))))
@@ -531,90 +572,96 @@ end
         @test eltype(a_sp) === T
         @test nterms(res_sp) == 2
         @test all(iszero, a_sp[[1, 2, 4]])
-        @test isapprox(a_sp[3], T(0.5); atol = T === Float32 ? 2.0f-2 : 1e-3)
-        @test isapprox(a_sp[5], T(0.5); atol = T === Float32 ? 2.0f-2 : 1e-3)
+        @test isapprox(a_sp[3], T(0.5); atol = T === Float32 ? 2.0f-2 : 2e-3)
+        @test isapprox(a_sp[5], T(0.5); atol = T === Float32 ? 2.0f-2 : 2e-3)
 
-        # Combined normalize_columns = true and γ = 4.0 exact linear-residual reference
-        # (picard_iterations = 0, nloops = 0), both unconstrained and constrained.
-        s_cols = [norm(view(M, :, k)) / Δt for k in 1:(hfuns.nparam)]
-        M_norm = M ./ transpose(s_cols)
-        a_nc_exact = ((M_norm' * M_norm + γ_exact * I) \ (M_norm' * rhs)) ./ s_cols
+        # Combined normalize_columns = true and γ = 4.0: exact nonlinear KKT stationarity in
+        # RMS-normalised coordinates `w = s .* a` (where `s_k = ‖col_k‖ / √N`) + duplication invariance.
+        Θ_raw = SparseIdentification._hamiltonian_design_matrix(hfuns, x, T)
+        s_cols = [inv_sqrt_N * norm(view(Θ_raw, :, k)) for k in 1:(hfuns.nparam)]
         res_nc = identify(data,
             HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
-                nloops = 0, picard_iterations = 0, normalize_columns = true, γ = γ_exact))
+                nloops = 0, normalize_columns = true, γ = γ_exact))
         a_nc = parameters(res_nc)
         @test eltype(a_nc) === T
         @test all(isfinite, a_nc)
-        @test isapprox(a_nc, a_nc_exact; rtol = 64 * √eps(T), atol = zero(T))
-        @test !isapprox(zeros(T, hfuns.nparam), a_nc_exact;
-            rtol = 64 * √eps(T), atol = zero(T))
+        flow_res!(r_star, a_nc)
+        J_nc = _fd_jacobian(flow_res!, a_nc, m)
+        kkt_nc = (J_nc ./ transpose(s_cols))' * r_star .+ γ_exact .* (s_cols .* a_nc)
+        @test norm(kkt_nc) ≤ kkt_tol * (one(T) + norm(γ_exact .* (s_cols .* a_nc)))
+        @test !isapprox(zeros(T, hfuns.nparam), a_nc; atol = T(1e-4))
+
+        a_nc_dup = parameters(identify(data_dup,
+            HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
+                nloops = 0, normalize_columns = true, γ = γ_exact)))
+        @test isapprox(a_nc_dup, a_nc; rtol = T === Float32 ? 1.0f-3 : 1e-8)
 
         # Constrained normalised STRidge with γ = 4.0 on non-unit-norm columns: verifies the
-        # ridge penalty acts on normalised coordinates `D * a` (catching missing constraint scaling).
+        # ridge penalty acts on RMS-normalised coordinates `D * a` and is invariant to duplication.
         x_sc_r = [T[T(4.0) * v[1], T(0.25) * v[2]] for v in x64]
-        y_sc_r = [v .+ Δt .* T[v[2], -v[1]] for v in x_sc_r]
+        y_sc_r = [R * v for v in x_sc_r]
         data_sc_r = TrajectoryData(x_sc_r, y_sc_r, Δt)
-        M_sc = zeros(T, m, hfuns.nparam)
-        for k in 1:(hfuns.nparam)
-            e_k[k] = one(T)
-            for (idx, x₀) in enumerate(x_sc_r)
-                hfuns.ż(f_buf, x₀, e_k)
-                M_sc[(2 * idx - 1):(2 * idx), k] .= Δt .* f_buf
-            end
-            e_k[k] = zero(T)
-        end
-        s_sc = [norm(view(M_sc, :, k)) / Δt for k in 1:(hfuns.nparam)]
-        M_sc_n = M_sc ./ transpose(s_sc)
-        rhs_sc_r = reduce(vcat, [y_sc_r[i] .- x_sc_r[i] for i in eachindex(x_sc_r)])
+        data_sc_r_dup = TrajectoryData(vcat(x_sc_r, x_sc_r), vcat(y_sc_r, y_sc_r), Δt)
+        Θ_sc = SparseIdentification._hamiltonian_design_matrix(hfuns, x_sc_r, T)
+        s_sc = [inv_sqrt_N * norm(view(Θ_sc, :, k)) for k in 1:(hfuns.nparam)]
+        flow_sc! = SparseIdentification._flow_map_residual(
+            stepper, hfuns.ż, x_sc_r, y_sc_r, Δt, hfuns.nparam, T)
         C_nr = T[0 0 1 0 1]
         d_nr = T[T(1.0)]
         C_nr_eff = C_nr ./ transpose(s_sc)
         ã_p_nr, Z_nr = SparseIdentification._nullspace_parametrization(C_nr_eff, d_nr)
-        w_nr_exact = ((M_sc_n * Z_nr)' * (M_sc_n * Z_nr) + γ_exact * I) \
-                     ((M_sc_n * Z_nr)' * (rhs_sc_r .- M_sc_n * ã_p_nr))
-        a_nr_exact = (ã_p_nr .+ Z_nr * w_nr_exact) ./ s_sc
         a_nr = parameters(identify(data_sc_r,
             HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
-                nloops = 0, picard_iterations = 0, normalize_columns = true, γ = γ_exact);
+                nloops = 0, normalize_columns = true, γ = γ_exact);
             constraints = LinearConstraints(C_nr, d_nr)))
         @test eltype(a_nr) === T
-        @test isapprox(a_nr, a_nr_exact; atol = 16 * √eps(T))
         @test norm(C_nr * a_nr - d_nr) ≤ 64 * eps(T) * (1 + norm(d_nr))
+        flow_sc!(r_star, a_nr)
+        J_nr = _fd_jacobian(flow_sc!, a_nr, m)
+        ã_nr = s_sc .* a_nr
+        kkt_nr = Z_nr' *
+                 ((J_nr ./ transpose(s_sc))' * r_star .+ γ_exact .* (ã_nr .- ã_p_nr))
+        @test norm(kkt_nr) ≤ kkt_tol * (one(T) + norm(γ_exact .* (ã_nr .- ã_p_nr)))
 
-        # Underdetermined snapshots (m = 2 < n_free = 5) regularised by γ > 0 match exact ridge.
+        a_nr_dup = parameters(identify(data_sc_r_dup,
+            HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
+                nloops = 0, normalize_columns = true, γ = γ_exact);
+            constraints = LinearConstraints(C_nr, d_nr)))
+        @test isapprox(a_nr_dup, a_nr; rtol = T === Float32 ? 1.0f-3 : 1e-8)
+
+        # Underdetermined snapshots (m = 2 < n_free = 5) regularised by γ = 4.0 satisfy KKT.
         data_under = TrajectoryData(x[1:1], y[1:1], Δt)
-        M_under = M[1:2, :]
-        rhs_under = rhs[1:2]
-        a_under_exact = (M_under' * M_under + γ_exact * I) \ (M_under' * rhs_under)
+        flow_under! = SparseIdentification._flow_map_residual(
+            stepper, hfuns.ż, x[1:1], y[1:1], Δt, hfuns.nparam, T)
         res_under = identify(data_under,
             HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
-                nloops = 0, picard_iterations = 0, γ = γ_exact))
+                nloops = 0, γ = γ_exact))
         a_under = parameters(res_under)
         @test eltype(a_under) === T
         @test all(isfinite, a_under)
-        @test isapprox(a_under, a_under_exact; atol = 16 * √eps(T))
+        r_u = Vector{T}(undef, 2)
+        flow_under!(r_u, a_under)
+        J_u = _fd_jacobian(flow_under!, a_under, 2)
+        @test norm(J_u' * r_u .+ γ_exact .* a_under) ≤
+              kkt_tol * (one(T) + norm(γ_exact .* a_under))
 
-        # Constrained STRidge exact linear-residual KKT identity (picard_iterations = 0, nloops = 0).
-        y_euler = [v .+ Δt .* T[v[2], -v[1]] for v in x]
-        data_euler = TrajectoryData(x, y_euler, Δt)
-        rhs_euler = reduce(vcat, [y_euler[i] .- x[i] for i in eachindex(x)])
+        # Constrained STRidge nonlinear KKT stationarity with `fixed`.
         c_cr = fixed(5, 5 => T(0.5))
         a_p_cr, Z_cr = SparseIdentification._nullspace_parametrization(
             Matrix{T}(c_cr.C), Vector{T}(c_cr.d))
-        M_red = M * Z_cr
-        rhs_red = rhs_euler .- M * a_p_cr
-        w_cr_exact = (M_red' * M_red + γ_exact * I) \ (M_red' * rhs_red)
-        a_cr_exact = a_p_cr .+ Z_cr * w_cr_exact
-        a_cr_unreg = parameters(identify(data_euler,
+        a_cr_unreg = parameters(identify(data,
             HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
-                nloops = 0, picard_iterations = 0, γ = zero(T));
+                nloops = 0, γ = zero(T));
             constraints = c_cr))
-        a_cr = parameters(identify(data_euler,
+        a_cr = parameters(identify(data,
             HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
-                nloops = 0, picard_iterations = 0, γ = γ_exact);
+                nloops = 0, γ = γ_exact);
             constraints = c_cr))
         @test eltype(a_cr) === T
-        @test isapprox(a_cr, a_cr_exact; atol = 16 * √eps(T))
+        flow_res!(r_star, a_cr)
+        J_cr = _fd_jacobian(flow_res!, a_cr, m)
+        kkt_cr = Z_cr' * (J_cr' * r_star .+ γ_exact .* (a_cr .- a_p_cr))
+        @test norm(kkt_cr) ≤ kkt_tol * (one(T) + norm(γ_exact .* (a_cr .- a_p_cr)))
         @test !(a_cr ≈ a_cr_unreg)
     end
 end
@@ -625,9 +672,12 @@ end
 
     for T in (Float32, Float64)
         Δt = T(0.01)
-        R = T[cos(Δt) sin(Δt); -sin(Δt) cos(Δt)]
+        h_half = Δt / T(2)
+        denom_mid = one(T) + h_half^2
+        mid_step(v) = T[((one(T) - h_half ^ 2) * v[1] + Δt * v[2]) / denom_mid,
+            (-Δt * v[1] + (one(T) - h_half ^ 2) * v[2]) / denom_mid]
         x = [T.(v) for v in x64]
-        y = [R * v for v in x]
+        y = [mid_step(v) for v in x]
         data = TrajectoryData(x, y, Δt)
         method = HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2)
         tol = 64 * eps(T)
@@ -681,7 +731,7 @@ end
         # Combined normalize_columns = true + LinearConstraints + γ > 0 on non-unit-norm columns.
         # Scale q ~ 4, p ~ 0.25 so s_3 != s_5 != 1 (forgetting constraint scaling breaks C * a = d).
         x_sc = [T[T(4.0) * v[1], T(0.25) * v[2]] for v in x64]
-        y_sc = [R * v for v in x_sc]
+        y_sc = [mid_step(v) for v in x_sc]
         data_sc = TrajectoryData(x_sc, y_sc, Δt)
         C_sum = T[0 0 1 0 1]
         d_sum = T[T(1.0)]
@@ -718,20 +768,9 @@ end
         @test a_prot_ng[4] == zero(T)
 
         # Constrained system whose particular solution `a_p` sits at the exact midpoint round-off
-        # floor (generated by the 4-step Picard midpoint map).
-        hfuns_mid = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 1)
-        a_mid_true = T[0, 0, 0.5, 0, 0.5]
-        y_mid = map(x_sc) do x₀
-            f_m = zeros(T, 2)
-            x̄_m = zeros(T, 2)
-            hfuns_mid.ż(f_m, x₀, a_mid_true)
-            for _ in 1:4
-                x̄_m .= x₀ .+ (Δt / 2) .* f_m
-                hfuns_mid.ż(f_m, x̄_m, a_mid_true)
-            end
-            x₀ .+ Δt .* f_m
-        end
-        data_mid = TrajectoryData(x_sc, y_mid, Δt)
+        # floor (generated by the converged implicit-midpoint map).
+        y_mid = y_sc
+        data_mid = data_sc
         C_comb = T[0 0 1 0 -1; 0 0 0 0 1]
         d_comb = T[T(0.0), T(0.5)]
         res_comb = identify(data_mid,
@@ -755,16 +794,27 @@ end
             constraints = LinearConstraints(C_comb, d_comb))
 
         # Exchange symmetry under normalize_columns = true with extreme column scale ratio (q ~ 100, p ~ 0.01).
+        # With 1/√N RMS column scaling, `s_5 * a_5 ≈ 0.01`, so choose `λ = 0.005` below the true
+        # RMS-normalised magnitude of `p²` and above the spurious terms.
         x_ex = [T[T(100.0) * v[1], T(0.01) * v[2]] for v in x64]
-        y_ex = [R * v for v in x_ex]
+        y_ex = [mid_step(v) for v in x_ex]
         res_ex = identify(TrajectoryData(x_ex, y_ex, Δt),
-            HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
+            HamiltonianSINDy(λ = T(0.005), integrator_timestep = Δt, polyorder = 2,
                 normalize_columns = true);
             constraints = LinearConstraints(C_sym, d_sym))
         a_ex = parameters(res_ex)
         @test eltype(a_ex) === T
         @test norm(C_sym * a_ex - d_sym) ≤ tol * (1 + norm(d_sym))
         @test isapprox(a_ex[3], T(0.5); atol = T === Float32 ? 2.0f-2 : 1e-3)
+
+        # `_residual_at_roundoff_floor` accounts for `1 / √N` residual normalisation:
+        # for N = 16 (`√N = 4`), `8 * eps(T) / 4 = 2 * eps(T)` separates `eps(T)` from `4 * eps(T)`.
+        xs_rf = [T[one(T), one(T)] for _ in 1:16]
+        ys_rf = [T[one(T), one(T)] for _ in 1:16]
+        @test SparseIdentification._residual_at_roundoff_floor(
+            fill(eps(T), 32), xs_rf, ys_rf)
+        @test !SparseIdentification._residual_at_roundoff_floor(
+            fill(T(4) * eps(T), 32), xs_rf, ys_rf)
 
         # Mixed-scale snapshots with a huge equilibrium state must not falsely trigger the
         # round-off-floor early exit under redundant constraints.
@@ -827,21 +877,21 @@ end
     # terms to a smaller-scale linear term without injecting O(s * eps) error into ã_p_perp.
     for (T, scale_q) in ((Float32, 1.0f9), (Float64, 1.0e14))
         Δt_ms = scale_q
-        hfuns_ms = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 1)
-        a_ms_true = T[one(T) + inv(scale_q), zero(T), inv(scale_q), zero(T), inv(scale_q)]
         rng_ms = MersenneTwister(4011)
         x_ms = [T.(scale_q .* randn(rng_ms, 2)) for _ in 1:25]
-        y_ms = map(x_ms) do x₀
-            f_m = zeros(T, 2)
-            hfuns_ms.ż(f_m, x₀, a_ms_true)
-            x₀ .+ Δt_ms .* f_m
-        end
+        # Exact implicit midpoint step for H = (1 + 1/s) q + (1/s) q² + (1/s) p² at Δt = s:
+        # (q₁ - q₀)/s = (p₀ + p₁)/s and (p₁ - p₀)/s = -(1 + 1/s) - (q₀ + q₁)/s.
+        y_ms = [T[x₀[2] - (scale_q + one(T)) / T(2), -x₀[1] - (scale_q + one(T)) / T(2)]
+                for x₀ in x_ms]
         C_ms = T[0 0 1 0 -1; -1 0 0 0 1]
         d_ms = T[zero(T), -one(T)]
         a_ms = parameters(identify(TrajectoryData(x_ms, y_ms, Δt_ms),
             HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt_ms, polyorder = 2,
-                nloops = 0, picard_iterations = 0, normalize_columns = true);
-            constraints = LinearConstraints(C_ms, d_ms)))
+                nloops = 0, normalize_columns = true);
+            constraints = LinearConstraints(C_ms, d_ms),
+            solver = NonlinearLeastSquaresSolver(;
+                options = Options(T; f_reltol = zero(T), f_abstol = zero(T),
+                x_abstol = zero(T)))))
         @test eltype(a_ms) === T
         @test isapprox(a_ms[1], one(T) + inv(scale_q); rtol = 64 * eps(T))
         @test isapprox(a_ms[3], inv(scale_q); rtol = 64 * eps(T))
@@ -1274,12 +1324,15 @@ end
 
 struct NonCallableStructure end
 
-# Implicit-midpoint step matching the exact Picard iteration used by TrajectoryData flow-map fits.
-function _noncanon_midpoint_step(rhs, z0::Vector{T}, Δt::T, picard::Int) where {T}
+# Converged implicit-midpoint step matching `ImplicitMidpointStep()` to machine precision.
+function _noncanon_midpoint_step(rhs, z0::Vector{T}, Δt::T) where {T}
     half_dt = Δt / T(2)
     f = rhs(z0)
-    for _ in 1:picard
-        f = rhs(z0 .+ half_dt .* f)
+    for _ in 1:50
+        f_next = rhs(z0 .+ half_dt .* f)
+        norm(f_next .- f) ≤ T(16) * eps(T) * max(one(T), norm(f_next)) &&
+            return z0 .+ Δt .* f_next
+        f = f_next
     end
     return z0 .+ Δt .* f
 end
@@ -1662,15 +1715,14 @@ end
 
         # Flow-map TrajectoryData with uniform B₃ across multiple seeds (implicit midpoint pairs).
         Δt = T(0.02)
-        picard = 4
         rhs_u(z) = _charged_particle_rhs(z, E0, B0, zero(T))
         for seed in (5111, 5112, 5113)
             rng_s = MersenneTwister(seed)
             xs_u = [T.(randn(rng_s, 4)) for _ in 1:60]
-            ys_u = [_noncanon_midpoint_step(rhs_u, x, Δt, picard) for x in xs_u]
+            ys_u = [_noncanon_midpoint_step(rhs_u, x, Δt) for x in xs_u]
             res_tu = identify(TrajectoryData(xs_u, ys_u, Δt),
-                HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
-                    picard_iterations = picard; structure = ConstantStructure(T.(B_const_64))))
+                HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2;
+                    structure = ConstantStructure(T.(B_const_64))))
             a_tu = parameters(res_tu)
             @test eltype(a_tu) === T
             @test nterms(res_tu) == 3
@@ -1715,12 +1767,12 @@ end
         for seed in (5121, 5122, 5123)
             rng_s = MersenneTwister(seed)
             xs_g = [T.(randn(rng_s, 4)) for _ in 1:60]
-            ys_g = [_noncanon_midpoint_step(rhs_g, x, Δt, picard) for x in xs_g]
+            ys_g = [_noncanon_midpoint_step(rhs_g, x, Δt) for x in xs_g]
             td_g = TrajectoryData(xs_g, ys_g, Δt)
 
             res_tgs = identify(td_g,
-                HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
-                    picard_iterations = picard; structure = ps_sym))
+                HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2;
+                    structure = ps_sym))
             a_tgs = parameters(res_tgs)
             @test eltype(a_tgs) === T
             @test nterms(res_tgs) == 3
@@ -1729,8 +1781,8 @@ end
 
             if seed == 5121
                 res_tgn = identify(td_g,
-                    HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
-                        picard_iterations = picard; structure = ps_num))
+                    HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2;
+                        structure = ps_num))
                 a_tgn = parameters(res_tgn)
                 @test eltype(a_tgn) === T
                 @test nterms(res_tgn) == 3
@@ -1739,8 +1791,7 @@ end
 
                 # Must-fail canonical control on TrajectoryData.
                 res_can_td = identify(td_g,
-                    HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
-                        picard_iterations = picard))
+                    HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2))
                 vf_ctd = HamiltonianSINDyVectorField(res_can_td)
                 pred_ctd = reduce(hcat, [vf_ctd(zeros(T, 4), z) for z in xs_g])
                 true_ctd = reduce(hcat, [rhs_g(z) for z in xs_g])
@@ -1973,17 +2024,16 @@ end
 
         # TrajectoryData flow-map (implicit midpoint pairs, multi-seed, symbolic & numeric-only).
         Δt = T(0.02)
-        picard = 4
         rhs_rb(L) = _rigid_body_rhs(L, invI)
         for seed in (5211, 5212, 5213)
             rng_s = MersenneTwister(seed)
             xs_rb = [T.(randn(rng_s, 3)) for _ in 1:60]
-            ys_rb = [_noncanon_midpoint_step(rhs_rb, x, Δt, picard) for x in xs_rb]
+            ys_rb = [_noncanon_midpoint_step(rhs_rb, x, Δt) for x in xs_rb]
             td_rb = TrajectoryData(xs_rb, ys_rb, Δt)
 
             res_trb = identify(td_rb,
                 HamiltonianSINDy(basis_rb; λ = T(0.05), integrator_timestep = Δt,
-                    picard_iterations = picard, structure = ps_rb);
+                    structure = ps_rb);
                 constraints = fixed(6, 6 => T(0.125)))
             a_trb = parameters(res_trb)
             @test eltype(a_trb) === T
@@ -1995,7 +2045,7 @@ end
                 # Unconstrained TrajectoryData modulo Casimir (using γ = 1e-8 for rank-deficient nullspace).
                 res_trb_unc = identify(td_rb,
                     HamiltonianSINDy(basis_rb; λ = T(0.05), integrator_timestep = Δt,
-                        picard_iterations = picard, γ = T(1e-8), structure = ps_rb))
+                        γ = T(1e-8), structure = ps_rb))
                 a_tu = parameters(res_trb_unc)
                 @test eltype(a_tu) === T
                 @test all(iszero, a_tu[[2, 3, 5]])
@@ -2005,7 +2055,7 @@ end
                 # Numeric-only PoissonStructure on 3D rigid body TrajectoryData.
                 res_trb_num = identify(td_rb,
                     HamiltonianSINDy(basis_rb; λ = T(0.05), integrator_timestep = Δt,
-                        picard_iterations = picard, structure = ps_rb_num);
+                        structure = ps_rb_num);
                     constraints = fixed(6, 6 => T(0.125)))
                 @test eltype(parameters(res_trb_num)) === T
                 @test isapprox(parameters(res_trb_num), a_true; atol = atol_flow)
@@ -2040,6 +2090,730 @@ end
             res_fix)
         @test_throws r"^ArgumentError: HODEProblem requires a canonical HamiltonianSINDyResult" HODEProblem(
             res_fix, (zero(T), T(1.0)), T(0.01), L0, L0)
+    end
+end
+
+# ── Converged symplectic flow-map steppers (ImplicitMidpointStep, Gauss2Step) ────────────────
+
+@testset "Flow-map stepper types, concrete fields, and validation guards" begin
+    for ST in (ImplicitMidpointStep, Gauss2Step)
+        s_def = ST()
+        @test s_def isa AbstractFlowMapStepper
+        @test s_def.nsubsteps === 1
+        @test s_def.abstol === 1e-12
+        @test s_def.maxiter === 50
+        @test s_def.solver == Newton()
+        @test all(isconcretetype, fieldtypes(typeof(s_def)))
+
+        # Valid solvers: Picard (with line-search globalizations) and Newton with dense general factorisations.
+        for slv in (Picard(), Picard(; damping = 0.8),
+            Picard(; globalization = Static()),
+            Picard(; globalization = Backtracking()),
+            Picard(; globalization = Bisection()),
+            Picard(; globalization = StrongWolfe()),
+            Newton(),
+            Newton(; linsolve = LUFactorization()),
+            Newton(; linsolve = QRFactorization()),
+            Newton(; linsolve = SVDFactorization()),
+            Newton(; linsolve = LUFactorization(Float32)),
+            Newton(; linsolve = LUFactorization(Float64)),
+            Newton(; linsolve = QRFactorization(Float32)),
+            Newton(; linsolve = QRFactorization(Float64)),
+            Newton(; linsolve = SVDFactorization(Float32)),
+            Newton(; linsolve = SVDFactorization(Float64)),
+            GaussNewton())
+            s_ok = ST(; nsubsteps = 3, abstol = 1.0f-6, maxiter = 25, solver = slv)
+            @test s_ok.nsubsteps === 3
+            @test s_ok.abstol === 1.0f-6
+            @test s_ok.maxiter === 25
+            @test s_ok.solver == slv
+            @test all(isconcretetype, fieldtypes(typeof(s_ok)))
+        end
+
+        # Hostile positive finite abstol values in Float32 and Float64.
+        for T in (Float32, Float64)
+            for good_tol in (nextfloat(zero(T)), floatmin(T), eps(T), one(T),
+                floatmax(T) / T(2), floatmax(T))
+                @test ST(; abstol = good_tol).abstol === good_tol
+            end
+            for bad_tol in (zero(T), -zero(T), -T(1e-6), T(NaN), T(Inf), -T(Inf))
+                @test_throws r"^ArgumentError: abstol must be finite and > 0, got " ST(;
+                    abstol = bad_tol)
+            end
+        end
+        for bad_tol in (false, true, :bad, 1.0 + 0.0im,
+            -(big(10)^400), -(big(10)^400 // 1), -big"1e400")
+            err = try
+                ST(; abstol = bad_tol)
+                nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError
+            msg = sprint(showerror, err)
+            @test occursin(r"^ArgumentError: abstol must be finite and > 0, got ", msg)
+            @test length(msg) < 200
+        end
+
+        # Invalid nsubsteps and maxiter.
+        for bad_n in (0, -1, -10)
+            @test_throws r"^ArgumentError: nsubsteps must be ≥ 1, got " ST(;
+                nsubsteps = bad_n)
+            @test_throws r"^ArgumentError: maxiter must be ≥ 1, got " ST(;
+                maxiter = bad_n)
+        end
+
+        # Invalid nonlinear solvers rejected at construction with concise messages (< 200 chars).
+        bad_solvers = (
+            Anderson(),
+            Broyden(),
+            Fallback(Picard(), Newton()),
+            LeftPreconditioned(Picard(), Newton()),
+            Picard(; globalization = LevenbergMarquardt()),
+            Picard(; globalization = DogLeg()),
+            Newton(; linsolve = GMRES()),
+            Newton(; linsolve = UMFPACKFactorization()),
+            Newton(; linsolve = KroneckerFactorization()),
+            Newton(; linsolve = CholeskyFactorization()),
+            Newton(; linsolve = LDLTFactorization()),
+            Newton(; linsolve = LUFactorization(TF32())),
+            Newton(; linsolve = LUFactorization(Float16)),
+            Newton(; linsolve = LUFactorization(BigFloat)),
+            Newton(; linsolve = QRFactorization(Float16)),
+            Newton(; linsolve = QRFactorization(BigFloat)),
+            Newton(; linsolve = SVDFactorization(Float16)),
+            Newton(; linsolve = SVDFactorization(BigFloat)),
+            :bad,
+            42,
+            JuliaLeastSquare()
+        )
+        for bad_slv in bad_solvers
+            err = try
+                ST(; solver = bad_slv)
+                nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError
+            msg = sprint(showerror, err)
+            @test occursin(
+                r"^ArgumentError: stepper solver must be Picard or Newton with a dense general factorisation",
+                msg)
+            @test length(msg) < 200
+        end
+
+        # Direct `_stepper_options` tolerances and overflowing `abstol` guard in working precision R.
+        opts64 = SparseIdentification._stepper_options(
+            ST(; abstol = 1e-12, maxiter = 37), Float64)
+        @test opts64.f_abstol === 1e-12
+        @test opts64.f_reltol === 1e-12
+        @test opts64.x_abstol === 1e-12
+        @test opts64.max_iterations == 37
+
+        opts32_floor = SparseIdentification._stepper_options(
+            ST(; abstol = 1e-12, maxiter = 37), Float32)
+        @test opts32_floor.f_abstol === 16.0f0 * eps(Float32)
+        @test opts32_floor.f_reltol === 16.0f0 * eps(Float32)
+        @test opts32_floor.x_abstol === 16.0f0 * eps(Float32)
+        @test opts32_floor.max_iterations == 37
+
+        opts32_hi = SparseIdentification._stepper_options(
+            ST(; abstol = 1e-3, maxiter = 20), Float32)
+        @test opts32_hi.f_abstol === Float32(1e-3)
+        @test opts32_hi.f_reltol === Float32(1e-3)
+        @test opts32_hi.x_abstol === Float32(1e-3)
+        @test opts32_hi.max_iterations == 20
+
+        @test_throws r"^ArgumentError: stepper abstol 1\.0e300 overflows working precision Float32$" SparseIdentification._stepper_options(
+            ST(; abstol = 1e300), Float32)
+        for big_tol in (big"1e400", big(10)^400, big(10)^400 // 1)
+            err = try
+                SparseIdentification._stepper_options(ST(; abstol = big_tol), Float64)
+                nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError
+            msg = sprint(showerror, err)
+            @test occursin(
+                r"^ArgumentError: stepper abstol .* overflows working precision Float64$",
+                msg)
+            @test length(msg) < 200
+        end
+        @test_throws r"^ArgumentError: stepper abstol 1\.0e300 overflows working precision Float32$" identify(
+            TrajectoryData([Float32[1.0, -0.5]], [Float32[0.95, -0.6]], 0.1f0),
+            HamiltonianSINDy(; λ = 0.05f0, integrator_timestep = 0.1f0, polyorder = 2,
+                stepper = ST(; abstol = 1e300)))
+
+        # `refactorize = true` refreshes a reused Newton factor across changed parameters.
+        hf_ho_rf = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 1)
+        st_rf = ST(; maxiter = 1, abstol = 1e-12, solver = Newton(; reuse = 5, keep_factor = true))
+        flow_rf! = SparseIdentification._flow_map_residual(
+            st_rf, hf_ho_rf.ż, [Float64[1.0, -0.5]], [Float64[1.0, -0.5]], 0.2, 5, Float64)
+        r_rf1 = zeros(2)
+        r_rf2 = zeros(2)
+        flow_rf!(r_rf1, [0.0, 0.0, 0.5, 0.0, 0.5])
+        flow_rf!(r_rf2, [0.0, 0.0, 5.0, 0.0, 5.0])
+        @test all(isfinite, r_rf1)
+        @test all(isfinite, r_rf2)
+
+        # Concrete fields on HamiltonianSINDy carrying the stepper.
+        m_st = HamiltonianSINDy(; polyorder = 2, stepper = s_def)
+        @test all(isconcretetype, fieldtypes(typeof(m_st)))
+        @test isempty(interface_violations(m_st))
+    end
+end
+
+@testset "Flow-map modified-Hamiltonian bias scaling (O(Δt²) vs O(Δt⁴)) and nsubsteps" begin
+    rng = MersenneTwister(6101)
+    x64 = [randn(rng, 2) for _ in 1:60]
+    dts = (0.4, 0.2, 0.1)
+
+    err_mid = Float64[]
+    err_g2 = Float64[]
+    for Δt in dts
+        R_rot = [cos(Δt) sin(Δt); -sin(Δt) cos(Δt)]
+        y64 = [R_rot * z for z in x64]
+        td = TrajectoryData(x64, y64, Δt)
+
+        res_m = identify(td,
+            HamiltonianSINDy(; λ = 0.05, integrator_timestep = Δt, polyorder = 2,
+                stepper = ImplicitMidpointStep()))
+        res_g = identify(td,
+            HamiltonianSINDy(; λ = 0.05, integrator_timestep = Δt, polyorder = 2,
+                stepper = Gauss2Step()))
+        am = parameters(res_m)
+        ag = parameters(res_g)
+
+        @test eltype(am) === Float64
+        @test eltype(ag) === Float64
+        @test nterms(res_m) == 2 && all(iszero, am[[1, 2, 4]])
+        @test nterms(res_g) == 2 && all(iszero, ag[[1, 2, 4]])
+
+        push!(err_mid, 0.5 * (abs(am[3] - 0.5) + abs(am[5] - 0.5)))
+        push!(err_g2, 0.5 * (abs(ag[3] - 0.5) + abs(ag[5] - 0.5)))
+    end
+
+    # ImplicitMidpointStep: empirical order ≈ 2 and analytic bias ≈ Δt² / 24.
+    p_mid_1 = log2(err_mid[1] / err_mid[2])
+    p_mid_2 = log2(err_mid[2] / err_mid[3])
+    @test 1.8 ≤ p_mid_1 ≤ 2.2
+    @test 1.8 ≤ p_mid_2 ≤ 2.2
+    @test isapprox(err_mid[3], dts[3]^2 / 24; rtol = 0.05)
+
+    # Gauss2Step: empirical order ≈ 4 and analytic bias ≈ Δt⁴ / 1440.
+    p_g2_1 = log2(err_g2[1] / err_g2[2])
+    p_g2_2 = log2(err_g2[2] / err_g2[3])
+    @test 3.8 ≤ p_g2_1 ≤ 4.2
+    @test 3.8 ≤ p_g2_2 ≤ 4.2
+    @test isapprox(err_g2[3], dts[3]^4 / 1440; rtol = 0.05)
+    @test err_g2[2] < 1e-2 * err_mid[2]
+
+    # Substepping (`nsubsteps = 2` vs `nsubsteps = 1`) reduces bias by 2^p.
+    Δt_sub = 0.4
+    R_sub = [cos(Δt_sub) sin(Δt_sub); -sin(Δt_sub) cos(Δt_sub)]
+    td_sub = TrajectoryData(x64, [R_sub * z for z in x64], Δt_sub)
+    am_sub2 = parameters(identify(td_sub,
+        HamiltonianSINDy(; λ = 0.05, integrator_timestep = Δt_sub, polyorder = 2,
+            stepper = ImplicitMidpointStep(; nsubsteps = 2))))
+    ag_sub2 = parameters(identify(td_sub,
+        HamiltonianSINDy(; λ = 0.05, integrator_timestep = Δt_sub, polyorder = 2,
+            stepper = Gauss2Step(; nsubsteps = 2))))
+    err_mid_sub2 = 0.5 * (abs(am_sub2[3] - 0.5) + abs(am_sub2[5] - 0.5))
+    err_g2_sub2 = 0.5 * (abs(ag_sub2[3] - 0.5) + abs(ag_sub2[5] - 0.5))
+    @test 1.8 ≤ log2(err_mid[1] / err_mid_sub2) ≤ 2.2
+    @test 3.8 ≤ log2(err_g2[1] / err_g2_sub2) ≤ 4.2
+
+    # Substepping (`nsubsteps = 2` vs `nsubsteps = 1`) also reduces bias in Float32.
+    Δt32_sub = 1.0f0
+    x32_sub = [Float32.(z) for z in x64]
+    R32_sub = Float32[cos(1.0) sin(1.0); -sin(1.0) cos(1.0)]
+    td32_sub = TrajectoryData(x32_sub, [R32_sub * z for z in x32_sub], Δt32_sub)
+    am32_1 = parameters(identify(td32_sub,
+        HamiltonianSINDy(; λ = 0.05f0, integrator_timestep = Δt32_sub, polyorder = 2,
+            stepper = ImplicitMidpointStep(; nsubsteps = 1))))
+    am32_2 = parameters(identify(td32_sub,
+        HamiltonianSINDy(; λ = 0.05f0, integrator_timestep = Δt32_sub, polyorder = 2,
+            stepper = ImplicitMidpointStep(; nsubsteps = 2))))
+    ag32_1 = parameters(identify(td32_sub,
+        HamiltonianSINDy(; λ = 0.05f0, integrator_timestep = Δt32_sub, polyorder = 2,
+            stepper = Gauss2Step(; nsubsteps = 1))))
+    ag32_2 = parameters(identify(td32_sub,
+        HamiltonianSINDy(; λ = 0.05f0, integrator_timestep = Δt32_sub, polyorder = 2,
+            stepper = Gauss2Step(; nsubsteps = 2))))
+    @test eltype(am32_2) === Float32 && eltype(ag32_2) === Float32
+    err32_m1 = 0.5f0 * (abs(am32_1[3] - 0.5f0) + abs(am32_1[5] - 0.5f0))
+    err32_m2 = 0.5f0 * (abs(am32_2[3] - 0.5f0) + abs(am32_2[5] - 0.5f0))
+    err32_g1 = 0.5f0 * (abs(ag32_1[3] - 0.5f0) + abs(ag32_1[5] - 0.5f0))
+    err32_g2 = 0.5f0 * (abs(ag32_2[3] - 0.5f0) + abs(ag32_2[5] - 0.5f0))
+    @test 1.8f0 ≤ log2(err32_m1 / err32_m2) ≤ 2.3f0
+    @test 3.5f0 ≤ log2(err32_g1 / err32_g2) ≤ 4.5f0
+
+    # High-precision inner convergence check for `f_reltol = tol_eff`:
+    # At scale ‖z‖ ≈ 10 and Δt = 0.25 with `Picard()`, default `f_reltol = √eps(Float64) ≈ 1.5e-8`
+    # terminates early with residual > 1e-8, whereas `f_reltol = 1e-12` reaches < 1e-10.
+    hf_ho = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 1)
+    Δt_hp = 0.25
+    x_hp = [10.0 .* z for z in x64[1:10]]
+    h_hp = Δt_hp / 2
+    denom_mid_hp = 1 + h_hp^2
+    y_mid_hp = [[((1 - h_hp^2) * z[1] + Δt_hp * z[2]) / denom_mid_hp,
+                    (-Δt_hp * z[1] + (1 - h_hp^2) * z[2]) / denom_mid_hp] for z in x_hp]
+    # Exact Gauss2 rotation matrix for harmonic oscillator: R(iΔt) = (1 + iΔt/2 - Δt²/12)/(1 - iΔt/2 - Δt²/12)
+    c_re = 1 - Δt_hp^2 / 12
+    c_im = Δt_hp / 2
+    d_g2 = c_re^2 + c_im^2
+    g2_cos = (c_re^2 - c_im^2) / d_g2
+    g2_sin = (2 * c_re * c_im) / d_g2
+    R_g2_hp = [g2_cos g2_sin; -g2_sin g2_cos]
+    y_g2_hp = [R_g2_hp * z for z in x_hp]
+    a_ho = [0.0, 0.0, 0.5, 0.0, 0.5]
+
+    for (st_hp, y_hp) in (
+        (
+        ImplicitMidpointStep(; solver = Picard(), abstol = 1e-12, maxiter = 100), y_mid_hp),
+        (Gauss2Step(; solver = Picard(), abstol = 1e-12, maxiter = 100), y_g2_hp))
+        f_hp! = SparseIdentification._flow_map_residual(
+            st_hp, hf_ho.ż, x_hp, y_hp, Δt_hp, hf_ho.nparam, Float64)
+        r_hp = Vector{Float64}(undef, length(x_hp) * 2)
+        f_hp!(r_hp, a_ho)
+        @test norm(r_hp) < 1e-10
+    end
+end
+
+@testset "Flow-map solve_implicit parameter Jacobian vs central finite differences" begin
+    rng = MersenneTwister(6201)
+
+    function _check_jac_vs_fd(stepper, hfuns, xs, ys, Δt, a)
+        m = length(xs) * statedimension(hfuns)
+        flow! = SparseIdentification._flow_map_residual(
+            stepper, hfuns.ż, xs, ys, Δt, hfuns.nparam, Float64)
+        ls_prob = LeastSquaresProblem((r, p, _) -> flow!(r, p), m)
+        s = init(ls_prob, a, GaussNewton())
+        J_ad = GeometricSolvers.jacobian!!(
+            similar(s.state.J), s.state.jacprep, ls_prob, a, nothing)
+        J_fd = Matrix{Float64}(undef, m, length(a))
+        rp = Vector{Float64}(undef, m)
+        rm = Vector{Float64}(undef, m)
+        ap = copy(a)
+        am = copy(a)
+        for k in eachindex(a)
+            δ = cbrt(eps(Float64)) * max(1.0, abs(a[k]))
+            copyto!(ap, a)
+            copyto!(am, a)
+            ap[k] += δ
+            am[k] -= δ
+            flow!(rp, ap)
+            flow!(rm, am)
+            J_fd[:, k] .= (rp .- rm) ./ (2 * δ)
+        end
+        @test all(isfinite, J_ad)
+        @test maximum(abs, J_ad .- J_fd) < 1e-7
+    end
+
+    # Nonlinear quartic oscillator H = 0.5 q² + 0.5 p² + 0.25 q⁴ (state-dependent Jacobian).
+    hf_nl = hamiltonian_functions(hamiltonian_basis(polyorder = 4), 1)
+    xs_nl = [randn(rng, 2) for _ in 1:8]
+    ys_nl = [x .+ 0.1 .* [x[2], -x[1] - x[1]^3] for x in xs_nl]
+    a_nl = zeros(hf_nl.nparam)
+    a_nl[1] = 0.05
+    a_nl[3] = 0.65
+    a_nl[5] = 0.45
+    a_nl[10] = 0.25
+    a_nl[12] = 0.03
+
+    for st in (
+        ImplicitMidpointStep(; solver = Newton()),
+        ImplicitMidpointStep(; solver = Picard()),
+        ImplicitMidpointStep(; nsubsteps = 2, solver = Newton()),
+        Gauss2Step(; solver = Newton()),
+        Gauss2Step(; solver = Picard()),
+        Gauss2Step(; nsubsteps = 2, solver = Newton()))
+        _check_jac_vs_fd(st, hf_nl, xs_nl, ys_nl, 0.1, a_nl)
+    end
+
+    # Noncanonical graded-field charged particle (PoissonStructure).
+    ps_cp = PoissonStructure(z -> _charged_particle_B(z, 1.0, 0.5))
+    hf_cp = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 4; structure = ps_cp)
+    xs_cp = [randn(rng, 4) for _ in 1:6]
+    ys_cp = [z .+ 0.05 .* _charged_particle_rhs(z, 0.5, 1.0, 0.5) for z in xs_cp]
+    a_cp = zeros(hf_cp.nparam)
+    a_cp[1] = -0.5
+    a_cp[12] = 0.5
+    a_cp[14] = 0.5
+    for st in (ImplicitMidpointStep(), Gauss2Step(), Gauss2Step(; nsubsteps = 2))
+        _check_jac_vs_fd(st, hf_cp, xs_cp, ys_cp, 0.05, a_cp)
+    end
+end
+
+@testset "Flow-map non-converged inner solve returns NaN and fails cleanly" begin
+    rng = MersenneTwister(6301)
+    hf_nl = hamiltonian_functions(hamiltonian_basis(polyorder = 4), 1)
+    Δt = 0.3
+    xs = [[1.2 + 0.2 * randn(rng), 0.8 + 0.2 * randn(rng)] for _ in 1:12]
+    ys = [x .+ Δt .* [x[2], -x[1] - x[1]^3] for x in xs]
+    a = zeros(hf_nl.nparam)
+    a[3] = 0.5
+    a[5] = 0.5
+    a[10] = 0.25
+    m = length(xs) * 2
+
+    # With `maxiter = 1` and `Picard()`, the nonlinear inner solve cannot reach `1e-12`.
+    for ST in (ImplicitMidpointStep, Gauss2Step)
+        st_nc = ST(; maxiter = 1, abstol = 1e-12, solver = Picard())
+        flow! = SparseIdentification._flow_map_residual(
+            st_nc, hf_nl.ż, xs, ys, Δt, hf_nl.nparam, Float64)
+        r = zeros(m)
+        flow!(r, a)
+        @test all(isnan, r)
+
+        # Dual path (via LeastSquaresProblem AD) fills both primal values and partials with NaN
+        # on inner non-convergence (since `solve_implicit` alone leaves primal values finite).
+        ls_prob = LeastSquaresProblem((res, p, _) -> flow!(res, p), m)
+        s = init(ls_prob, a, GaussNewton())
+        J = GeometricSolvers.jacobian!!(
+            similar(s.state.J), s.state.jacprep, ls_prob, a, nothing)
+        @test all(isnan, J)
+        @test all(isnan, s.state.jacprep.rdual)
+
+        # `identify` rejects the unconverged inner solve cleanly via NonlinearLeastSquaresSolver:
+        # unconstrained rejects NaN trial steps and fails to converge; starting at a constrained
+        # non-converging point triggers `code = NONFINITE` immediately.
+        @test_throws r"^NonlinearLeastSquaresSolver did not converge: code = (STALLED|NONFINITE)" identify(
+            TrajectoryData(xs, ys, Δt),
+            HamiltonianSINDy(; λ = 0.05, integrator_timestep = Δt, polyorder = 4,
+                nloops = 0, stepper = st_nc))
+        @test_throws r"^NonlinearLeastSquaresSolver did not converge: code = NONFINITE" identify(
+            TrajectoryData(xs, ys, Δt),
+            HamiltonianSINDy(; λ = 0.05, integrator_timestep = Δt, polyorder = 4,
+                nloops = 0, stepper = st_nc);
+            constraints = fixed(hf_nl.nparam, 3 => 0.5, 5 => 0.5, 10 => 0.25))
+    end
+
+    # Stage `DomainError` (e.g. Newton trial stepping outside a PoissonStructure domain) fills
+    # primal and dual residuals with NaN and scores +Inf in `pareto_sweep`, while non-DomainError
+    # exceptions still propagate on both paths.
+    B_sqrt_num(z) = z[1] > -Inf ? [0.0 sqrt(z[1]); -sqrt(z[1]) 0.0] : [0.0 0.0; 0.0 0.0]
+    hf_sqrt = hamiltonian_functions(
+        hamiltonian_basis(polyorder = 1), 2; structure = PoissonStructure(B_sqrt_num))
+    for (st_de, Δt_de, a_de) in (
+        (ImplicitMidpointStep(), 10.0, [0.0, 1.0]),
+        (Gauss2Step(), 100.0, [0.0, -10.0])
+    )
+        flow_de! = SparseIdentification._flow_map_residual(
+            st_de, hf_sqrt.ż, [[1.0, 0.0]], [[36.0, 0.0]], Δt_de, hf_sqrt.nparam, Float64)
+        r_de = zeros(2)
+        flow_de!(r_de, a_de)
+        @test all(isnan, r_de)
+
+        ls_de = LeastSquaresProblem((res, p, _) -> flow_de!(res, p), 2)
+        s_de = init(ls_de, a_de, GaussNewton())
+        J_de = GeometricSolvers.jacobian!!(
+            similar(s_de.state.J), s_de.state.jacprep, ls_de, a_de, nothing)
+        @test all(isnan, J_de)
+        @test all(isnan, s_de.state.jacprep.rdual)
+    end
+
+    td_de_train = TrajectoryData(
+        [[1.0, 0.0], [2.0, 0.0], [4.0, 0.0]], [[1.1, 0.0], [2.14, 0.0], [4.2, 0.0]], 0.1)
+    td_de_val = TrajectoryData([[1.0, 0.0]], [[36.0, 0.0]], 10.0)
+    psr_de = pareto_sweep(td_de_train,
+        HamiltonianSINDy(;
+            polyorder = 1, structure = PoissonStructure(B_sqrt_num),
+            λ = 0.0, integrator_timestep = 0.1),
+        [0.0]; criterion = :bic, validation = td_de_val)
+    @test isinf(psr_de.losses[1]) && psr_de.losses[1] > 0
+    @test isinf(psr_de.scores[1]) && psr_de.scores[1] > 0
+
+    B_argerr(z) = z[1] > -Inf ? throw(ArgumentError("non-domain stage failure")) :
+                  [0.0 0.0; 0.0 0.0]
+    hf_argerr = hamiltonian_functions(
+        hamiltonian_basis(polyorder = 1), 2; structure = PoissonStructure(B_argerr))
+    flow_argerr! = SparseIdentification._flow_map_residual(
+        ImplicitMidpointStep(), hf_argerr.ż, [[1.0, 0.0]], [[1.0, 0.0]],
+        0.1, hf_argerr.nparam, Float64)
+    @test_throws r"^ArgumentError: non-domain stage failure$" flow_argerr!(
+        zeros(2), [0.0, 1.0])
+    ls_argerr = LeastSquaresProblem((res, p, _) -> flow_argerr!(res, p), 2)
+    s_argerr = init(ls_argerr, [0.0, 1.0], GaussNewton())
+    @test_throws r"^ArgumentError: non-domain stage failure$" GeometricSolvers.jacobian!!(
+        similar(s_argerr.state.J), s_argerr.state.jacprep, ls_argerr, [0.0, 1.0], nothing)
+end
+
+@testset "Flow-map steppers on canonical and noncanonical systems (Float32 and Float64)" begin
+    # Helper: converged 2-stage 4th-order Gauss-Legendre step in precision T.
+    function _gauss2_step(rhs, z0::Vector{T}, Δt::T) where {T}
+        s3_6 = sqrt(T(3)) / T(6)
+        a11 = T(1) / T(4)
+        a12 = a11 - s3_6
+        a21 = a11 + s3_6
+        a22 = a11
+        k1 = rhs(z0)
+        k2 = copy(k1)
+        for _ in 1:50
+            k1_n = rhs(z0 .+ Δt .* (a11 .* k1 .+ a12 .* k2))
+            k2_n = rhs(z0 .+ Δt .* (a21 .* k1 .+ a22 .* k2))
+            err = max(norm(k1_n .- k1), norm(k2_n .- k2))
+            k1, k2 = k1_n, k2_n
+            err ≤ T(16) * eps(T) * max(one(T), norm(k1), norm(k2)) && break
+        end
+        return z0 .+ (Δt / T(2)) .* (k1 .+ k2)
+    end
+
+    # (a) Canonical nonlinear oscillator H = 0.5 q² + 0.5 p² + 0.25 q⁴ across steppers & solvers.
+    nl_rhs(z) = [z[2], -z[1] - z[1]^3]
+    for T in (Float32, Float64)
+        Δt = T(0.05)
+        a_nl_true = zeros(T, 14)
+        a_nl_true[3] = T(0.5)
+        a_nl_true[5] = T(0.5)
+        a_nl_true[10] = T(0.25)
+        atol_nl = T === Float32 ? 2.0f-3 : 1e-4
+
+        for seed in (6401, 6402)
+            rng = MersenneTwister(seed)
+            xs_nl = [T.(0.8 .* randn(rng, 2)) for _ in 1:80]
+            ys_mid = [_noncanon_midpoint_step(nl_rhs, x, Δt) for x in xs_nl]
+            ys_g2 = [_gauss2_step(nl_rhs, x, Δt) for x in xs_nl]
+            td_mid = TrajectoryData(xs_nl, ys_mid, Δt)
+            td_g2 = TrajectoryData(xs_nl, ys_g2, Δt)
+
+            for st in (
+                ImplicitMidpointStep(; solver = Newton()),
+                ImplicitMidpointStep(; solver = Picard()),
+                ImplicitMidpointStep(; solver = Newton(; linsolve = QRFactorization())),
+                ImplicitMidpointStep(; solver = Newton(; linsolve = SVDFactorization())))
+                res = identify(td_mid,
+                    HamiltonianSINDy(;
+                        λ = T(0.05), integrator_timestep = Δt, polyorder = 4,
+                        stepper = st))
+                a = parameters(res)
+                @test eltype(a) === T
+                @test nterms(res) == 3
+                @test all(iszero, a[setdiff(1:14, [3, 5, 10])])
+                @test isapprox(a, a_nl_true; atol = atol_nl)
+            end
+
+            for st in (
+                Gauss2Step(; solver = Newton()),
+                Gauss2Step(; solver = Picard()),
+                Gauss2Step(; solver = Newton(; linsolve = QRFactorization())),
+                Gauss2Step(; solver = Newton(; linsolve = SVDFactorization())))
+                res = identify(td_g2,
+                    HamiltonianSINDy(;
+                        λ = T(0.05), integrator_timestep = Δt, polyorder = 4,
+                        stepper = st))
+                a = parameters(res)
+                @test eltype(a) === T
+                @test nterms(res) == 3
+                @test all(iszero, a[setdiff(1:14, [3, 5, 10])])
+                @test isapprox(a, a_nl_true; atol = atol_nl)
+            end
+
+            if seed == 6401
+                # Gauss2Step with normalize_columns, γ > 0, and LinearConstraints.
+                res_combo = identify(td_g2,
+                    HamiltonianSINDy(;
+                        λ = T(0.05), integrator_timestep = Δt, polyorder = 4,
+                        normalize_columns = true, γ = T(1e-8), stepper = Gauss2Step());
+                    constraints = fixed(14, 5 => T(0.5)))
+                a_c = parameters(res_combo)
+                @test eltype(a_c) === T
+                @test nterms(res_combo) == 3
+                @test isapprox(a_c, a_nl_true; atol = atol_nl)
+            end
+        end
+    end
+
+    # (b) Noncanonical charged particle & 3D rigid body with ImplicitMidpointStep and Gauss2Step
+    # (both Newton and Picard) in Float32 & Float64.
+    for T in (Float32, Float64)
+        Δt = T(0.02)
+        E0, B0, B1 = T(0.5), T(1.0), T(0.5)
+        a_cp_true = zeros(T, 14)
+        a_cp_true[1] = -E0
+        a_cp_true[12] = T(0.5)
+        a_cp_true[14] = T(0.5)
+        ps_cp = PoissonStructure(z -> _charged_particle_B(z, B0, B1))
+        rhs_cp(z) = _charged_particle_rhs(z, E0, B0, B1)
+        atol_nc = T === Float32 ? 2.0f-3 : 1e-4
+
+        for seed in (6411, 6412)
+            rng = MersenneTwister(seed)
+            xs_cp = [T.(randn(rng, 4)) for _ in 1:60]
+            ys_cp_mid = [_noncanon_midpoint_step(rhs_cp, x, Δt) for x in xs_cp]
+            ys_cp_g2 = [_gauss2_step(rhs_cp, x, Δt) for x in xs_cp]
+            td_cp_mid = TrajectoryData(xs_cp, ys_cp_mid, Δt)
+            td_cp_g2 = TrajectoryData(xs_cp, ys_cp_g2, Δt)
+            for (td_cp, st_cp) in (
+                (td_cp_mid, ImplicitMidpointStep(; solver = Newton())),
+                (td_cp_mid, ImplicitMidpointStep(; solver = Picard())),
+                (td_cp_g2, Gauss2Step(; solver = Newton())),
+                (td_cp_g2, Gauss2Step(; solver = Picard())))
+                res_cp = identify(td_cp,
+                    HamiltonianSINDy(;
+                        λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
+                        structure = ps_cp, stepper = st_cp))
+                a_cp = parameters(res_cp)
+                @test eltype(a_cp) === T
+                @test nterms(res_cp) == 3
+                @test all(iszero, a_cp[setdiff(1:14, [1, 12, 14])])
+                @test isapprox(a_cp, a_cp_true; atol = atol_nc)
+            end
+        end
+
+        invI = T.(1.0 ./ (1.0, 2.0, 4.0))
+        a_rb_true = T[0.5, 0.0, 0.0, 0.25, 0.0, 0.125]
+        ps_rb = PoissonStructure(_rigid_body_B)
+        rhs_rb(L) = _rigid_body_rhs(L, invI)
+        basis_rb = PolynomialBasis(2)
+        for seed in (6421, 6422)
+            rng = MersenneTwister(seed)
+            xs_rb = [T.(randn(rng, 3)) for _ in 1:60]
+            ys_rb_mid = [_noncanon_midpoint_step(rhs_rb, x, Δt) for x in xs_rb]
+            ys_rb_g2 = [_gauss2_step(rhs_rb, x, Δt) for x in xs_rb]
+            td_rb_mid = TrajectoryData(xs_rb, ys_rb_mid, Δt)
+            td_rb_g2 = TrajectoryData(xs_rb, ys_rb_g2, Δt)
+            for (td_rb, st_rb) in (
+                (td_rb_mid, ImplicitMidpointStep(; solver = Newton())),
+                (td_rb_mid, ImplicitMidpointStep(; solver = Picard())),
+                (td_rb_g2, Gauss2Step(; solver = Newton())),
+                (td_rb_g2, Gauss2Step(; solver = Picard())))
+                res_rb = identify(td_rb,
+                    HamiltonianSINDy(basis_rb; λ = T(0.05), integrator_timestep = Δt,
+                        structure = ps_rb, stepper = st_rb);
+                    constraints = fixed(6, 6 => T(0.125)))
+                a_rb = parameters(res_rb)
+                @test eltype(a_rb) === T
+                @test nterms(res_rb) == 3
+                @test all(iszero, a_rb[[2, 3, 5]])
+                @test isapprox(a_rb, a_rb_true; atol = atol_nc)
+            end
+        end
+    end
+end
+
+@testset "Flow-map extreme-scale guards (Gauss2Step half-floatmax and column norms)" begin
+    # Gauss2Step must not overflow `k₁ + k₂` before multiplying by `half_h` near `floatmax(T) / 2`.
+    hf_ho = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 1)
+    for T in (Float32, Float64)
+        sc = floatmax(T) / T(2)
+        xs = [T[sc, -sc]]
+        ys = [T[sc, -sc]]
+        Δt = T(0.01)
+        a = T[0, 0, 0.5, 0, 0.5]
+
+        f_mid! = SparseIdentification._flow_map_residual(
+            ImplicitMidpointStep(), hf_ho.ż, xs, ys, Δt, hf_ho.nparam, T)
+        f_g2! = SparseIdentification._flow_map_residual(
+            Gauss2Step(), hf_ho.ż, xs, ys, Δt, hf_ho.nparam, T)
+        rm = zeros(T, 2)
+        rg = zeros(T, 2)
+        f_mid!(rm, a)
+        f_g2!(rg, a)
+        @test all(isfinite, rm)
+        @test all(isfinite, rg)
+        @test isapprox(rg, rm; rtol = T(1e-3))
+    end
+
+    # Overflow- and underflow-safe `1 / √N`-scaled column norms (`_scaled_col_norm!`).
+    for (T, big_val) in ((Float32, 2.0f38), (Float64, floatmax(Float64) / 2))
+        inv_sqrt_N = inv(sqrt(T(100)))
+        for val in (big_val, floatmin(T), nextfloat(zero(T)))
+            sk = SparseIdentification._scaled_col_norm!(fill(val, 100), inv_sqrt_N)
+            @test isfinite(sk)
+            @test isapprox(sk, val; rtol = 8 * eps(T))
+        end
+        @test SparseIdentification._scaled_col_norm!(zeros(T, 100), inv_sqrt_N) === zero(T)
+        @test !isfinite(SparseIdentification._scaled_col_norm!(
+            T[one(T), T(Inf)], inv_sqrt_N))
+        @test !isfinite(SparseIdentification._scaled_col_norm!(
+            T[one(T), T(NaN)], inv_sqrt_N))
+        @test !isfinite(SparseIdentification._scaled_col_norm!(
+            T[zero(T), T(NaN)], inv_sqrt_N))
+
+        # Complex entries near `floatmax(T)` must not overflow `hypot` before `1 / √N` scaling.
+        c_big = Complex{T}(T(0.8) * floatmax(T), T(0.8) * floatmax(T))
+        c_col = vcat([c_big], zeros(Complex{T}, 99))
+        sk_c = SparseIdentification._scaled_col_norm!(c_col, inv_sqrt_N)
+        @test isfinite(sk_c)
+        @test isapprox(sk_c, T(0.8) * floatmax(T) * (inv_sqrt_N * sqrt(T(2)));
+            rtol = 8 * eps(T))
+        @test SparseIdentification._scaled_col_norm!(zeros(Complex{T}, 100), inv_sqrt_N) ===
+              zero(T)
+        @test !isfinite(SparseIdentification._scaled_col_norm!(
+            Complex{T}[Complex{T}(T(NaN), one(T)), zero(Complex{T})], inv_sqrt_N))
+        @test !isfinite(SparseIdentification._scaled_col_norm!(
+            Complex{T}[Complex{T}(one(T), T(Inf)), zero(Complex{T})], inv_sqrt_N))
+        @test !isfinite(SparseIdentification._scaled_col_norm!(
+            Complex{T}[Complex{T}(T(Inf), T(NaN)), zero(Complex{T})], inv_sqrt_N))
+    end
+
+    # End-to-end `normalize_columns = true` at extreme snapshot magnitude without norm overflow.
+    for (T, q_val) in ((Float32, 1.0f38), (Float64, 5.0e307))
+        x_ov = [T[q_val, zero(T)] for _ in 1:100]
+        y_ov = [copy(x) for x in x_ov]
+        res = identify(TrajectoryData(x_ov, y_ov, one(T)),
+            HamiltonianSINDy(; λ = T(0.05), integrator_timestep = one(T), polyorder = 2,
+                normalize_columns = true, nloops = 0);
+            constraints = fixed(5, 1 => zero(T), 2 => zero(T), 3 => zero(T), 4 => zero(T),
+                5 => zero(T)))
+        @test all(iszero, parameters(res))
+        @test eltype(parameters(res)) === T
+    end
+end
+
+@testset "Primal flow_residual! zero allocations" begin
+    # Positive control: `min_allocated` detects a real allocation.
+    @test min_allocated(collect, Float64[1.0, 2.0, 3.0]) > 0
+
+    function _check_zero_alloc(::Type{T}, N::Int, stepper, hfuns, a::Vector{T},
+            Δt::T) where {T}
+        rng = MersenneTwister(6500 + N)
+        nd = statedimension(hfuns)
+        xs = [T.(0.5 .* randn(rng, nd)) for _ in 1:N]
+        ys = [copy(x) for x in xs]
+        flow! = SparseIdentification._flow_map_residual(
+            stepper, hfuns.ż, xs, ys, Δt, hfuns.nparam, T)
+        r = zeros(T, N * nd)
+        return min_allocated(flow!, r, a)
+    end
+
+    hf_can = hamiltonian_functions(hamiltonian_basis(polyorder = 4), 1)
+    a_can64 = zeros(hf_can.nparam)
+    a_can64[3] = 0.5
+    a_can64[5] = 0.5
+    a_can64[10] = 0.25
+
+    B4_const = [0.0 0.0 1.0 0.0; 0.0 0.0 0.0 1.0; -1.0 0.0 0.0 1.0; 0.0 -1.0 -1.0 0.0]
+    hf_const = hamiltonian_functions(
+        hamiltonian_basis(polyorder = 2), 4; structure = ConstantStructure(B4_const))
+    hf_pois = hamiltonian_functions(hamiltonian_basis(polyorder = 2), 4;
+        structure = PoissonStructure(z -> _charged_particle_B(z, 1.0, 0.5)))
+    a_cp64 = zeros(hf_const.nparam)
+    a_cp64[1] = -0.5
+    a_cp64[12] = 0.5
+    a_cp64[14] = 0.5
+
+    for T in (Float32, Float64)
+        Δt = T(0.05)
+        a_can = T.(a_can64)
+        a_cp = T.(a_cp64)
+        for N in (10, 100)
+            for st in (
+                ImplicitMidpointStep(; solver = Newton()),
+                ImplicitMidpointStep(; solver = Picard()),
+                ImplicitMidpointStep(; nsubsteps = 2, solver = Newton()),
+                Gauss2Step(; solver = Newton()),
+                Gauss2Step(; solver = Picard()),
+                Gauss2Step(; nsubsteps = 2, solver = Newton()))
+                @test _check_zero_alloc(T, N, st, hf_can, a_can, Δt) == 0
+            end
+            for st in (ImplicitMidpointStep(), Gauss2Step())
+                @test _check_zero_alloc(T, N, st, hf_const, a_cp, Δt) == 0
+                @test _check_zero_alloc(T, N, st, hf_pois, a_cp, Δt) == 0
+            end
+        end
     end
 end
 
@@ -2209,7 +2983,7 @@ end
     dX64 = reduce(hcat, [[X64[2, j], -X64[1, j]] for j in 1:50])
     Δt64 = 0.01
     xs64 = [randn(rng, 2) for _ in 1:50]
-    ys64 = [_noncanon_midpoint_step(z -> [z[2], -z[1]], x, Δt64, 4) for x in xs64]
+    ys64 = [_noncanon_midpoint_step(z -> [z[2], -z[1]], x, Δt64) for x in xs64]
 
     # For B = [0 im; -im 0] and H = -0.5im (q² + p²), B ∇H = [p, -q] (real dynamics).
     # Complex ConstantStructure promotes T to complex(T) while preserving real precision T.

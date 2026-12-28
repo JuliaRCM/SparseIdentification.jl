@@ -855,6 +855,45 @@ end
             @test psr_wh.nterms[psr_wh.best_index] == 3
         end
 
+        # Noncanonical WeakData + HamiltonianSINDy with ConstantStructure and odd-dimensional
+        # 3D rigid body PoissonStructure under :aicc and :bic.
+        B_nc64 = [0.0 1.5; -1.5 0.0]
+        Z_nc64 = rk4_integrate(z -> 1.5 .* anharmonic_ham_rhs(z), [0.9, 0.35], t_w64) .+
+                 0.01 .* randn(rng_d, 2, 150)
+        wprob_nc = WeakData(T.(t_w64), T.(Z_nc64))
+        method_h_cs = HamiltonianSINDy(
+            polyorder = 4, λ = T(0.05), structure = ConstantStructure(T.(B_nc64)))
+        for crit in (:aicc, :bic)
+            psr_cs = pareto_sweep(wprob_nc, method_h_cs, T[0.0, 0.15, 10.0];
+                criterion = crit, test_basis = wtb_h)
+            @test all(r -> eltype(parameters(r)) === T, psr_cs.results)
+            @test all(isfinite, psr_cs.scores)
+            @test psr_cs.best_index == 2
+            @test psr_cs.nterms[psr_cs.best_index] == 3
+            @test isapprox(parameters(psr_cs)[[3, 5, 10]], T[0.85, 0.6, 0.3];
+                atol = T(0.05))
+        end
+
+        # Odd-dimensional 3D free rigid body on so(3)*: L̇ = B(L) ∇H(L) with
+        # H = 0.5 L₁² + 0.25 L₂² + 0.125 L₃² (Casimir gauge fixed at L₃² = 0.125).
+        rb_B(L) = [zero(L[1]) -L[3] L[2]; L[3] zero(L[1]) -L[1]; -L[2] L[1] zero(L[1])]
+        rb_rhs(L) = rb_B(L) * [L[1], 0.5 * L[2], 0.25 * L[3]]
+        Z_rb64 = rk4_integrate(rb_rhs, [0.9, 0.6, 0.7], t_w64) .+
+                 0.01 .* randn(rng_d, 3, 150)
+        wprob_rb = WeakData(T.(t_w64), T.(Z_rb64))
+        method_h_ps = HamiltonianSINDy(
+            PolynomialBasis(2); λ = T(0.05), structure = PoissonStructure(rb_B))
+        for crit in (:aicc, :bic)
+            psr_ps = pareto_sweep(wprob_rb, method_h_ps, T[0.0, 0.05, 10.0];
+                criterion = crit, test_basis = wtb_h, constraints = fixed(6, 6 => T(0.125)))
+            @test all(r -> eltype(parameters(r)) === T, psr_ps.results)
+            @test all(isfinite, psr_ps.scores)
+            @test psr_ps.best_index == 2
+            @test psr_ps.nterms[psr_ps.best_index] == 3
+            @test isapprox(parameters(psr_ps), T[0.5, 0.0, 0.0, 0.25, 0.0, 0.125];
+                atol = T(0.05))
+        end
+
         dt = T(0.02)
         t_tr64 = collect(0.0:0.02:1.6)
         Z_tr64 = rk4_integrate(z -> [1.4 * z[2], -1.4 * z[1]], [1.0, 0.2], t_tr64; nsub = 8)
@@ -867,6 +906,9 @@ end
             @test all(r -> eltype(parameters(r)) === T, psr_tr.results)
             @test psr_tr.best_index == 2
             @test psr_tr.nterms[psr_tr.best_index] == 2
+            @test psr_tr.nterms[3] == 0
+            expected_zero_mse = sum(abs2, Z_tr1 .- Z_tr0) / T(length(Z_tr0))
+            @test isapprox(psr_tr.losses[3], expected_zero_mse; rtol = T(1e-5))
         end
     end
 
@@ -984,25 +1026,28 @@ end
         @test parameters(psr_n0.results[i]) != parameters(default_n10)
     end
 
-    # Also verify HamiltonianSINDy preserves normalize_columns, γ, nloops, picard_iterations.
+    # Also verify HamiltonianSINDy preserves normalize_columns, γ, nloops, stepper, structure.
     Z_ms = vcat(1e-2 .* randn(rng_ms, 1, 80), 1e2 .* randn(rng_ms, 1, 80))
     dZ_ms = vcat(1.2 .* Z_ms[2:2, :], -1.7 .* Z_ms[1:1, :])
     prob_hms = SINDyData(Z_ms, dZ_ms)
+    g2_sub2 = Gauss2Step(; nsubsteps = 2)
+    B_alt = ConstantStructure([0.0 1.0; -1.0 0.0])
     method_hnorm = HamiltonianSINDy(polyorder = 2, λ = 0.05,
-        nloops = 6, picard_iterations = 3, normalize_columns = true, γ = 0.5)
+        nloops = 6, stepper = g2_sub2, structure = B_alt, normalize_columns = true, γ = 0.5)
     psr_hnorm = pareto_sweep(prob_hms, method_hnorm, [0.0, 0.2]; criterion = :bic)
     for (i, λ) in enumerate([0.0, 0.2])
         m_i = psr_hnorm.results[i].method
         @test m_i.normalize_columns === true
         @test m_i.γ == 0.5
         @test m_i.nloops == 6
-        @test m_i.picard_iterations == 3
+        @test m_i.stepper == g2_sub2
+        @test m_i.structure === B_alt
         expected_h = identify(prob_hms,
-            HamiltonianSINDy(polyorder = 2, λ = λ, nloops = 6, picard_iterations = 3,
-                normalize_columns = true, γ = 0.5))
+            HamiltonianSINDy(polyorder = 2, λ = λ, nloops = 6, stepper = g2_sub2,
+                structure = B_alt, normalize_columns = true, γ = 0.5))
         plain_h = identify(prob_hms,
-            HamiltonianSINDy(polyorder = 2, λ = λ, nloops = 6, picard_iterations = 3,
-                normalize_columns = false, γ = 0.0))
+            HamiltonianSINDy(polyorder = 2, λ = λ, nloops = 6, stepper = g2_sub2,
+                structure = B_alt, normalize_columns = false, γ = 0.0))
         @test parameters(psr_hnorm.results[i]) == parameters(expected_h)
         @test parameters(psr_hnorm.results[i]) != parameters(plain_h)
     end
@@ -1183,7 +1228,7 @@ end
         @test psr_rs.scores[2] < T(1e-3)
         @test psr_rs.scores[2] < psr_rs.scores[3]
 
-        # Small-scale scattered TrajectoryData must stay non-contiguous (zero atol, relative rtol).
+        # Small-scale scattered TrajectoryData must stay non-contiguous.
         small_scales = T === Float32 ? (1.0f-4, 1.0f-8) : (1.0e-8, 1.0e-9)
         A_lin = T[-0.5 1.7; -1.7 -0.5]
         X_lin_tr = T.(randn(MersenneTwister(711), 2, 60))
@@ -1218,8 +1263,7 @@ end
             criterion = :rollout, validation = TrajectoryData(X_orth, Y_orth, T(0.05)))
         @test psr_orth.losses[1] / s_orth^2 < T(1e-6)
 
-        # Mixed-scale scattered pairs (large outlier + unit state) must remain non-contiguous
-        # (per-pair relative comparison with atol = zero(R) avoids large-norm spillover).
+        # Mixed-scale scattered pairs (large outlier + unit state) must remain non-contiguous.
         big_out = T === Float32 ? 1.0f4 : 1.0e9
         dt_ms2 = T(0.05)
         X_ms2 = T[big_out one(T); zero(T) zero(T)]
@@ -1375,6 +1419,45 @@ end
     @test ok_bigk
     @test isapprox(u_bigk[1], 1.0f26; rtol = 8 * eps(Float32))
 
+    # DomainError in any RK4 stage returns false (scoring +Inf in :rollout) instead of aborting,
+    # while non-DomainError exceptions still propagate.
+    ws_de = SparseIdentification._rk4_workspace(Float64, 1)
+    @test !SparseIdentification._rk4_step!(
+        [1.0e308], (du, u) -> (du[1] = sin(2.0 * u[1]); du), 1.0, Inf, ws_de...)
+    for fail_stage in 1:4
+        stage_calls = Ref(0)
+        vf_stage = (du, u) -> begin
+            stage_calls[] += 1
+            stage_calls[] == fail_stage && throw(DomainError(u[1], "stage $fail_stage"))
+            du[1] = 0.0
+            return du
+        end
+        @test !SparseIdentification._rk4_step!([0.5], vf_stage, 0.1, 1.0e6, ws_de...)
+        @test stage_calls[] == fail_stage
+    end
+    @test_throws r"^ArgumentError: non-domain failure$" SparseIdentification._rk4_step!(
+        [0.5], (_, _) -> throw(ArgumentError("non-domain failure")), 0.1, 1.0e6, ws_de...)
+
+    # Trigonometric basis and DomainError-raising PoissonStructure at u = 1e308 score +Inf.
+    x_tr308 = reshape(collect(range(-1.0, 1.0; length = 20)), 1, :)
+    prob_tr308 = SINDyData(x_tr308, -x_tr308)
+    val_tr308 = WeakData([0.0, 1.0], [1.0e308 1.0e308])
+    psr_tr308 = pareto_sweep(
+        prob_tr308, SINDy(CompoundBasis(polyorder = 1, trigonometric = 2); λ = 0.0), [0.0];
+        criterion = :rollout, validation = val_tr308)
+    @test isinf(psr_tr308.scores[1]) && psr_tr308.scores[1] > 0
+
+    B_trig308(z) = [0.0 (z[1] > -Inf ? sin(2.0 * z[1]) : 0.0);
+                    -(z[1] > -Inf ? sin(2.0 * z[1]) : 0.0) 0.0]
+    t_p308 = collect(range(0.0, 2.0; length = 30))
+    Z_p308 = [cos.(t_p308)'; -sin.(t_p308)']
+    dZ_p308 = [-sin.(t_p308)'; -cos.(t_p308)']
+    val_p308 = WeakData([0.0, 1.0], [1.0e308 1.0e308; 0.0 0.0])
+    psr_p308 = pareto_sweep(SINDyData(Z_p308, dZ_p308),
+        HamiltonianSINDy(polyorder = 2, structure = PoissonStructure(B_trig308), λ = 0.0),
+        [0.0]; criterion = :rollout, validation = val_p308)
+    @test isinf(psr_p308.scores[1]) && psr_p308.scores[1] > 0
+
     # Narrow integer WeakData timestamps (e.g. Int8[-100, 100]) must widen before
     # subtraction so valid increasing grids do not wrap negative.
     prob_zero1d = SINDyData(reshape([1.0, 2.0, 3.0, 4.0], 1, :), zeros(1, 4))
@@ -1397,18 +1480,21 @@ end
     @test isfinite(psr_large_weak.losses[1])
     @test isapprox(psr_large_weak.losses[1], 4.0e306; rtol = 8 * eps(Float64))
 
-    # Tight roundoff-scale contiguity check: 100 independent Float32 pairs with small step
-    # Δt = 1f-5 (endpoint gap ~2e-5 < sqrt(eps(Float32))) must stay non-contiguous so the
-    # true decaying model beats the empty model.
+    # Exact snapshot-equality contiguity check: 100 independent Float32 pairs with small steps
+    # Δt = 1f-5 and Δt = 1f-7 must stay non-contiguous so the true decaying model beats the
+    # empty model.
     X_dec32 = Float32[1.0f0 -0.5f0 -0.3f0 0.7f0]
     prob_dec32 = SINDyData(X_dec32, -2.0f0 .* X_dec32)
-    dt_small32 = 1.0f-5
-    val_indep32 = TrajectoryData(
-        ones(Float32, 1, 100), fill(exp(-2.0f0 * dt_small32), 1, 100), dt_small32)
-    psr_indep32 = pareto_sweep(prob_dec32, SINDy(PolynomialBasis(1); λ = 0.05f0),
-        Float32[0.05, 10.0]; criterion = :rollout, validation = val_indep32)
-    @test psr_indep32.best_index == 1
-    @test psr_indep32.scores[1] < psr_indep32.scores[2]
+    for (dt_small32, y_small32) in (
+        (1.0f-5, exp(-2.0f0 * 1.0f-5)),
+        (1.0f-7, 0.9999998f0))
+        val_indep32 = TrajectoryData(
+            ones(Float32, 1, 100), fill(y_small32, 1, 100), dt_small32)
+        psr_indep32 = pareto_sweep(prob_dec32, SINDy(PolynomialBasis(1); λ = 0.05f0),
+            Float32[0.05, 10.0]; criterion = :rollout, validation = val_indep32)
+        @test psr_indep32.best_index == 1
+        @test psr_indep32.scores[1] < psr_indep32.scores[2]
+    end
 end
 
 # ── 8. Hostile inputs and scale invariance ───────────────────────────────────────────────────
@@ -1492,6 +1578,14 @@ end
     @test er_prev1_f.fraction === prevfloat(1.0)
     @test er_prev1_f.fraction < 1
     @test all(iszero, er_prev1_f.std_coefficients)
+
+    # Float16 fraction with N > floatmax(Float16) (65504) must not overflow N to Inf16.
+    x_large_f16 = reshape(collect(Float64, 1:70_000), 1, :)
+    er_f16_large = ensemble_identify(
+        SINDyData(x_large_f16, 2.0 .* x_large_f16), SINDy(PolynomialBasis(1); λ = 0.05);
+        nmodels = 1, fraction = Float16(0.5), rng = MersenneTwister(816))
+    @test er_f16_large.fraction === Float16(0.5)
+    @test isapprox(parameters(er_f16_large)[1, 1], 2.0; rtol = 1e-10)
 
     # Non-dyadic Float64 inclusion_threshold (0.7) on Float32 data must retain terms whose
     # empirical inclusion probability equals 7/10 = 0.7f0 (no Float32→Float64 rounding drop).

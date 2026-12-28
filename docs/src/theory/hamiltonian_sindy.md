@@ -106,32 +106,29 @@ Given consecutive states ``z_j`` and ``z_{j+1} = \Phi_{\Delta t}(z_j)`` separate
 interval, minimise
 
 ```math
-\mathcal{L}(a) = \sum_j \big\lVert \Phi^a_{\Delta t}(z_j) - z_{j+1} \big\rVert^2 ,
+\mathcal{L}(a) = \frac{1}{N} \sum_{j=1}^{N} \big\lVert \Phi^a_{\Delta t}(z_j) - z_{j+1} \big\rVert^2 ,
 ```
 
-where ``\Phi^a_{\Delta t}`` is one step of a numerical integrator applied to the candidate field
-``J\nabla H(\cdot\,; a)``. The implementation uses the **implicit midpoint rule**, solved by a
-fixed number of Picard iterations, with an explicit Euler step as the initial guess:
+where ``\Phi^a_{\Delta t}`` is one step of a converged symplectic Runge–Kutta integrator applied to
+the candidate field ``B(\cdot)\nabla H(\cdot\,; a)``. The `stepper` keyword of
+[`HamiltonianSINDy`](@ref) selects the integrator — [`ImplicitMidpointStep`](@ref) (1-stage,
+order 2; default) or [`Gauss2Step`](@ref) (2-stage Gauss–Legendre, order 4). Each substep of
+width ``h = \Delta t / \text{nsubsteps}`` solves the implicit stage equations to tolerance
+`abstol` (default ``10^{-12}``, floored at ``16\varepsilon`` in the working precision) with
+`GeometricSolvers.NonlinearProblem` (`Newton()` by default, or `Picard()`), and propagates exact
+parameter sensitivities via implicit differentiation.
 
-```math
-\tilde z^{(0)} = z_j + \Delta t\, f_a(z_j), \qquad
-\tilde z^{(i+1)} = z_j + \Delta t\, f_a\!\left(\tfrac{z_j + \tilde z^{(i)}}{2}\right) .
-```
-
-Implicit midpoint is itself symplectic, so the fitted model is compared against data through a
+Both steppers are symplectic, so the fitted model is compared against data through a
 structure-preserving integrator rather than a generic one.
 
 This formulation is **nonlinear in ``a``** — the coefficients enter through the integrator — so it
-genuinely needs an optimiser. The package uses BFGS from
-[GeometricOptimizers.jl](https://github.com/JuliaGNI/GeometricOptimizers.jl), with coefficients
-initialised to zero.
+genuinely needs a nonlinear least-squares solver, with coefficients initialised to zero.
 
-!!! warning "The Picard iteration count is fixed, not converged"
-    The number of Picard iterations is a parameter (`picard_iterations`, default 4), not a
-    convergence tolerance. The step computed is therefore *an approximation to* the implicit
-    midpoint step, to no stated accuracy. The thesis notes this as a limitation and attributes part
-    of the residual accuracy gap to it. Treat the flow-map formulation as accurate to about two
-    decimal places in the coefficients, against roughly five for the vector-field formulation.
+!!! note "Configuring the flow-map stepper"
+    Accuracy in flow-map matching is controlled by the `stepper` argument
+    ([`ImplicitMidpointStep`](@ref) or [`Gauss2Step`](@ref)), its `nsubsteps`, `abstol`,
+    `maxiter`, and inner `solver` (`Newton` or `Picard`). For larger time steps ``\Delta t``,
+    use `Gauss2Step()` or increase `nsubsteps` to reduce the integrator's truncation error.
 
 ## Which formulation to use
 
@@ -147,7 +144,7 @@ an error.
 | **problem type** | linear least squares | nonlinear optimisation |
 | **cost** | one `\` per threshold pass | BFGS over the whole trajectory set |
 | **determinism** | exact and reproducible | depends on optimiser convergence |
-| **accuracy** | limited by derivative noise | limited by the integrator and Picard count |
+| **accuracy** | limited by derivative noise | limited by the symplectic stepper order and step size |
 
 ```@docs; canonical=false
 SparseIdentification.HamiltonianSINDy

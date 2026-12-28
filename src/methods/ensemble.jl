@@ -339,7 +339,7 @@ function ensemble_identify(problem::IdentificationProblem, method::Sparsificatio
     threshold_ft = float(typeof(inclusion_threshold))(inclusion_threshold)
 
     N = nsamples(problem)
-    k = clamp(round(Int, fraction_ft * N), 1, N)
+    k = clamp(round(Int, fraction_ft * float(N)), 1, N)
     if problem isa WeakData && k < 4
         throw(ArgumentError(
             "WeakData ensemble subsampling requires at least 4 samples, got $k " *
@@ -416,9 +416,10 @@ function _with_lambda(method::HamiltonianSINDy, λ)
         λ = λ,
         integrator_timestep = method.integrator_timestep,
         nloops = method.nloops,
-        picard_iterations = method.picard_iterations,
         normalize_columns = method.normalize_columns,
-        γ = method.γ)
+        γ = method.γ,
+        structure = method.structure,
+        stepper = method.stepper)
 end
 
 function _with_lambda(method::SparsificationMethod, _)
@@ -455,7 +456,7 @@ function _eval_weak_hamiltonian_system(
     all(isfinite, Θ_H) || throw(ArgumentError(
         "symplectic-gradient design matrix Θ_H contains non-finite values"))
 
-    nd = 2 * hfuns.d
+    nd = statedimension(hfuns)
     M = length(starts)
     nparam = hfuns.nparam
     G_H = Matrix{T}(undef, M * nd, nparam)
@@ -560,37 +561,20 @@ function _prepare_residual_eval(
     (all(isfinite, X_mat) && all(isfinite, Y_mat)) ||
         throw(ArgumentError("evaluation TrajectoryData contains non-finite values"))
     nd, N = size(X_mat)
+    xs_T = [Vector{T}(view(X_mat, :, j)) for j in 1:N]
+    ys_T = [Vector{T}(view(Y_mat, :, j)) for j in 1:N]
     Δt = T(timestep(eval_problem))
-    half_Δt = Δt / T(2)
-    fθ = first_res.hamiltonian.ż
-    npicard = first_res.method.picard_iterations
     n_obs = nd * N
     diffs = Y_mat .- X_mat
     target_rms = _rms_norm(diffs, R)
+    sqrt_N = sqrt(R(N))
+    flow_residual! = _flow_map_residual(first_res.method.stepper,
+        first_res.hamiltonian.ż, xs_T, ys_T, Δt, first_res.hamiltonian.nparam, T)
+    r = Vector{T}(undef, n_obs)
     return function (res::HamiltonianSINDyResult)
         a = convert(Vector{T}, parameters(res))
-        r = Vector{T}(undef, n_obs)
-        x̄ = Vector{T}(undef, nd)
-        f = Vector{T}(undef, nd)
-        x₀ = Vector{T}(undef, nd)
-        offset = 0
-        @inbounds for j in 1:N
-            for k in 1:nd
-                x₀[k] = X_mat[k, j]
-            end
-            fθ(f, x₀, a)
-            for _ in 1:npicard
-                for k in 1:nd
-                    x̄[k] = x₀[k] + half_Δt * f[k]
-                end
-                fθ(f, x̄, a)
-            end
-            for k in 1:nd
-                r[offset + k] = Δt * f[k] - (Y_mat[k, j] - x₀[k])
-            end
-            offset += nd
-        end
-        return (_rms_norm(r, R), n_obs, target_rms)
+        flow_residual!(r, a)
+        return (_rms_norm(r, R) * sqrt_N, n_obs, target_rms)
     end
 end
 
@@ -602,28 +586,34 @@ end
 
 # ── RK4 trajectory rollout evaluator (for criterion = :rollout) ──────────────────────────────
 
+function _eval_rollout_vf!(vf::F, k::Vector{T}, u::Vector{T}) where {F, T}
+    try
+        vf(k, u)
+    catch err
+        err isa DomainError || rethrow()
+        return false
+    end
+    return all(isfinite, k)
+end
+
 function _rk4_step!(u::Vector{T}, vf, h::R, div_bound::R,
         k1::Vector{T}, k2::Vector{T}, k3::Vector{T}, k4::Vector{T},
         tmp::Vector{T}) where {T, R <: AbstractFloat}
     (all(isfinite, u) && LinearAlgebra.norm(u) ≤ div_bound) || return false
-    vf(k1, u)
-    all(isfinite, k1) || return false
+    _eval_rollout_vf!(vf, k1, u) || return false
 
     half_h = h / R(2)
     @. tmp = u + half_h * k1
     (all(isfinite, tmp) && LinearAlgebra.norm(tmp) ≤ div_bound) || return false
-    vf(k2, tmp)
-    all(isfinite, k2) || return false
+    _eval_rollout_vf!(vf, k2, tmp) || return false
 
     @. tmp = u + half_h * k2
     (all(isfinite, tmp) && LinearAlgebra.norm(tmp) ≤ div_bound) || return false
-    vf(k3, tmp)
-    all(isfinite, k3) || return false
+    _eval_rollout_vf!(vf, k3, tmp) || return false
 
     @. tmp = u + h * k3
     (all(isfinite, tmp) && LinearAlgebra.norm(tmp) ≤ div_bound) || return false
-    vf(k4, tmp)
-    all(isfinite, k4) || return false
+    _eval_rollout_vf!(vf, k4, tmp) || return false
 
     sixth_h = h / R(6)
     @. tmp = k1 + R(2) * k2 + R(2) * k3 + k4
@@ -719,8 +709,7 @@ function _rollout_mse(validation::TrajectoryData, res, ::Type{T}) where {T}
     div_bound = R(1e6) * max(one(R), max_val_norm)
 
     is_contiguous = N ≥ 2 && all(1:(N - 1)) do j
-        isapprox(view(X, :, j + 1), view(Y, :, j);
-            rtol = R(8) * eps(R), atol = zero(R))
+        view(X, :, j + 1) == view(Y, :, j)
     end
 
     vf = _result_vector_field(res)
