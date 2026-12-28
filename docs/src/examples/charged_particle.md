@@ -301,11 +301,16 @@ q1_ncid = [sol_ncid.q[n][1] for n in idx]; q2_ncid = [sol_ncid.q[n][2] for n in 
 q1_unif = [sol_unif.q[n][1] for n in idx]; q2_unif = [sol_unif.q[n][2] for n in idx]
 
 # Figure 2: Gyrating + drifting (q₁, q₂) orbit with zoomed Larmor-loop inset
+q2_min, q2_max = extrema(Iterators.flatten((q2_unif, q2_ref, q2_cid, q2_ncid)))
+q2_pad = 0.05 * (q2_max - q2_min)
+q1_min, q1_max = extrema(Iterators.flatten((q1_unif, q1_ref, q1_cid, q1_ncid)))
+q1_span = q1_max - q1_min
+
 fig_orb = Figure(size = (900, 480))
 ax_orb = Axis(fig_orb[1, 1];
     xlabel = L"Position $q_2$ (drift direction)",
     ylabel = L"Position $q_1$ (field gradient direction)",
-    limits = ((-9.2, 0.4), (-1.85, 0.85)),
+    limits = ((q2_min - q2_pad, q2_max + q2_pad), (q1_min - 1.4 * q1_span, q1_max + 0.18 * q1_span)),
     title = "Planar Charged-Particle Orbit (B₀ = 1.2, B₁ = 0.35, E₀ = 0.20)")
 
 lines!(ax_orb, q2_unif, q1_unif;

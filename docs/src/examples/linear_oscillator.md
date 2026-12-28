@@ -227,9 +227,12 @@ Two properties of sequentially thresholded regression stand out in the figures:
    ensemble inclusion chart confirms this separation quantitatively: the linear terms ``x_1`` and
    ``x_2`` achieve inclusion probability ``1.0``, whereas every constant, quadratic, and cubic
    candidate lies well below the ``0.6`` inclusion threshold.
-2. **State-space coverage governs library conditioning.** A single trajectory of a stable spiral
-   spends most of its integration window near the origin, where high-degree monomials are nearly
-   zero and strongly collinear. Sampling states uniformly over a domain that spans the operating
-   region avoids that ill-conditioning and keeps a fifth-order polynomial library well conditioned
-   even under ``10\,\%`` derivative noise; see [Basis Libraries and Layers](@ref) and
+2. **State-space coverage reduces low-order collinearity, while polynomial scaling remains wide.**
+   A single trajectory of a stable spiral spends most of its integration window near the origin,
+   where higher-degree monomials are nearly zero and low-order modes are weakly separated.
+   Sampling states uniformly over a domain that spans the operating region reduces collinearity
+   among low-order modes and enables accurate recovery of the linear dynamics even under
+   ``10\,\%`` derivative noise, although scale disparity across unnormalized polynomial degrees
+   remains large (which `normalize_columns = true` addresses when needed); see
+   [Basis Libraries and Layers](@ref) and
    [Regularisation, Threshold Selection, and Ensembles](@ref).

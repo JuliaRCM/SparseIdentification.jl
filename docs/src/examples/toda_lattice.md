@@ -62,8 +62,9 @@ Gaussian states ``z \sim \mathcal{N}(0, I_4)``:
 2. **Clean recovery:** [`HamiltonianSINDy`](@ref) on exact derivatives at ``\lambda = 0.05``.
 3. **Noisy comparison (``\eta = 0.25``, ``\lambda = 0.04``):** unconstrained
    [`HamiltonianSINDy`](@ref), translation-invariant [`HamiltonianSINDy`](@ref) imposing
-   ``a_{q_1} + a_{q_2} = 0`` via [`LinearConstraints`](@ref), and unconstrained classical
-   [`SINDy`](@ref) on the identical noisy dataset.
+   ``\partial_{q_1} H + \partial_{q_2} H \equiv 0`` across all position-dependent basis terms
+   via [`LinearConstraints`](@ref), and unconstrained classical [`SINDy`](@ref) on the identical
+   noisy dataset.
 
 ## Quantitative Results
 
@@ -126,12 +127,24 @@ dZ_noisy = dZ .+ 0.25 .* randn(MersenneTwister(716), size(dZ))
 res_h_clean = identify(SINDyData(Z, dZ), HamiltonianSINDy(hbasis; λ = 0.05))
 res_h_noisy = identify(SINDyData(Z, dZ_noisy), HamiltonianSINDy(hbasis; λ = 0.04))
 
-# Translation invariance constraint: a(q₁) + a(q₂) = 0 -> exact momentum conservation
-C_trans = zeros(1, nterms(hbasis, 4))
-C_trans[1, findfirst(isequal(z_sym[1]), φ_h)] = 1.0
-C_trans[1, findfirst(isequal(z_sym[2]), φ_h)] = 1.0
+# Full translation-invariance constraint ∂_{q₁} H + ∂_{q₂} H ≡ 0 across all basis terms:
+#   a(q₁) + a(q₂) = 0,  2a(q₁²) + a(q₁q₂) = 0,  a(q₁q₂) + 2a(q₂²) = 0,
+#   a(q₁p₁) + a(q₂p₁) = 0,  a(q₁p₂) + a(q₂p₂) = 0
+idx_term(expr) = findfirst(isequal(expr), φ_h)
+C_trans = zeros(5, nterms(hbasis, 4))
+C_trans[1, idx_term(z_sym[1])] = 1.0
+C_trans[1, idx_term(z_sym[2])] = 1.0
+C_trans[2, idx_term(z_sym[1]^2)] = 2.0
+C_trans[2, idx_term(z_sym[1] * z_sym[2])] = 1.0
+C_trans[3, idx_term(z_sym[1] * z_sym[2])] = 1.0
+C_trans[3, idx_term(z_sym[2]^2)] = 2.0
+C_trans[4, idx_term(z_sym[1] * z_sym[3])] = 1.0
+C_trans[4, idx_term(z_sym[2] * z_sym[3])] = 1.0
+C_trans[5, idx_term(z_sym[1] * z_sym[4])] = 1.0
+C_trans[5, idx_term(z_sym[2] * z_sym[4])] = 1.0
+@assert all(iszero, C_trans * a_true)
 res_hc_noisy = identify(SINDyData(Z, dZ_noisy), HamiltonianSINDy(hbasis; λ = 0.04);
-    constraints = LinearConstraints(C_trans, [0.0]))
+    constraints = LinearConstraints(C_trans, zeros(5)))
 
 res_s_noisy = identify(SINDyData(Z, dZ_noisy), SINDy(sbasis; λ = 0.04))
 
@@ -149,8 +162,10 @@ res_s_noisy = identify(SINDyData(Z, dZ_noisy), SINDy(sbasis; λ = 0.04))
 On clean data, [`HamiltonianSINDy`](@ref) recovers all five Hamiltonian terms to machine
 precision (``\sim 10^{-15}``) and discards the distractor ``\mathrm{e}^{+(q_2 - q_1)}``. Under
 ``\eta = 0.25`` derivative noise, both [`HamiltonianSINDy`](@ref) models recover the exact
-five-term support; adding the single translation-invariance constraint ``a_{q_1} + a_{q_2} = 0``
-eliminates net external force noise so that ``\dot{p}_1 + \dot{p}_2 \equiv 0`` identically.
+five-term support; imposing the five linear translation-invariance constraints
+(``\partial_{q_1} H + \partial_{q_2} H \equiv 0`` across all linear, quadratic-position, and mixed
+position–momentum monomials, while the exponential difference terms already lie in the kernel)
+enforces ``\dot{p}_1 + \dot{p}_2 \equiv 0`` identically for every feasible coefficient vector.
 Classical [`SINDy`](@ref), by contrast, fits ``\dot{p}_1`` and ``\dot{p}_2`` independently,
 producing unequal constant and exponential force coefficients across the two particles and
 breaking both Newton's third law and conservative gradient symmetry.
@@ -256,10 +271,13 @@ nothing # hide
    structure similarly reduces maximum coefficient residuals by roughly two orders of magnitude
    relative to unconstrained regression on the same data.
 2. **Exact symmetry enforcement with `LinearConstraints`.** While [`HamiltonianSINDy`](@ref)
-   guarantees exact energy conservation for every coefficient vector, noisy linear terms
-   ``a_{q_1} q_1 + a_{q_2} q_2`` can introduce a small net external force ``-(a_{q_1} + a_{q_2})``
-   when fitted freely. Passing a single equality constraint ``a_{q_1} + a_{q_2} = 0`` via
-   [`LinearConstraints`](@ref) restores exact translation invariance and total momentum
+   guarantees exact energy conservation for every coefficient vector, unconstrained
+   position-dependent polynomial terms can break translation symmetry and violate total momentum
+   conservation ``\dot{p}_1 + \dot{p}_2 = -(\partial_{q_1} H + \partial_{q_2} H) = 0``. Passing the
+   full five-row constraint matrix ``C_{\mathrm{trans}} a = 0`` via [`LinearConstraints`](@ref)
+   restricts every linear, quadratic-position, and mixed position–momentum monomial to functions
+   of the separation ``q_2 - q_1`` (joining the shift-invariant exponentials
+   ``\mathrm{e}^{\pm(q_2 - q_1)}``), restoring exact translation invariance and total momentum
    conservation directly inside every thresholding pass.
 3. **Pre-fit representability verification.** Checking `hamiltonian_functions(hbasis, d)` against
    the analytical vector field confirms that [`Differences`](@ref)`(1:2; consecutive = true)`
