@@ -106,13 +106,14 @@ matrix.
     ``H = -\frac{1}{4\pi}\sum_{i<j}\Gamma_i\Gamma_j\log\lVert r_i - r_j\rVert``.
     The results reported for this example should be read with that in mind.
 
-## Fixed Picard iterations bound the flow-map accuracy
+## Flow-map matching is nonlinear and more expensive than vector-field regression
 
-The flow-map formulation solves its implicit midpoint step with a fixed iteration count rather than
-to a tolerance, so the step is an approximation of unstated accuracy. The thesis measures the
-consequence directly: the vector-field formulation reaches coefficients accurate to about five
-decimal places, the flow-map formulation about two, and it attributes the gap to the integrator and
-the injected noise together. It also costs far more — 1124 seconds against 16 on the same problem.
+The flow-map formulation solves a converged symplectic Runge–Kutta step
+([`ImplicitMidpointStep`](@ref) or [`Gauss2Step`](@ref)) inside each nonlinear least-squares
+residual evaluation, with parameter sensitivities propagated via implicit differentiation. Its
+accuracy is bounded by the stepper order, substep size ``h = \Delta t / \text{nsubsteps}``, and
+data noise, and each pass solves a nonlinear least-squares problem rather than a single linear
+solve — substantially more expensive than vector-field matching when derivatives are available.
 
 Use the flow-map formulation when you genuinely lack derivative data, not by default.
 

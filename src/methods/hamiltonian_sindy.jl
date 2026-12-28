@@ -4,10 +4,7 @@
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 
 function _is_valid_stepper_linsolve(
-        ::Union{LUFactorization{TF}, QRFactorization{TF}}) where {TF}
-    TF === Nothing || (isconcretetype(TF) && TF <: AbstractFloat)
-end
-function _is_valid_stepper_linsolve(::SVDFactorization{TF}) where {TF}
+        ::Union{LUFactorization{TF}, QRFactorization{TF}, SVDFactorization{TF}}) where {TF}
     TF === Nothing || TF === Float32 || TF === Float64
 end
 _is_valid_stepper_linsolve(_) = false
@@ -35,11 +32,25 @@ function _stepper_solver_summary(solver)
     return string(nameof(typeof(solver)))
 end
 
+function _stepper_abstol_summary(abstol)
+    if abstol isa BigInt
+        return abs(abstol) ≤ 10^18 ? string(abstol) : "BigInt value"
+    elseif abstol isa Rational{BigInt}
+        return (abs(numerator(abstol)) ≤ 10^18 && denominator(abstol) ≤ 10^18) ?
+               string(abstol) : "Rational{BigInt} value"
+    elseif abstol isa BigFloat && precision(abstol) > 256
+        return "BigFloat value"
+    end
+    s = string(abstol)
+    return ncodeunits(s) ≤ 40 ? s : "$(nameof(typeof(abstol))) value"
+end
+
 function _validate_stepper_args(nsubsteps::Int, abstol, maxiter::Int, solver)
     nsubsteps ≥ 1 ||
         throw(ArgumentError("nsubsteps must be ≥ 1, got $nsubsteps"))
     (abstol isa Real && !(abstol isa Bool) && isfinite(abstol) && abstol > 0) ||
-        throw(ArgumentError("abstol must be finite and > 0, got $abstol"))
+        throw(ArgumentError(
+            "abstol must be finite and > 0, got $(_stepper_abstol_summary(abstol))"))
     maxiter ≥ 1 ||
         throw(ArgumentError("maxiter must be ≥ 1, got $maxiter"))
     _is_valid_stepper_solver(solver) || throw(ArgumentError(
@@ -441,7 +452,7 @@ end
 function _stepper_options(stepper::AbstractFlowMapStepper, ::Type{R}) where {R}
     abstol_R = R(stepper.abstol)
     isfinite(abstol_R) || throw(ArgumentError(
-        "stepper abstol $(stepper.abstol) overflows working precision $R"))
+        "stepper abstol $(_stepper_abstol_summary(stepper.abstol)) overflows working precision $R"))
     tol_eff = max(abstol_R, R(16) * eps(R))
     return Options(R;
         f_abstol = tol_eff,
@@ -748,9 +759,9 @@ function _scaled_col_norm!(
         col_buf::AbstractVector, inv_sqrt_N::R) where {R <: AbstractFloat}
     smax = zero(R)
     @inbounds for x in col_buf
-        ax = abs(x)
-        isfinite(ax) || return R(ax)
-        ax > smax && (smax = R(ax))
+        ax = max(abs(R(real(x))), abs(R(imag(x))))
+        isfinite(ax) || return ax
+        ax > smax && (smax = ax)
     end
     iszero(smax) && return zero(R)
     # Scale by `smax` before calling `norm` so `‖col_buf‖₂` cannot overflow when the
