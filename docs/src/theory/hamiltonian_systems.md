@@ -125,8 +125,9 @@ B(z) = \begin{pmatrix}
 \end{pmatrix} ,
 ```
 
-whose kernel is spanned by ``z``, making the squared angular momentum
-``C(z) = \frac{1}{2}\|z\|_2^2`` a Casimir invariant for every Hamiltonian ``H(z)``.
+whose kernel is spanned by ``z`` for every ``z \ne 0`` (and equals ``\mathbb{R}^3`` at
+``z = 0``), so ``B(z)\nabla C(z) = B(z)z = 0`` everywhere and the squared angular momentum
+``C(z) = \frac{1}{2}\|z\|_2^2`` is a Casimir invariant for every Hamiltonian ``H(z)``.
 
 !!! note "Proposition 1.2 (Exact invariants of skew-symmetric brackets)"
     Let ``\dot{z} = B(z)\nabla H(z)`` with ``B(z)^\top = -B(z)`` for all ``z \in \mathbb{R}^n``.

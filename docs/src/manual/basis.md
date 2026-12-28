@@ -121,17 +121,24 @@ basis_functions(custom_chain, z)
 
 When `parameterlength(chain) > 0`, `identify` queries `AbstractNeuralNetworks.parameter_partition`
 to split nonlinear feature parameters from linear readout weights. If both partitions are
-non-empty, `identify` solves the separable nonlinear least-squares problem through
+non-empty, [`SINDy`](@ref) and [`HamiltonianSINDy`](@ref) on [`SINDyData`](@ref) and
+[`WeakData`](@ref) solve the separable nonlinear least-squares problem through
 `GeometricSolvers.VariableProjection` (with Kaufman's projected Jacobian and `SVDFactorization`)
-and applies sequential hard thresholding to the linear readout weights; if all parameters are
-linear, it dispatches directly to linear sparse regression.
+and apply sequential hard thresholding to the linear readout weights; the
+[`HamiltonianSINDy`](@ref) flow-map path on [`TrajectoryData`](@ref) is nonlinear in all
+parameters and therefore solves a plain `GeometricSolvers.LeastSquaresProblem` with sequential
+thresholding on the linear readout weights (`use_vp = false`). If all parameters are linear,
+[`SINDyData`](@ref) and [`WeakData`](@ref) dispatch directly to linear sparse regression, while
+[`TrajectoryData`](@ref) dispatches to the flow-map `sparsify` path.
 
 ### Exporting Identified Models as Symbolic Chains
 
-For any [`SINDyResult`](@ref), [`symbolic_chain`](@ref) exports the sparse identified model as a
-`(chain, ps)` pair consisting of a `NestedSymbolicChain` ending in `MaskedAffine(support; use_bias = false)`
-and a `NetworkParameters` container whose flattened parameter vector has length equal to
-`nterms(result)`:
+For a [`SINDyResult`](@ref) fitted with an [`AbstractBasis`](@ref) or parameterless `Chain`,
+[`symbolic_chain`](@ref) exports the sparse identified model as a `(chain, ps)` pair consisting
+of a `NestedSymbolicChain` ending in `MaskedAffine(support; use_bias = false)` and a
+`NetworkParameters` container whose flattened parameter vector has length equal to
+`nterms(result)`. For a parametric `Chain` result, [`symbolic_chain`](@ref) returns
+`(basis(result), ps)` with unflattened fitted parameters of length `parameterlength(chain)`:
 
 ```@example basis
 A = [-0.1 2.0; -2.0 -0.1]

@@ -44,7 +44,7 @@ x = randn(rng, 2, 500)
 ẋ = A * x
 
 result = identify(SINDyData(x, ẋ), SINDy(CompoundBasis(polyorder = 3); λ = 0.05))
-equations(result)
+(coefficients = parameters(result), equations = equations(result))
 ```
 
 For conservative dynamics, [`HamiltonianSINDy`](@ref) identifies the scalar Hamiltonian directly

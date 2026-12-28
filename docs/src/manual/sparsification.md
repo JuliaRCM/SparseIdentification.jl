@@ -15,8 +15,8 @@ accuracy. This page documents how to configure and select these parameters syste
 On every pass of [`SINDy`](@ref) and [`HamiltonianSINDy`](@ref), coefficients satisfying
 ``|\Xi_{k,j}| < \lambda`` (or ``s_k |\Xi_{k,j}| < \lambda`` when `normalize_columns = true`) are
 set to exact zero and excluded from subsequent refits. The parameter `nloops` caps the pass count;
-by Proposition 2.1, STLSQ and STRidge terminate in at most ``p`` passes and typically stabilise in
-two or three.
+when `nloops` permits enough passes, Proposition 2.1 guarantees that STLSQ and STRidge stabilise in
+at most ``p`` passes and typically in two or three.
 
 The failure behaviour around ``\lambda`` is asymmetric:
 
