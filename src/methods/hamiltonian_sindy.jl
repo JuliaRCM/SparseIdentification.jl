@@ -905,7 +905,7 @@ end
 function _identify_parametric_hamiltonian_trajectory(
         problem::TrajectoryData, method::HamiltonianSINDy, solver, constraints,
         initial_params, rng)
-    chain = method.basis
+    chain = method.basis::Chain
     nd = statedimension(problem)
     _validate_parametric_hamiltonian_chain(chain, nd, method.structure)
 
@@ -995,7 +995,7 @@ end
 function _identify_parametric_hamiltonian_sindydata(
         problem::SINDyData, method::HamiltonianSINDy, solver, constraints,
         initial_params, rng)
-    chain = method.basis
+    chain = method.basis::Chain
     nd = statedimension(problem)
     _validate_parametric_hamiltonian_chain(chain, nd, method.structure)
 

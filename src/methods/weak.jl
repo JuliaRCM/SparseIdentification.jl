@@ -268,7 +268,7 @@ end
 function _identify_parametric_weak_sindy(
         problem::WeakData, method::SINDy, solver, test_basis::WeakTestBasis,
         constraints, initial_params, rng)
-    chain = method.basis
+    chain = method.basis::Chain
     d = statedimension(problem)
     input_dimension(chain) == d || throw(DimensionMismatch(
         "parametric Chain expects input dimension $(input_dimension(chain)), got $d"))
@@ -388,7 +388,7 @@ end
 function _identify_parametric_weak_hamiltonian(
         problem::WeakData, method::HamiltonianSINDy, solver, test_basis::WeakTestBasis,
         constraints, initial_params, rng)
-    chain = method.basis
+    chain = method.basis::Chain
     nd = statedimension(problem)
     _validate_parametric_hamiltonian_chain(chain, nd, method.structure)
 

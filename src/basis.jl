@@ -29,10 +29,10 @@ function basis_functions end
 
 The number of candidate functions the basis contributes for a state of dimension `d`.
 """
-function nterms(basis::AbstractBasis, d::Int)
+function nterms(basis::AbstractBasis, d::Int)::Int
     d ≥ 1 || throw(ArgumentError("state dimension d must be ≥ 1, got $d"))
     layer = _basis_to_layer(basis, d)
-    return layer === nothing ? 0 : output_dimension(layer)
+    return layer === nothing ? 0 : Int(output_dimension(layer))
 end
 
 _symbolic_state(d::Int) = Symbolics.variables(:z, 1:d)
@@ -521,7 +521,7 @@ function _as_feature_layers(layer)
     return Tuple(out)
 end
 
-function _validate_nonempty_chain(chain::Chain)
+function _validate_nonempty_chain(chain::Chain)::Nothing
     ls = Tuple(chain)
     isempty(ls) && throw(ArgumentError("Chain must contain at least one layer"))
     for l in ls

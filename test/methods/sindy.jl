@@ -1,4 +1,5 @@
-using AbstractNeuralNetworks: Chain, MaskedAffine, parameterlength
+using AbstractNeuralNetworks: Chain, Linear, MaskedAffine, NestedSymbolicChain,
+                              PolynomialLayer, parameterlength
 using GeometricBase: StateVariable, equations
 using GeometricSolvers: QRFactorization, SVDFactorization
 using LinearAlgebra
@@ -882,7 +883,7 @@ end
     @test Ξ_span[:, 1] == Float64[2.0 ^ 600, 2.0 ^ -600]
 end
 
-@testset "SINDyVectorField zero allocations (K6) and guards" begin
+@testset "SINDyVectorField zero allocations and guards" begin
     rng = MersenneTwister(3201)
     x64 = randn(rng, 2, 200)
     rhs(z) = [-0.3 * z[1] + 1.7 * z[2] + 0.4 * z[1]^2, -1.9 * z[1] - 0.2 * z[2]]
@@ -1011,6 +1012,17 @@ end
     res_empty = SINDyResult(SINDy(TrigonometricBasis(0); λ = 0.05), zeros(Float64, 0, 2))
     @test_throws r"^ArgumentError: symbolic_chain requires a basis with at least one term" symbolic_chain(
         res_empty)
+
+    # Parametric Chain with integer coefficients preserves Int element type in symbolic_chain and equations.
+    c_int = NestedSymbolicChain(PolynomialLayer(2, 1; include_constant = false), Linear(2, 2))
+    res_p_int = SINDyResult(SINDy(c_int), Int[1, 0, 2, -3])
+    ch_pi, ps_pi = symbolic_chain(res_p_int)
+    @test ch_pi === c_int
+    @test ps_pi isa NetworkParameters{Int}
+    @test ch_pi([5, 7], ps_pi) == [19, -21]
+    eqs_pi = equations(res_p_int)
+    @test eqs_pi isa Vector{Num}
+    @test length(eqs_pi) == 2
 end
 
 @testset "GeometricBase.equations for SINDyResult and SINDyVectorField" begin

@@ -328,7 +328,7 @@ Base.getindex(a::_ZeroBasedChainVec, i::Int) = a.parent[i + 1]
     end
 end
 
-@testset "3D gravitational two-body inverse-norm identification (K2)" begin
+@testset "3D gravitational two-body inverse-norm identification" begin
     rng = MersenneTwister(4201)
     # 12D phase space z = (q₁, q₂, p₁, p₂) with non-unit parameters.
     m1 = 1.3
@@ -746,7 +746,7 @@ end
             atol = T === Float32 ? 1.0f-3 : 1e-8)
     end
 
-    # ── Guard tests for parametric Chain (MU16) ────────────────────────────────────────────────
+    # ── Guard tests for parametric Chain ───────────────────────────────────────────────────────
     data_1d = SINDyData(x1_64, dx1_64)
     data_2d = SINDyData(X_h64, dX_h64)
 

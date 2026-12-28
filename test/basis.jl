@@ -63,7 +63,7 @@ end
     @test all(isfinite, Θ)
 end
 
-@testset "Retired legacy helpers and cache are absent" begin
+@testset "Absent helper bindings and global evaluator cache" begin
     @test !isdefined(SparseIdentification, :calculate_nparams)
     @test !isdefined(SparseIdentification, :hamiltonian_poly)
     @test !isdefined(SparseIdentification, :EVALUATOR_CACHE)
@@ -146,12 +146,13 @@ end
         )
 
         for b in bases_list
+            n_b = @inferred nterms(b, 2)
             Θ_mat = @inferred evaluate(X, b)
             Θ_vec = @inferred evaluate(xv, b)
             Θ_vov = @inferred evaluate(xvecs, b)
 
-            @test size(Θ_mat) == (5, nterms(b, 2))
-            @test size(Θ_vec) == (1, nterms(b, 2))
+            @test size(Θ_mat) == (5, n_b)
+            @test size(Θ_vec) == (1, n_b)
             @test Θ_vov == Θ_mat
             @test vec(Θ_vec) == Θ_mat[1, :]
             if T <: Real

@@ -533,7 +533,7 @@ end
 
 function _identify_parametric_sindy(
         problem::SINDyData, method::SINDy, solver, constraints, initial_params, rng)
-    chain = method.basis
+    chain = method.basis::Chain
     d = statedimension(problem)
     input_dimension(chain) == d || throw(DimensionMismatch(
         "parametric Chain expects input dimension $(input_dimension(chain)), got $d"))
@@ -632,11 +632,12 @@ parametric `Chain`, returns `(basis(result), ps)` with the fitted unflattened pa
 """
 function symbolic_chain(result::SINDyResult)
     b = basis(result)
-    if _is_parametric_chain(b)
+    if b isa Chain && parameterlength(b) > 0
         θ = parameters(result)
+        T_tmpl = real(float(eltype(θ)))
         ps_template = initialparameters(
-            Random.Xoshiro(0), GlorotUniform(), b, CPU(), eltype(θ))
-        _, layout = flatten(eltype(θ), ps_template)
+            Random.Xoshiro(0), GlorotUniform(), b, CPU(), T_tmpl)
+        _, layout = flatten(T_tmpl, ps_template)
         return (b, unflatten(layout, θ))
     end
 
@@ -674,12 +675,13 @@ function symbolic_chain(result::SINDyResult)
 end
 
 function _sindy_equations(b::Union{AbstractBasis, Chain}, coefficients::AbstractArray)
-    if _is_parametric_chain(b)
+    if b isa Chain && parameterlength(b) > 0
         d = input_dimension(b)
         z = _symbolic_state(d)
+        T_tmpl = real(float(eltype(coefficients)))
         ps_template = initialparameters(
-            Random.Xoshiro(0), GlorotUniform(), b, CPU(), eltype(coefficients))
-        _, layout = flatten(eltype(coefficients), ps_template)
+            Random.Xoshiro(0), GlorotUniform(), b, CPU(), T_tmpl)
+        _, layout = flatten(T_tmpl, ps_template)
         part = parameter_partition(b, ps_template)
         θ_sym = Vector{Num}(undef, length(coefficients))
         for k in eachindex(coefficients)
