@@ -70,7 +70,17 @@ function _julia_least_square_solve(Θ::AbstractMatrix, ẋ::AbstractVecOrMat)
     # Power-of-two equilibration of `Θ` and each RHS column avoids intermediate overflow or
     # underflow in `\` without introducing mantissa rounding error or altering minimum-norm
     # solutions.
-    Θ_s = eA == 0 ? Matrix{T}(Θ) : Matrix{T}(_ldexp.(T.(Θ), -eA))
+    Θ_s = if eA == 0
+        Θ isa Matrix{T} ? Θ : Matrix{T}(Θ)
+    else
+        A_s = Matrix{T}(undef, m, n)
+        for (j, col) in enumerate(eachcol(Θ))
+            @inbounds for (i, x) in enumerate(col)
+                A_s[i, j] = _ldexp(T(x), -eA)
+            end
+        end
+        A_s
+    end
     if ẋ isa AbstractVector
         max_b = zero(R)
         b_finite = true
@@ -83,10 +93,23 @@ function _julia_least_square_solve(Θ::AbstractMatrix, ẋ::AbstractVecOrMat)
             ax > max_b && (max_b = ax)
         end
         eb = (b_finite && !iszero(max_b)) ? exponent(max_b) : 0
-        b_s = eb == 0 ? Vector{T}(ẋ) : Vector{T}(_ldexp.(T.(ẋ), -eb))
+        b_s = if eb == 0
+            ẋ isa Vector{T} ? ẋ : Vector{T}(ẋ)
+        else
+            v_s = Vector{T}(undef, m)
+            @inbounds for (i, x) in enumerate(ẋ)
+                v_s[i] = _ldexp(T(x), -eb)
+            end
+            v_s
+        end
         z = Θ_s \ b_s
         shift = eb - eA
-        return shift == 0 ? z : _ldexp.(z, shift)
+        if shift != 0
+            @inbounds for i in eachindex(z)
+                z[i] = _ldexp(z[i], shift)
+            end
+        end
+        return z
     else
         k = size(ẋ, 2)
         B_s = Matrix{T}(undef, m, k)

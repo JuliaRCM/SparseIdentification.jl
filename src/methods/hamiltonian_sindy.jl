@@ -778,32 +778,12 @@ function _scaled_col_norm!(
     return smax * (inv_sqrt_N * LinearAlgebra.norm(col_buf))
 end
 
-"""
-    sparsify(method::HamiltonianSINDy, hfuns, problem::TrajectoryData, solver;
-             verbose = false, constraints = nothing)
-
-Sequentially thresholded regression of the Hamiltonian coefficients against the flow map, with
-optional column normalisation, STRidge ℓ² regularisation, and structural linear constraints.
-"""
-function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
-        problem::TrajectoryData, solver; verbose = false, constraints = nothing)
-    # The coefficient count comes from the compiled basis itself, so the solver searches
-    # exactly the coefficients the vector field reads. A second, independent count of the same
-    # quantity is what lets the two disagree.
-    nd = statedimension(problem)
-    _check_hfuns_dimension(hfuns, nd, "TrajectoryData")
+function _sparsify_hamiltonian_trajectory(
+        method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
+        xs, ys, solver, verbose::Bool, constraints, γ_eff, ::Type{T}) where {T}
+    nd = statedimension(hfuns)
     nparam = hfuns.nparam
-    _validate_hamiltonian_constraints(constraints, nparam)
-
     fθ = hfuns.ż
-    xs, ys = _as_vector_of_states(problem.x), _as_vector_of_states(problem.y)
-    T_data = _structure_work_type(
-        _concrete_numeric_float_type(promote_type(_states_eltype(xs), _states_eltype(ys))),
-        hfuns.structure)
-    γ_eff = _linear_hamiltonian_ridge(method, T_data, constraints)
-    T_base = iszero(γ_eff) ? T_data : float(promote_type(T_data, typeof(γ_eff)))
-    T = constraints isa LinearConstraints ?
-        float(promote_type(T_base, eltype(constraints.C))) : T_base
     R = real(T)
     xs_T = [Vector{T}(x) for x in xs]
     ys_T = [Vector{T}(y) for y in ys]
@@ -882,6 +862,35 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
 
     C_mat !== nothing && return coeffs
     return s_eff !== nothing ? (coeffs ./ s_eff) : coeffs
+end
+
+"""
+    sparsify(method::HamiltonianSINDy, hfuns, problem::TrajectoryData, solver;
+             verbose = false, constraints = nothing)
+
+Sequentially thresholded regression of the Hamiltonian coefficients against the flow map, with
+optional column normalisation, STRidge ℓ² regularisation, and structural linear constraints.
+"""
+function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
+        problem::TrajectoryData, solver; verbose = false, constraints = nothing)
+    # The coefficient count comes from the compiled basis itself, so the solver searches
+    # exactly the coefficients the vector field reads. A second, independent count of the same
+    # quantity is what lets the two disagree.
+    nd = statedimension(problem)
+    _check_hfuns_dimension(hfuns, nd, "TrajectoryData")
+    nparam = hfuns.nparam
+    _validate_hamiltonian_constraints(constraints, nparam)
+
+    xs, ys = _as_vector_of_states(problem.x), _as_vector_of_states(problem.y)
+    T_data = _structure_work_type(
+        _concrete_numeric_float_type(promote_type(_states_eltype(xs), _states_eltype(ys))),
+        hfuns.structure)
+    γ_eff = _linear_hamiltonian_ridge(method, T_data, constraints)
+    T_base = iszero(γ_eff) ? T_data : float(promote_type(T_data, typeof(γ_eff)))
+    T = constraints isa LinearConstraints ?
+        float(promote_type(T_base, eltype(constraints.C))) : T_base
+    return _sparsify_hamiltonian_trajectory(
+        method, hfuns, xs, ys, solver, Bool(verbose), constraints, γ_eff, T)
 end
 
 function _validate_parametric_hamiltonian_chain(chain::Chain, nd::Int, s)
