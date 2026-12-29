@@ -104,6 +104,13 @@ export WeakTestBasis
 
 include("methods/weak.jl")
 
+export AbstractMetricStructure, ConstantMetric, MetricStructure
+export MetriplecticFunctions, metriplectic_functions
+export MetriplecticSINDy, MetriplecticSINDyResult, MetriplecticSINDyVectorField
+
+include("methods/metriplectic.jl")
+include("methods/metriplectic_sindy.jl")
+
 include("geometricequations.jl")
 
 export EnsembleResult, ensemble_identify
