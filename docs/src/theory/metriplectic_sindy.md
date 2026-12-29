@@ -214,7 +214,7 @@ parts on ``I_m`` using ``\chi_m(\partial I_m) = 0`` yields ``(b_M)_{m, :} = (G_M
     [`MetriplecticFunctions`](@ref). The properties `H_coefficients` and `S_coefficients` return
     views into `coefficients` without copying, whereas `H_expr` and `S_expr` substitute the
     current coefficients on each access and return newly constructed symbolic expressions (or
-    `nothing`), so a previously retrieved expression does not update if `coefficients` is mutated.
+    `nothing`), so a retrieved expression does not update if `coefficients` is mutated.
     `equations(result)` returns the named tuple `(H = ..., S = ...)` (with `H = nothing` in purely
     dissipative mode). Identified models convert directly into
     [`GeometricEquations.MetriplecticODEProblem`](@ref) or [`GeometricEquations.ODEProblem`](@ref),
