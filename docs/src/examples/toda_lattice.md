@@ -56,7 +56,7 @@ parameters) for classical [`SINDy`](@ref).
 Three tests are executed with deterministic seeded random number generators on ``N = 250``
 Gaussian states ``z \sim \mathcal{N}(0, I_4)``:
 
-1. **Library expressiveness check:** compile `hamiltonian_functions(hbasis, 2)` and verify that
+1. **Library expressiveness check:** compile [`hamiltonian_functions`](@ref)`(hbasis, 2)` and verify that
    substituting the analytical coefficients reproduces the exact canonical vector field to
    machine precision before any fitting.
 2. **Clean recovery:** [`HamiltonianSINDy`](@ref) on exact derivatives at ``\lambda = 0.05``.
@@ -100,7 +100,7 @@ sbasis = CompoundBasis(polyorder = 2) ⊕
 # Pre-fit expressiveness check: exact vector field reproduces J∇H to machine precision
 z_sym = Symbolics.variables(:z, 1:4)
 φ_h = basis_functions(hbasis, z_sym)
-hfuns = SparseIdentification.hamiltonian_functions(hbasis, 2)
+hfuns = hamiltonian_functions(hbasis, 2)
 
 a_true = zeros(hfuns.nparam)
 a_true[findfirst(isequal(z_sym[1]), φ_h)] = -1.0
@@ -279,7 +279,7 @@ nothing # hide
    of the separation ``q_2 - q_1`` (joining the shift-invariant exponentials
    ``\mathrm{e}^{\pm(q_2 - q_1)}``), restoring exact translation invariance and total momentum
    conservation directly inside every thresholding pass.
-3. **Pre-fit representability verification.** Checking `hamiltonian_functions(hbasis, d)` against
+3. **Pre-fit representability verification.** Checking [`hamiltonian_functions`](@ref)`(hbasis, d)` against
    the analytical vector field confirms that [`Differences`](@ref)`(1:2; consecutive = true)`
    generates the exact exponential interaction ``\mathrm{e}^{-(q_2 - q_1)}`` before any regression
    runs, preventing silent approximation bias from an incomplete library.

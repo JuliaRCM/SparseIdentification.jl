@@ -262,9 +262,9 @@ Legend(fig_sl[2, 1], ax_h; orientation = :horizontal, tellheight = true, tellwid
 
 ax_he = Axis(fig_sl[1, 2];
     yscale = log10,
-    xlabel = L"Coordinate $q_1$",
-    ylabel = L"$|H_{\mathrm{id}}(q_1) - H_{\mathrm{true}}(q_1)|$",
-    title = "(b) Pointwise Hamiltonian slice error")
+    xlabel = L"Coordinate $q_1$ ($z = (q_1, 0, p_0)$, $z_0 = (0, 0, p_0)$)",
+    ylabel = L"$|[H_{\mathrm{id}}(z) - H_{\mathrm{id}}(z_0)] - [H_{\mathrm{true}}(z) - H_{\mathrm{true}}(z_0)]|$",
+    title = "(b) Gauge-shifted Hamiltonian slice error")
 lines!(ax_he, collect(q1_grid), err_cid_sl;
     color = MONOGRAPH_PALETTE.blue, linewidth = 1.8, label = "Canonical (69-term deg-4)")
 lines!(ax_he, collect(q1_grid), err_ncid_sl;
@@ -416,7 +416,7 @@ save_figure("charged_particle_invariants.png", fig_inv)
 nothing # hide
 ```
 
-![Gauge-shifted Hamiltonian slice and pointwise error for the planar charged particle](charged_particle_hamiltonian_slice.png)
+![Gauge-shifted Hamiltonian slice and error for the planar charged particle](charged_particle_hamiltonian_slice.png)
 
 ![Planar charged-particle gyrating and drifting orbit with zoomed Larmor-loop inset](charged_particle_orbit.png)
 
