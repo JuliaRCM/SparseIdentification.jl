@@ -438,6 +438,16 @@ end
         @test res_t.S_coefficients ≈ T.(expected_S) atol = atol
     end
 
+    # Non-zero ridge penalty widens Float32 TrajectoryData working precision so large finite γ
+    # does not overflow to Inf -> NaN in the nonlinear flow-map solver.
+    m_ridge_big = MetriplecticSINDy(
+        S_basis; metric = ConstantMetric(G2), λ = 0.0, γ = 1e40, nloops = 1)
+    res_big_γ = identify(
+        TrajectoryData(Float32.(X_p64[:, 1:15]), Float32.(Y_p64[:, 1:15]), Float32(dt)),
+        m_ridge_big)
+    @test eltype(parameters(res_big_γ)) === Float64
+    @test all(isfinite, parameters(res_big_γ))
+
     # 1D purely dissipative gradient flow: ż = 2.0 * d/dz(-0.6 z²) = -2.4 z.
     X1 = reshape(collect(range(-1.5, 1.5; length = 30)), 1, :)
     dX1 = -2.4 .* X1

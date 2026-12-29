@@ -984,8 +984,10 @@ function sparsify(method::MetriplecticSINDy, mfuns::MetriplecticFunctions,
         _concrete_numeric_float_type(
             promote_type(_states_eltype(xs), _states_eltype(ys), typeof(Δt_prob))),
         mfuns.poisson)
+    γ_raw = ridge_penalty(method)
+    T_γ = iszero(γ_raw) ? T_base : float(promote_type(T_base, typeof(γ_raw)))
     T = constraints isa LinearConstraints ?
-        float(promote_type(T_base, eltype(constraints.C))) : T_base
+        float(promote_type(T_γ, eltype(constraints.C))) : T_γ
     R = real(T)
     xs_T = [Vector{T}(x) for x in xs]
     ys_T = [Vector{T}(y) for y in ys]

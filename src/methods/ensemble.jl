@@ -291,10 +291,12 @@ samples without replacement in sorted timestamp order (requiring `k ≥ 4`).
 
 The consensus `coefficients` equal `median_coefficients` where
 `inclusion_probabilities ≥ inclusion_threshold` and `zero(T)` elsewhere, preserving the working
-precision `T` of the fitted parameters. Any `constraints` passed via `kwargs` are enforced on each
-individual draw; component-wise median aggregation and inclusion thresholding preserve
-zero-exclusion constraints but need not preserve general coupled affine constraints `C * a = d` on
-the consensus `coefficients`.
+precision `T` of the fitted parameters. Any `constraints` passed via `kwargs` and
+`MetriplecticSINDy(; enforce_degeneracy = true)` are enforced on each individual draw;
+component-wise median aggregation and inclusion thresholding preserve zero-exclusion constraints
+but need not preserve coupled linear or affine constraints (`C * a = d` or sampled degeneracy
+relations) on the consensus `coefficients`. Refit on the consensus support when coupled
+constraints must hold on the final consensus model.
 
 # Examples
 
