@@ -120,8 +120,8 @@ GeometricEquations.HODEProblem
 
 ### Re-Exported `GeometricBase` Accessors and Qualified Traits
 
-`SparseIdentification` re-exports the following `GeometricBase` generics and extends them on its
-problem, method, and result types:
+`SparseIdentification` re-exports the following `GeometricBase` generics and abstract type,
+extending them on its problem, method, result, and solver types:
 
 | Symbol | Role |
 |:--|:--|

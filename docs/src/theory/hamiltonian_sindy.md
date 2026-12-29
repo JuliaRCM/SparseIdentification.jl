@@ -9,8 +9,9 @@ Hamiltonian SINDy identifies a conservative dynamical system by discovering its 
 `SparseIdentification.jl` implements three complementary formulations — linear vector-field
 regression, Galerkin weak integration, and converged symplectic Runge–Kutta flow-map matching —
 across canonical, constant noncanonical, and state-dependent Poisson structures. Symplectic
-Runge–Kutta steppers preserve the symplectic two-form identically for canonical and constant
-noncanonical skew structures, whereas for general state-dependent Poisson brackets ``B(z)`` they
+Runge–Kutta steppers preserve the constant Poisson structure identically for canonical and constant
+noncanonical skew structures (and hence the symplectic two-form on the full state space whenever
+``B`` is nondegenerate), whereas for general state-dependent Poisson brackets ``B(z)`` they
 act as high-order symmetric implicit steppers rather than exact Poisson integrators
 [HairerLubichWanner2006](@ref).
 
