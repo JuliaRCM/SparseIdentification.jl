@@ -1,8 +1,9 @@
 using AbstractNeuralNetworks: NestedSymbolicChain, PolynomialLayer, Linear
 using GeometricBase: GeometricBase, NullParameters, interface_violations
 using GeometricEquations: GeometricEquations, MetriplecticODEProblem, ODEProblem,
-                          PoissonODEProblem, hasentropy, hashamiltonian, hasmetric,
-                          haspoisson, hasvectorfield, isconstantbracket, isconstantmetric
+                          PoissonODEProblem, hasentropy, hashamiltonian, hasinvariants,
+                          hasmetric, haspoisson, hasvectorfield, invariants,
+                          isconstantbracket, isconstantmetric
 using GeometricIntegrators: GeometricSolution, ImplicitMidpoint, integrate
 using LinearAlgebra
 using Random
@@ -103,6 +104,10 @@ end
         [1.0 2.0; 2.0 1.0])
     @test_throws r"^ArgumentError: ConstantMetric must be positive semidefinite" ConstantMetric(
         -1e-20 .* [1.0 0.0; 0.0 1.0])
+    @test_throws r"^ArgumentError: ConstantMetric must be positive semidefinite" ConstantMetric(
+        reshape([-nextfloat(0.0)], 1, 1))
+    @test_throws r"^ArgumentError: ConstantMetric must be positive semidefinite" ConstantMetric(
+        reshape([-nextfloat(0.0f0)], 1, 1))
     @test_throws r"^ArgumentError: ConstantMetric contains non-finite entries" ConstantMetric(
         [1.0 NaN; NaN 1.0])
     @test_throws r"^ArgumentError: ConstantMetric contains non-finite entries" ConstantMetric(
@@ -129,6 +134,10 @@ end
     @test_throws r"^ArgumentError: MetricStructure G\(z\) at snapshot 1 must be positive semidefinite" identify(
         SINDyData(X2, dX2),
         MetriplecticSINDy(sb; metric = MetricStructure(z -> [1.0 0.0; 0.0 -0.2])))
+    @test_throws r"^ArgumentError: MetricStructure G\(z\) at snapshot 1 must be positive semidefinite" identify(
+        SINDyData(X2, dX2),
+        MetriplecticSINDy(sb;
+            metric = MetricStructure(z -> [-nextfloat(0.0) 0.0; 0.0 0.0])))
     @test_throws r"^DimensionMismatch: MetricStructure G\(z\) returned size \(3, 3\), expected \(2, 2\)" identify(
         SINDyData(X2, dX2),
         MetriplecticSINDy(sb; metric = MetricStructure(z -> Matrix{Float64}(I, 3, 3))))
@@ -160,7 +169,7 @@ end
     m_deg = MetriplecticSINDy(hb, sb;
         poisson = CanonicalSymplectic(), metric = ConstantMetric(G2),
         enforce_degeneracy = true)
-    @test isenergypreserving(m_deg)
+    @test !isenergypreserving(m_deg)
     @test isempty(interface_violations(m_deg))
 
     m_diss = MetriplecticSINDy(sb; metric = G2)
@@ -262,18 +271,35 @@ end
         @test max_GH ≤ deg_tol
         @test max_PS ≤ deg_tol
 
-        # Check normalize_columns = true, ridge γ, and LinearLeastSquaresSolver.
+        # Check normalize_columns = true, ridge γ > 0 (dyadic Float64 preserves Float32),
+        # and LinearLeastSquaresSolver.
         m_norm = MetriplecticSINDy(H_basis, S_basis;
             poisson = ConstantStructure(DAMPED_OSC_P),
             metric = MetricStructure(damped_osc_G), λ = 0.05,
-            normalize_columns = true, enforce_degeneracy = true,
+            normalize_columns = true, γ = 2.0^-20, enforce_degeneracy = true,
             solver = LinearLeastSquaresSolver())
         res_norm = identify(SINDyData(X, dX), m_norm)
         @test eltype(parameters(res_norm)) === T
-        @test res_norm.H_coefficients[3] ≈ T(1.0) atol = atol
-        @test res_norm.H_coefficients[7] ≈ T(0.5) atol = atol
-        @test res_norm.H_coefficients[13] ≈ T(-3.0) atol = atol
-        @test res_norm.S_coefficients[3] ≈ T(1.0) atol = atol
+        ridge_atol = T === Float32 ? 1.0f-3 : 1e-4
+        @test res_norm.H_coefficients[3] ≈ T(1.0) atol = ridge_atol
+        @test res_norm.H_coefficients[7] ≈ T(0.5) atol = ridge_atol
+        @test res_norm.H_coefficients[13] ≈ T(-3.0) atol = ridge_atol
+        @test res_norm.S_coefficients[3] ≈ T(1.0) atol = ridge_atol
+
+        # Non-dyadic Float64 ridge γ widens Float32 cleanly without corrupting degeneracy.
+        if T === Float32
+            m_wide = MetriplecticSINDy(H_basis, S_basis;
+                poisson = ConstantStructure(DAMPED_OSC_P),
+                metric = MetricStructure(damped_osc_G), λ = 0.05,
+                normalize_columns = true, γ = 1e-6, enforce_degeneracy = true,
+                solver = LinearLeastSquaresSolver())
+            res_wide = identify(SINDyData(X, dX), m_wide)
+            @test eltype(parameters(res_wide)) === Float64
+            @test res_wide.H_coefficients[3] ≈ 1.0 atol = 1e-3
+            @test res_wide.H_coefficients[7] ≈ 0.5 atol = 1e-3
+            @test res_wide.H_coefficients[13] ≈ -3.0 atol = 1e-3
+            @test res_wide.S_coefficients[3] ≈ 1.0 atol = 1e-3
+        end
     end
 
     # Trajectory for WeakData and TrajectoryData.
@@ -320,6 +346,27 @@ end
         @test res_t.H_coefficients[13] ≈ T(-3.0) atol = atol
         @test res_t.S_coefficients[3] ≈ T(1.0) atol = atol
     end
+
+    # TrajectoryData with Gauss2Step, normalize_columns = true, and user constraints.
+    m_gauss = MetriplecticSINDy(H_basis, S_basis;
+        poisson = ConstantStructure(DAMPED_OSC_P),
+        metric = MetricStructure(damped_osc_G), λ = 0.05,
+        normalize_columns = true, stepper = Gauss2Step(),
+        enforce_degeneracy = true)
+    c_fix = fixed(24, 13 => -3.0)
+    res_gauss = identify(
+        TrajectoryData(X_pair64[:, 1:25], Y_pair64[:, 1:25], dt),
+        m_gauss; constraints = c_fix)
+    @test res_gauss.H_coefficients[13] ≈ -3.0 atol = 1e-12
+    @test res_gauss.H_coefficients[3] ≈ 1.0 atol = 1e-3
+    @test res_gauss.H_coefficients[7] ≈ 0.5 atol = 1e-3
+    @test res_gauss.S_coefficients[3] ≈ 1.0 atol = 1e-3
+
+    # WeakData with user constraints combined with enforce_degeneracy = true.
+    res_wc = identify(WeakData(ts64, Z64), m_deg; constraints = c_fix)
+    @test res_wc.H_coefficients[13] ≈ -3.0 atol = 1e-12
+    @test res_wc.H_coefficients[3] ≈ 1.0 atol = 5e-3
+    @test res_wc.S_coefficients[3] ≈ 1.0 atol = 5e-3
 
     # Mismatched integrator_timestep is rejected on TrajectoryData.
     m_fixed_dt = MetriplecticSINDy(H_basis, S_basis;
@@ -465,6 +512,58 @@ end
     vf_rot = MetriplecticSINDyVectorField(res_rot)
     z_rot_probe = [0.4, -0.7, 0.9]
     @test vf_rot(z_rot_probe) ≈ f_rot(z_rot_probe) atol = 1e-11
+
+    # Multi-scale libraries: exponential terms must not mask polynomial degeneracy constraints
+    # (full-rank and rank-deficient cases, in Float64 and Float32).
+    G_diag3 = Diagonal([0.0, 0.0, 1.0]) |> Matrix
+    X_ms = randn(rng, 3, 80)
+    dX_ms = vcat(X_ms[2:2, :], -X_ms[1:1, :] .- 0.5 .* X_ms[3:3, :], zeros(1, 80))
+    for (T, rate) in ((Float64, 5.0), (Float32, 2.0))
+        hb_ms = hamiltonian_basis(polyorder = 2) ⊕ ExponentialBasis(; rates = (rate,))
+        sb_ms = hamiltonian_basis(polyorder = 2)
+        m_ms = MetriplecticSINDy(hb_ms, sb_ms;
+            poisson = ConstantStructure(DAMPED_OSC_P),
+            metric = ConstantMetric(G_diag3), λ = 0.05, enforce_degeneracy = true)
+        res_ms = identify(SINDyData(T.(X_ms), T.(dX_ms)), m_ms)
+        @test iszero(res_ms.H_coefficients[6])
+        gh_ms, ps_ms = max_degeneracy_residuals(
+            res_ms, T.(X_ms), _ -> Matrix{T}(DAMPED_OSC_P), _ -> Matrix{T}(G_diag3))
+        @test gh_ms ≤ (T === Float32 ? 1.0f-5 : 1e-12)
+        @test ps_ms ≤ (T === Float32 ? 1.0f-5 : 1e-12)
+    end
+
+    # Rank-deficient multi-scale degeneracy on the noisy 3D damped oscillator.
+    hb_ms_osc = H_basis ⊕ ExponentialBasis(; rates = (5.0,))
+    sb_ms_osc = hamiltonian_basis(polyorder = 2) ⊕ ExponentialBasis(; rates = (5.0,))
+    res_ms_osc = identify(SINDyData(X, dX_noisy),
+        MetriplecticSINDy(hb_ms_osc, sb_ms_osc;
+            poisson = ConstantStructure(DAMPED_OSC_P),
+            metric = MetricStructure(damped_osc_G), λ = 0.05,
+            enforce_degeneracy = true))
+    gh_ms_osc, ps_ms_osc = max_degeneracy_residuals(
+        res_ms_osc, X, _ -> DAMPED_OSC_P, damped_osc_G)
+    @test gh_ms_osc < 1e-12
+    @test ps_ms_osc < 1e-12
+    @test nterms(res_ms_osc) == 4
+
+    # Empty active support under enforce_degeneracy = true must still validate constraint
+    # feasibility on both SINDyData and TrajectoryData.
+    X_zero = randn(rng, 2, 10)
+    dX_zero = zeros(2, 10)
+    m_zero = MetriplecticSINDy(hamiltonian_basis(polyorder = 1),
+        hamiltonian_basis(polyorder = 1);
+        poisson = ConstantStructure(zeros(2, 2)),
+        metric = ConstantMetric(zeros(2, 2)),
+        normalize_columns = true, enforce_degeneracy = true)
+    c_infeas = LinearConstraints(zeros(1, 4), [1.0])
+    c_feas = LinearConstraints(zeros(1, 4), [0.0])
+    @test_throws r"^ArgumentError: linear constraints C a = d are inconsistent" identify(
+        SINDyData(X_zero, dX_zero), m_zero; constraints = c_infeas)
+    @test_throws r"^ArgumentError: linear constraints C a = d are inconsistent" identify(
+        TrajectoryData(X_zero, X_zero, 0.01), m_zero; constraints = c_infeas)
+    @test iszero(parameters(identify(SINDyData(X_zero, dX_zero), m_zero; constraints = c_feas)))
+    @test iszero(parameters(identify(
+        TrajectoryData(X_zero, X_zero, 0.01), m_zero; constraints = c_feas)))
 end
 
 @testset "Numeric fallback when MetricStructure cannot be traced symbolically" begin
@@ -485,6 +584,35 @@ end
     for z in ([0.7, -0.3], [-0.7, 0.3])
         @test vf(z) ≈ f_branch(z) atol = 1e-12
     end
+
+    # Coupled `_NumericMetriplecticField{<:AbstractSymplecticStructure}` with CanonicalSymplectic
+    # and state-dependent PoissonStructure through `identify`.
+    f_coupled_num(z) = [z[2], -z[1]] .+ G_branch(z) * [-0.6 * z[1], -0.4 * z[2]]
+    dX_cn = reduce(hcat, [f_coupled_num(X[:, j]) for j in axes(X, 2)])
+    res_cn = identify(SINDyData(X, dX_cn),
+        MetriplecticSINDy(hamiltonian_basis(polyorder = 2),
+            hamiltonian_basis(polyorder = 2);
+            poisson = CanonicalSymplectic(), metric = MetricStructure(G_branch),
+            λ = 0.05))
+    @test functions(res_cn).ż_expr === nothing
+    vf_cn = MetriplecticSINDyVectorField(res_cn)
+    for z in ([0.6, -0.4], [-0.5, 0.8])
+        @test vf_cn(z) ≈ f_coupled_num(z) atol = 1e-12
+    end
+
+    # State-dependent PoissonStructure (rigid body + quadratic damping) through `identify`.
+    B_rb(z) = [zero(z[1]) -z[3] z[2]; z[3] zero(z[1]) -z[1]; -z[2] z[1] zero(z[1])]
+    G_rb = [0.2 0.0 0.0; 0.0 0.2 0.0; 0.0 0.0 0.2]
+    f_rb_m(z) = B_rb(z) * ([1.0, 2.0, 3.0] .* z) .+ G_rb * (-0.5 .* z)
+    X3 = randn(rng, 3, 90)
+    dX3 = reduce(hcat, [f_rb_m(X3[:, j]) for j in axes(X3, 2)])
+    res_rb_m = identify(SINDyData(X3, dX3),
+        MetriplecticSINDy(hamiltonian_basis(polyorder = 2),
+            hamiltonian_basis(polyorder = 2);
+            poisson = PoissonStructure(B_rb), metric = ConstantMetric(G_rb),
+            λ = 0.05))
+    vf_rb_m = MetriplecticSINDyVectorField(res_rb_m)
+    @test vf_rb_m([0.5, -0.7, 0.3]) ≈ f_rb_m([0.5, -0.7, 0.3]) atol = 1e-12
 end
 
 @testset "MetriplecticSINDyVectorField: zero allocations, aliasing, equations, and show" begin
@@ -538,6 +666,49 @@ end
         @test min_allocated(vf, z0) > 0
     end
 
+    # Coefficient aliasing on 2-arg call form (both symbolic and numeric fallback paths).
+    G_al = [1.0 0.5; 0.5 2.0]
+    mf_al = metriplectic_functions(hamiltonian_basis(polyorder = 1), 2; metric = G_al)
+    vf_al = MetriplecticSINDyVectorField(
+        [1.0, -2.0], mf_al.ż, 2, mf_al.ż_expr, mf_al.a_vars)
+    ref_al = vf_al([0.3, -0.4])
+    vf_al(vf_al.coefficients, [0.3, -0.4])
+    @test vf_al.coefficients ≈ ref_al atol = 1e-14
+
+    G_id_num(z) = z[1] >= -1e9 ? [1.0 0.0; 0.0 1.0] : [1.0 0.0; 0.0 1.0]
+    mf_cn = metriplectic_functions(
+        hamiltonian_basis(polyorder = 1), hamiltonian_basis(polyorder = 1), 2;
+        poisson = CanonicalSymplectic(), metric = MetricStructure(G_id_num))
+    vf_cn = MetriplecticSINDyVectorField([3.0, 4.0, 1.0, 2.0], mf_cn.ż, 2, nothing, nothing)
+    ref_cn = vf_cn([1.0, 0.0])
+    out_view = view(vf_cn.coefficients, 3:4)
+    vf_cn(out_view, [1.0, 0.0])
+    @test out_view ≈ ref_cn atol = 1e-14
+
+    # Result representations stay consistent if `parameters(res)` is mutated in place.
+    res_mut = MetriplecticSINDyResult(res.method, copy(parameters(res)), functions(res))
+    parameters(res_mut) .= 0.0
+    @test nterms(res_mut) == 0
+    @test all(iszero, res_mut.H_coefficients)
+    @test all(iszero, res_mut.S_coefficients)
+    @test isequal(res_mut.H_expr, Num(0))
+    @test isequal(res_mut.S_expr, Num(0))
+    eqs_mut = equations(res_mut)
+    @test isequal(eqs_mut.H, Num(0))
+    @test isequal(eqs_mut.S, Num(0))
+    @test occursin("0 of 15 H terms and 0 of 9 S terms retained", sprint(show, res_mut))
+
+    # Ensemble identification supports MetriplecticSINDy.
+    X2_ens = randn(rng, 2, 50)
+    dX2_ens = [-1.0 0.0; 0.0 -2.0] * X2_ens
+    er_m = ensemble_identify(SINDyData(X2_ens, dX2_ens),
+        MetriplecticSINDy(hamiltonian_basis(polyorder = 2);
+            metric = ConstantMetric([1.0 0.0; 0.0 1.0]), λ = 0.05);
+        nmodels = 5, fraction = 0.8, rng = Random.Xoshiro(42))
+    @test er_m.result isa MetriplecticSINDyResult
+    @test nterms(er_m) == 2
+    @test er_m.result.S_coefficients ≈ [0.0, 0.0, -0.5, 0.0, -1.0] atol = 1e-12
+
     # Pretty-printing coverage.
     @test occursin("Metriplectic SINDy result:", sprint(show, res))
     @test occursin(repr(parameters(res)), repr("text/plain", vf))
@@ -567,6 +738,13 @@ end
     @test hasvectorfield(m_prob)
     @test isconstantbracket(m_prob)
     @test !isconstantmetric(m_prob)
+    @test !hasinvariants(m_prob)
+
+    # Callers may still supply invariants explicitly.
+    m_prob_inv = MetriplecticODEProblem(res_m, (0.0, 0.5), 0.01, z0;
+        invariants = (H = functions(res_m).H,))
+    @test hasinvariants(m_prob_inv)
+    @test haskey(invariants(m_prob_inv), :H)
 
     mfuns = GeometricEquations.functions(m_prob)
     mparams = GeometricEquations.parameters(m_prob)
@@ -591,8 +769,9 @@ end
     m_sol_init = GeometricSolution(m_prob)
     @test SINDyData(m_sol_init) isa SINDyData
 
-    # ODEProblem(res_m, ...) integrates end-to-end with ImplicitMidpoint and round-trips.
+    # ODEProblem(res_m, ...) defaults to NullInvariants and integrates end-to-end.
     ode_m = ODEProblem(res_m, (0.0, 0.5), 0.01, z0)
+    @test !hasinvariants(ode_m)
     sol_m = integrate(ode_m, ImplicitMidpoint())
     @test sol_m isa GeometricSolution
     # Check thermodynamic properties along the integrated solution: H conserved, S non-decreasing.

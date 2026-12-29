@@ -270,14 +270,10 @@ function _metriplectic_grad_callback(grad_fn::GF, nd::Int, nparam::Int,
     end
 end
 
-function _metriplectic_default_invariants(mf::MetriplecticFunctions)
-    mf.H === nothing && return GeometricEquations.NullInvariants()
-    return (H = _metriplectic_H_callback(mf),)
-end
-
 """
     MetriplecticODEProblem(result::MetriplecticSINDyResult, timespan, timestep, ics...;
-                           parameters = (a = result.coefficients,), invariants = ..., kwargs...)
+                           parameters = (a = result.coefficients,),
+                           invariants = GeometricEquations.NullInvariants(), kwargs...)
 
 The identified metriplectic or purely dissipative gradient-flow system as a
 `GeometricEquations.MetriplecticODEProblem`.
@@ -285,12 +281,14 @@ The identified metriplectic or purely dissipative gradient-flow system as a
 Passes constant `P` / `G` matrices directly so `GeometricEquations.isconstantbracket` and
 `GeometricEquations.isconstantmetric` report `true`, and passes matrix-free actions for
 state-dependent structures. Attaches `H` and `∇H` (or `nothing` in purely dissipative mode),
-`S`, `∇S`, and the compiled [`MetriplecticSINDyVectorField`](@ref) as `v`.
+`S`, `∇S`, and the compiled [`MetriplecticSINDyVectorField`](@ref) as `v`. Defaults
+`invariants` to `GeometricEquations.NullInvariants()` because global energy conservation is
+not guaranteed by construction; callers may supply `invariants` explicitly.
 """
 function GeometricEquations.MetriplecticODEProblem(result::MetriplecticSINDyResult,
         timespan, timestep, ics...;
         parameters = (a = result.coefficients,),
-        invariants = _metriplectic_default_invariants(result.metriplectic),
+        invariants = GeometricEquations.NullInvariants(),
         kwargs...)
     mf = result.metriplectic
     nd = statedimension(mf)
@@ -315,15 +313,17 @@ end
 
 """
     ODEProblem(result::MetriplecticSINDyResult, timespan, timestep, ics...;
-               parameters = (a = result.coefficients,), invariants = ..., kwargs...)
+               parameters = (a = result.coefficients,),
+               invariants = GeometricEquations.NullInvariants(), kwargs...)
 
 The identified metriplectic or purely dissipative gradient-flow system as a
-`GeometricEquations.ODEProblem`, using [`MetriplecticSINDyVectorField`](@ref) and attaching
-the identified Hamiltonian `H(t, z, params)` as an invariant for coupled systems.
+`GeometricEquations.ODEProblem`, using [`MetriplecticSINDyVectorField`](@ref). Defaults
+`invariants` to `GeometricEquations.NullInvariants()` because global energy conservation is
+not guaranteed by construction; callers may supply `invariants` explicitly.
 """
 function GeometricEquations.ODEProblem(result::MetriplecticSINDyResult, timespan, timestep,
         ics...; parameters = (a = result.coefficients,),
-        invariants = _metriplectic_default_invariants(result.metriplectic),
+        invariants = GeometricEquations.NullInvariants(),
         kwargs...)
     mf = result.metriplectic
     nd = statedimension(mf)

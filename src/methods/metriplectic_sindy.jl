@@ -149,9 +149,10 @@ end
 GeometricBase.basis(method::MetriplecticSINDy) = (H = method.H_basis, S = method.S_basis)
 
 issymplectic(::MetriplecticSINDy) = false
-function isenergypreserving(method::MetriplecticSINDy)
-    return method.enforce_degeneracy && method.poisson !== nothing
-end
+# Sampled degeneracy enforcement (`enforce_degeneracy = true`) constrains `G(z) ∇H(z) = 0`
+# only on the training snapshots, so MetriplecticSINDy does not guarantee global energy
+# preservation by construction.
+isenergypreserving(::MetriplecticSINDy) = false
 isexplicit(::MetriplecticSINDy) = false
 isimplicit(::MetriplecticSINDy) = true
 
@@ -160,25 +161,20 @@ isimplicit(::MetriplecticSINDy) = true
 
 The outcome of [`identify`](@ref) with [`MetriplecticSINDy`](@ref).
 
-Stores the flat coefficient vector `coefficients = vcat(H_coefficients, S_coefficients)`,
-separate `H_coefficients` and `S_coefficients` vectors, the compiled
-[`MetriplecticFunctions`](@ref) in `metriplectic`, and the substituted symbolic potentials
-`H_expr` and `S_expr`.
+Stores the flat coefficient vector `coefficients = vcat(H_coefficients, S_coefficients)` and
+the compiled [`MetriplecticFunctions`](@ref) in `metriplectic`; the views `H_coefficients`
+and `S_coefficients` and the substituted symbolic potentials `H_expr` and `S_expr` are
+derived from `coefficients`.
 
 Convert to a `GeometricEquations.MetriplecticODEProblem` or `GeometricEquations.ODEProblem`
 to integrate the identified system.
 """
 struct MetriplecticSINDyResult{
     DT, CT <: AbstractVector{DT}, FT <: MetriplecticFunctions,
-    MT <: MetriplecticSINDy,
-    HXT <: Union{Nothing, Num}, SXT <: Union{Nothing, Num}}
+    MT <: MetriplecticSINDy}
     method::MT
     coefficients::CT
-    H_coefficients::Vector{DT}
-    S_coefficients::Vector{DT}
     metriplectic::FT
-    H_expr::HXT
-    S_expr::SXT
 
     function MetriplecticSINDyResult(method::MT, coefficients::CT,
             metriplectic::FT) where {
@@ -188,17 +184,34 @@ struct MetriplecticSINDyResult{
         length(coefficients) == metriplectic.nparam || throw(DimensionMismatch(
             "coefficients has length $(length(coefficients)), " *
             "expected $(metriplectic.nparam)"))
-        nH = metriplectic.nparam_H
-        nS = metriplectic.nparam_S
-        H_coeffs = nH == 0 ? DT[] : DT[coefficients[k] for k in 1:nH]
-        S_coeffs = DT[coefficients[nH + k] for k in 1:nS]
-        H_sym = _metriplectic_symbolic_potential(
-            metriplectic.H_expr, metriplectic.a_vars, coefficients)
-        S_sym = _metriplectic_symbolic_potential(
-            metriplectic.S_expr, metriplectic.a_vars, coefficients)
-        return new{DT, CT, FT, MT, typeof(H_sym), typeof(S_sym)}(
-            method, coefficients, H_coeffs, S_coeffs, metriplectic, H_sym, S_sym)
+        return new{DT, CT, FT, MT}(method, coefficients, metriplectic)
     end
+end
+
+function Base.propertynames(::MetriplecticSINDyResult, private::Bool = false)
+    return (:method, :coefficients, :H_coefficients, :S_coefficients,
+        :metriplectic, :H_expr, :S_expr)
+end
+
+function Base.getproperty(result::MetriplecticSINDyResult, name::Symbol)
+    if name === :H_coefficients
+        mf = getfield(result, :metriplectic)
+        coeffs = getfield(result, :coefficients)
+        return view(coeffs, 1:(mf.nparam_H))
+    elseif name === :S_coefficients
+        mf = getfield(result, :metriplectic)
+        coeffs = getfield(result, :coefficients)
+        return view(coeffs, (mf.nparam_H + 1):(mf.nparam))
+    elseif name === :H_expr
+        mf = getfield(result, :metriplectic)
+        return _metriplectic_symbolic_potential(
+            mf.H_expr, mf.a_vars, getfield(result, :coefficients))
+    elseif name === :S_expr
+        mf = getfield(result, :metriplectic)
+        return _metriplectic_symbolic_potential(
+            mf.S_expr, mf.a_vars, getfield(result, :coefficients))
+    end
+    return getfield(result, name)
 end
 
 GeometricBase.parameters(result::MetriplecticSINDyResult) = result.coefficients
@@ -217,13 +230,16 @@ The total number of nonzero Hamiltonian and entropy basis terms retained after s
 nterms(result::MetriplecticSINDyResult) = count(!iszero, result.coefficients)
 
 function GeometricBase.equations(result::MetriplecticSINDyResult)
-    result.S_expr === nothing && throw(ArgumentError(
+    mf = result.metriplectic
+    S_sym = _metriplectic_symbolic_potential(mf.S_expr, mf.a_vars, result.coefficients)
+    S_sym === nothing && throw(ArgumentError(
         "symbolic entropy expression is unavailable for this MetriplecticSINDyResult"))
-    if result.metriplectic.poisson !== nothing && result.H_expr === nothing
+    H_sym = _metriplectic_symbolic_potential(mf.H_expr, mf.a_vars, result.coefficients)
+    if mf.poisson !== nothing && H_sym === nothing
         throw(ArgumentError(
             "symbolic Hamiltonian expression is unavailable for this MetriplecticSINDyResult"))
     end
-    return (H = result.H_expr, S = result.S_expr)
+    return (H = H_sym, S = S_sym)
 end
 
 function Base.show(io::IO, result::MetriplecticSINDyResult)
@@ -334,8 +350,14 @@ end
 
 function (vf::MetriplecticSINDyVectorField)(dz, z)
     _validate_metriplectic_vf_state(dz, z, vf.statedim)
-    if _arrays_might_alias(dz, z)
+    alias_z = _arrays_might_alias(dz, z)
+    alias_c = _arrays_might_alias(dz, vf.coefficients)
+    if alias_z && alias_c
+        vf.fθ(dz, collect(z), collect(vf.coefficients))
+    elseif alias_z
         vf.fθ(dz, collect(z), vf.coefficients)
+    elseif alias_c
+        vf.fθ(dz, z, collect(vf.coefficients))
     else
         vf.fθ(dz, z, vf.coefficients)
     end
@@ -432,11 +454,12 @@ function _metriplectic_design_matrix(
     return Θ
 end
 
-struct _DegeneracyFactors{T, R}
+struct _DegeneracyFactors{T}
     R_H::Matrix{T}
-    tol_H::R
+    exps_H::Vector{Int}
     R_S::Matrix{T}
-    tol_S::R
+    exps_S::Vector{Int}
+    m_rows::Int
     nH::Int
     nS::Int
 end
@@ -444,28 +467,40 @@ end
 function _qr_degeneracy_factor(M::Matrix{T}, ::Type{T}) where {T}
     m, p = size(M)
     R = real(T)
-    (m == 0 || p == 0) && return (zeros(T, 0, p), zero(R))
+    (m == 0 || p == 0) && return (zeros(T, 0, p), zeros(Int, p))
     all(isfinite, M) || throw(ArgumentError(
         "degeneracy constraint matrix contains non-finite values"))
-    m_abs = zero(R)
-    @inbounds for x in M
-        ax = _abs_max(x)
-        ax > m_abs && (m_abs = ax)
-    end
-    iszero(m_abs) && return (zeros(T, 0, p), zero(R))
 
-    # Orthogonal QR reduction preserves `‖R_mat * a‖₂ == ‖M * a‖₂` for every vector `a`,
-    # including every sparse support restriction `M[:, active]`, without row-equilibration
-    # noise amplification.
-    e_max = exponent(m_abs)
-    M_scaled = e_max == 0 ? M : _ldexp.(M, -e_max)
+    # Equilibrate each nonzero column by an exact power of two so multi-scale bases
+    # cannot lose digits in Householder QR or mask smaller-scale constraints.
+    col_exps = zeros(Int, p)
+    M_scaled = Matrix{T}(undef, m, p)
+    any_nz = false
+    @inbounds for k in 1:p
+        c_max = zero(R)
+        for i in 1:m
+            ax = _abs_max(M[i, k])
+            ax > c_max && (c_max = ax)
+        end
+        if iszero(c_max)
+            for i in 1:m
+                M_scaled[i, k] = zero(T)
+            end
+        else
+            any_nz = true
+            ek = exponent(c_max)
+            col_exps[k] = ek
+            for i in 1:m
+                M_scaled[i, k] = _scale_pow2(M[i, k], R, -ek)
+            end
+        end
+    end
+    any_nz || return (zeros(T, 0, p), col_exps)
     R_mat = Matrix{T}(LinearAlgebra.qr(M_scaled).R)
-    σmax = first(LinearAlgebra.svdvals(R_mat))
-    tol = R(max(m, p)) * eps(R) * σmax
-    return (R_mat, tol)
+    return (R_mat, col_exps)
 end
 
-# Assemble orthogonal QR factors of the GENERIC degeneracy matrices
+# Assemble column-equilibrated orthogonal QR factors of the GENERIC degeneracy matrices
 # `G(z_j) ∇H(z_j; a_H) = 0` and `P(z_j) ∇S(z_j; a_S) = 0` over snapshots `xs`.
 function _build_degeneracy_factors(
         mfuns::MetriplecticFunctions, xs, ::Type{T}) where {T}
@@ -480,13 +515,14 @@ function _build_degeneracy_factors(
     nparam = mfuns.nparam
     R = real(T)
     t0 = zero(R)
+    m_rows = nd * N
 
     e_vec = zeros(T, nparam)
     params = (a = e_vec,)
     g_buf = Vector{T}(undef, nd)
     v_buf = Vector{T}(undef, nd)
 
-    M_H = Matrix{T}(undef, nd * N, nH)
+    M_H = Matrix{T}(undef, m_rows, nH)
     for k in 1:nH
         e_vec[k] = one(T)
         offset = 0
@@ -500,9 +536,9 @@ function _build_degeneracy_factors(
         end
         e_vec[k] = zero(T)
     end
-    R_H, tol_H = _qr_degeneracy_factor(M_H, T)
+    R_H, exps_H = _qr_degeneracy_factor(M_H, T)
 
-    M_S = Matrix{T}(undef, nd * N, nS)
+    M_S = Matrix{T}(undef, m_rows, nS)
     for l in 1:nS
         e_vec[nH + l] = one(T)
         offset = 0
@@ -516,57 +552,117 @@ function _build_degeneracy_factors(
         end
         e_vec[nH + l] = zero(T)
     end
-    R_S, tol_S = _qr_degeneracy_factor(M_S, T)
+    R_S, exps_S = _qr_degeneracy_factor(M_S, T)
 
-    return _DegeneracyFactors{T, R}(R_H, tol_H, R_S, tol_S, nH, nS)
+    return _DegeneracyFactors{T}(R_H, exps_H, R_S, exps_S, m_rows, nH, nS)
 end
 
 function _degeneracy_block_on_active(
-        R_mat::Matrix{T}, tol::R, act_cols::Vector{Int}) where {T, R}
-    (isempty(act_cols) || size(R_mat, 1) == 0 || iszero(tol)) &&
-        return zeros(T, 0, length(act_cols))
-    R_sub = R_mat[:, act_cols]
-    F = LinearAlgebra.svd(R_sub)
+        R_mat::Matrix{T}, col_exps::Vector{Int}, m_rows::Int,
+        act_cols::Vector{Int}) where {T}
+    n_act = length(act_cols)
+    (n_act == 0 || size(R_mat, 1) == 0) && return zeros(T, 0, n_act)
+    R = real(T)
+
+    nz_local = Int[]
+    nz_orig = Int[]
+    @inbounds for (j, orig_k) in enumerate(act_cols)
+        if any(!iszero, view(R_mat, :, orig_k))
+            push!(nz_local, j)
+            push!(nz_orig, orig_k)
+        end
+    end
+    k_nz = length(nz_local)
+    k_nz == 0 && return zeros(T, 0, n_act)
+
+    R_sub = R_mat[:, nz_orig]
+    F = LinearAlgebra.svd(R_sub; full = true)
+    σmax = F.S[1]
+    iszero(σmax) && return zeros(T, 0, n_act)
+    tol = R(max(m_rows, k_nz)) * eps(R) * σmax
     r = count(>(tol), F.S)
-    r == 0 && return zeros(T, 0, length(act_cols))
-    return Matrix{T}(F.Vt[1:r, :])
+    r == 0 && return zeros(T, 0, n_act)
+
+    C_out = zeros(T, r, n_act)
+    if r == k_nz
+        # Full column rank on the active nonzero columns: every constrained coordinate is
+        # identically zero, so emit exact unit rows with no cross-scale mixing.
+        @inbounds for i in 1:r
+            C_out[i, nz_local[i]] = one(T)
+        end
+        return C_out
+    end
+
+    # Rank-deficient case: map the scaled nullspace `V_0` back to physical coordinates
+    # `D⁻¹ V_0` after lower-triangularising in ascending-exponent row order so decoupled
+    # nullspace scales stay well-conditioned, then take its orthonormal complement.
+    n_null = k_nz - r
+    V0 = F.V[:, (r + 1):k_nz]
+    exps_nz = Int[col_exps[orig_k] for orig_k in nz_orig]
+    perm = sortperm(exps_nz)
+    V_perm = V0[perm, :]
+    F_tri = LinearAlgebra.qr(Matrix{T}(V_perm'))
+    W_perm = Matrix{T}(F_tri.R')
+
+    N_phys = zeros(T, k_nz, n_null)
+    @inbounds for j in 1:n_null
+        max_eff = typemin(Int)
+        for i in 1:k_nz
+            v = W_perm[i, j]
+            iszero(v) && continue
+            eff = exponent(_abs_max(v)) - exps_nz[perm[i]]
+            eff > max_eff && (max_eff = eff)
+        end
+        max_eff == typemin(Int) && continue
+        for i in 1:k_nz
+            v = W_perm[i, j]
+            iszero(v) && continue
+            N_phys[perm[i], j] = _scale_pow2(v, R, -exps_nz[perm[i]] - max_eff)
+        end
+    end
+
+    F_null = LinearAlgebra.qr(N_phys)
+    Q_full = LinearAlgebra.lmul!(F_null.Q, Matrix{T}(LinearAlgebra.I, k_nz, k_nz))
+    C_nz = Matrix{T}(Q_full[:, (n_null + 1):k_nz]')
+    @inbounds for j in 1:k_nz
+        col_idx = nz_local[j]
+        for i in 1:r
+            C_out[i, col_idx] = C_nz[i, j]
+        end
+    end
+    return C_out
 end
 
 # Build the exact active-support constraint system `(C_sub, d_sub)` combining the restricted
 # degeneracy conditions on `active` with any user-supplied `LinearConstraints`.
 function _active_constraints_pair(
-        deg::Union{Nothing, _DegeneracyFactors{T}},
+        deg::_DegeneracyFactors{T},
         user_C::Union{Nothing, Matrix{T}},
         user_d::Union{Nothing, Vector{T}},
         active::BitVector) where {T}
     n_act = count(active)
-    C_deg_sub = if deg === nothing
-        zeros(T, 0, n_act)
-    else
-        act_H = Int[]
-        act_S = Int[]
-        for k in 1:deg.nH
-            active[k] && push!(act_H, k)
-        end
-        for l in 1:deg.nS
-            active[deg.nH + l] && push!(act_S, l)
-        end
-        n_act_H = length(act_H)
-        C_H = _degeneracy_block_on_active(deg.R_H, deg.tol_H, act_H)
-        C_S = _degeneracy_block_on_active(deg.R_S, deg.tol_S, act_S)
-        rH = size(C_H, 1)
-        rS = size(C_S, 1)
-        C_d = zeros(T, rH + rS, n_act)
-        if rH > 0
-            C_d[1:rH, 1:n_act_H] .= C_H
-        end
-        if rS > 0
-            C_d[(rH + 1):(rH + rS), (n_act_H + 1):n_act] .= C_S
-        end
-        C_d
+    act_H = Int[]
+    act_S = Int[]
+    for k in 1:deg.nH
+        active[k] && push!(act_H, k)
+    end
+    for l in 1:deg.nS
+        active[deg.nH + l] && push!(act_S, l)
+    end
+    n_act_H = length(act_H)
+    C_H = _degeneracy_block_on_active(deg.R_H, deg.exps_H, deg.m_rows, act_H)
+    C_S = _degeneracy_block_on_active(deg.R_S, deg.exps_S, deg.m_rows, act_S)
+    rH = size(C_H, 1)
+    rS = size(C_S, 1)
+    r_deg = rH + rS
+    C_deg_sub = zeros(T, r_deg, n_act)
+    if rH > 0
+        C_deg_sub[1:rH, 1:n_act_H] .= C_H
+    end
+    if rS > 0
+        C_deg_sub[(rH + 1):r_deg, (n_act_H + 1):n_act] .= C_S
     end
 
-    r_deg = size(C_deg_sub, 1)
     if user_C === nothing || size(user_C, 1) == 0
         return (C_deg_sub, zeros(T, r_deg))
     end
@@ -642,16 +738,17 @@ end
 
 function _solve_linear_degeneracy_pass(
         act::BitVector, Θ_work::Matrix{T_eff}, b_work::Vector{T_eff},
-        deg_eff::_DegeneracyFactors{T_eff, R},
+        deg_eff::_DegeneracyFactors{T_eff},
         user_C::Union{Nothing, Matrix{T_eff}}, user_d::Union{Nothing, Vector{T_eff}},
-        s_eff::Union{Nothing, Vector{R}}, γ::Real, solver,
-        ::Type{T_eff}) where {T_eff, R}
+        s_eff::Union{Nothing, AbstractVector}, γ::Real, solver,
+        ::Type{T_eff}) where {T_eff}
+    R = real(T_eff)
     n_cols = size(Θ_work, 2)
-    n_act = count(act)
-    n_act == 0 && return zeros(T_eff, n_cols)
     C_sub, d_sub = _active_constraints_pair(deg_eff, user_C, user_d, act)
     s_sub = s_eff === nothing ? nothing : view(s_eff, act)
     cp = _constrained_parametrization(C_sub, d_sub, s_sub)
+    n_act = count(act)
+    n_act == 0 && return zeros(T_eff, n_cols)
     a_sol = zeros(T_eff, n_cols)
     if size(cp.Z_rot, 2) == 0
         a_sol[act] .= cp.a_p
@@ -667,16 +764,15 @@ end
 
 function _linear_metriplectic_sparsify_degeneracy(
         Θ::Matrix{T}, b::Vector{T}, method::MetriplecticSINDy,
-        deg::_DegeneracyFactors{T}, user_constraints, γ::Real, solver) where {T}
+        mfuns::MetriplecticFunctions, X_mat::Matrix{T},
+        user_constraints, γ::Real, solver) where {T}
     n_cols = size(Θ, 2)
     T_eff = _sindy_work_type(Θ, reshape(b, 1, :), γ, user_constraints)
     R = real(T_eff)
     Θ_work = T_eff === T ? copy(Θ) : Matrix{T_eff}(Θ)
     b_work = T_eff === T ? b : Vector{T_eff}(b)
-    deg_eff = T_eff === T ? deg :
-              _DegeneracyFactors{T_eff, R}(
-        Matrix{T_eff}(deg.R_H), R(deg.tol_H),
-        Matrix{T_eff}(deg.R_S), R(deg.tol_S), deg.nH, deg.nS)
+    X_eff = T_eff === T ? X_mat : Matrix{T_eff}(X_mat)
+    deg_eff = _build_degeneracy_factors(mfuns, eachcol(X_eff), T_eff)
 
     use_norm = normalize_columns(method)
     col_norms, s_eff = if use_norm
@@ -753,9 +849,8 @@ function sparsify(method::MetriplecticSINDy, mfuns::MetriplecticFunctions,
     b = vec(dX_mat)
     γ_eff = _linear_metriplectic_ridge(method, T, constraints)
     coeffs = if method.enforce_degeneracy && mfuns.poisson !== nothing
-        deg = _build_degeneracy_factors(mfuns, xs, T)
         _linear_metriplectic_sparsify_degeneracy(
-            Θ, b, method, deg, constraints, γ_eff, solver)
+            Θ, b, method, mfuns, X_mat, constraints, γ_eff, solver)
     else
         vec(_linear_sparsify(
             Θ, reshape(b, 1, :), sparsity_threshold(method), nloops(method),
@@ -827,9 +922,8 @@ function identify(problem::WeakData, method::MetriplecticSINDy;
 
     γ_eff = _linear_metriplectic_ridge(method, T, constraints)
     coeffs = if method.enforce_degeneracy && mfuns.poisson !== nothing
-        deg = _build_degeneracy_factors(mfuns, xs, T)
         _linear_metriplectic_sparsify_degeneracy(
-            G_M, b_M, method, deg, constraints, γ_eff, eff_solver)
+            G_M, b_M, method, mfuns, X_mat, constraints, γ_eff, eff_solver)
     else
         vec(_linear_sparsify(
             G_M, reshape(b_M, 1, :), sparsity_threshold(method), nloops(method),
@@ -846,7 +940,10 @@ function _solve_metriplectic_flow_pass(
         xs_T::Vector{Vector{T}}, ys_T::Vector{Vector{T}},
         flow_residual!, solver, ::Type{T}) where {T, R}
     n_act = count(active)
-    n_act == 0 && return zeros(T, nparam)
+    if n_act == 0
+        _nullspace_parametrization(C_sub, d_sub)
+        return zeros(T, nparam)
+    end
     # Place `C_sub` on the active columns so `_solve_hamiltonian_pass` consumes the exact
     # restricted constraint matrix without row-equilibration cross-talk from dropped columns.
     C_full = zeros(T, size(C_sub, 1), nparam)

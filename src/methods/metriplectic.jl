@@ -83,15 +83,15 @@ function _validate_symmetric_psd_matrix(
         end
 
         # Positive semidefiniteness check on the symmetrically averaged, exponent-scaled
-        # matrix so both large-magnitude and tiny-magnitude matrices stay well-conditioned.
-        exp_max = exponent(floatmax(R_acc)) - 2
-        e_psd = clamp(exponent(m_abs), -exp_max, exp_max)
-        s_psd = ldexp(one(R_acc), e_psd)
+        # matrix so both large-magnitude and subnormal matrices stay well-conditioned.
+        e_psd = exponent(m_abs)
         G_sym = Matrix{R_acc}(undef, n, n)
         @inbounds for j in 1:n
-            G_sym[j, j] = R_acc(G_f[j, j]) / s_psd
+            G_sym[j, j] = _scale_pow2(R_acc(G_f[j, j]), R_acc, -e_psd)
             for i in (j + 1):n
-                avg = (R_acc(G_f[i, j]) / s_psd + R_acc(G_f[j, i]) / s_psd) / R_acc(2)
+                gij = _scale_pow2(R_acc(G_f[i, j]), R_acc, -e_psd)
+                gji = _scale_pow2(R_acc(G_f[j, i]), R_acc, -e_psd)
+                avg = (gij + gji) / R_acc(2)
                 G_sym[i, j] = avg
                 G_sym[j, i] = avg
             end
@@ -101,9 +101,10 @@ function _validate_symmetric_psd_matrix(
         λ_max_abs = maximum(abs, evals)
         psd_tol = R_acc(64) * eps_eff * max(one(R_acc), λ_max_abs)
         if !(isfinite(λ_min) && λ_min ≥ -psd_tol)
-            λ_disp = λ_min * s_psd
-            tol_disp = psd_tol * s_psd
-            if isfinite(λ_disp) && isfinite(tol_disp)
+            λ_disp = _scale_pow2(λ_min, R_acc, e_psd)
+            tol_disp = _scale_pow2(psd_tol, R_acc, e_psd)
+            if isfinite(λ_disp) && isfinite(tol_disp) &&
+               (iszero(psd_tol) || !iszero(tol_disp))
                 throw(ArgumentError(
                     "$label must be positive semidefinite (minimum eigenvalue ≥ 0), " *
                     "got λ_min = $λ_disp (tolerance -$tol_disp)"))
