@@ -1265,3 +1265,41 @@ end
     @test_throws r"^NonlinearLeastSquaresSolver did not converge: code = STALLED" SparseIdentification._solve_parametric_step(
         ls_tiny, Float32[0.0, 0.0], s_nls, 1.0f-6)
 end
+
+@testset "Empty abstract-eltype SINDy preserves constraint and ridge precision" begin
+    Θ_empty = Matrix{Real}(undef, 0, 3)
+    ẋ_empty = Matrix{Real}(undef, 2, 0)
+    c_f32 = fixed(3, 1 => 1.5f0)
+    m_def = SINDy(CompoundBasis(polyorder = 1); λ = 0.05)
+
+    # Single LinearConstraints{Float32} determines working precision Float32 instead of Float64.
+    @test SparseIdentification._sindy_work_type(Θ_empty, ẋ_empty, 0.0, c_f32) === Float32
+    Ξ_c = SparseIdentification.sparsify(
+        m_def, Θ_empty, ẋ_empty, JuliaLeastSquare(); constraints = c_f32)
+    @test Ξ_c isa Matrix{Float32}
+    @test size(Ξ_c) == (3, 2)
+    @test Ξ_c[1, 1] == 1.5f0 && Ξ_c[1, 2] == 1.5f0
+
+    # Per-component constraint vector with Float32 entry also preserves Float32.
+    c_vec = Union{Nothing, LinearConstraints}[nothing, c_f32]
+    @test SparseIdentification._sindy_work_type(Θ_empty, ẋ_empty, 0.0, c_vec) === Float32
+    Ξ_v = SparseIdentification.sparsify(
+        m_def, Θ_empty, ẋ_empty, JuliaLeastSquare(); constraints = c_vec)
+    @test Ξ_v isa Matrix{Float32}
+    @test size(Ξ_v) == (3, 2)
+    @test Ξ_v[1, 2] == 1.5f0
+
+    # Nonzero Float32 ridge penalty γ on empty abstract operands preserves Float32.
+    @test SparseIdentification._sindy_work_type(Θ_empty, ẋ_empty, 0.1f0, nothing) ===
+          Float32
+    Ξ_g = SparseIdentification.sparsify(
+        SINDy(CompoundBasis(polyorder = 1); λ = 0.05f0, γ = 0.1f0),
+        Θ_empty, ẋ_empty, JuliaLeastSquare())
+    @test Ξ_g isa Matrix{Float32}
+    @test size(Ξ_g) == (3, 2)
+
+    # Without Float32 constraints or ridge, empty abstract operands default to Float64.
+    @test SparseIdentification._sindy_work_type(Θ_empty, ẋ_empty, 0.0, nothing) === Float64
+    @test SparseIdentification._sindy_work_type(
+        Θ_empty, ẋ_empty, 0.0, exclude(3, 1)) === Float64
+end
