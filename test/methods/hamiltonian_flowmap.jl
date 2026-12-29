@@ -666,9 +666,11 @@ end
             for st in (
                 ImplicitMidpointStep(; solver = Newton()),
                 ImplicitMidpointStep(; solver = Picard()),
+                ImplicitMidpointStep(; solver = Picard(; damping = 0.5)),
                 ImplicitMidpointStep(; nsubsteps = 2, solver = Newton()),
                 Gauss2Step(; solver = Newton()),
                 Gauss2Step(; solver = Picard()),
+                Gauss2Step(; solver = Picard(; damping = 0.5)),
                 Gauss2Step(; nsubsteps = 2, solver = Newton()))
                 @test _check_zero_alloc(T, N, st, hf_can, a_can, Δt) == 0
             end

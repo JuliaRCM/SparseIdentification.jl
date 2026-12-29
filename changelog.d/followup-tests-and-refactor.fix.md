@@ -9,4 +9,4 @@
 - **Validate symplectic and Poisson structures during `pareto_sweep` residual evaluation and deduplicate weak Hamiltonian assembly.**
   `pareto_sweep` now reuses the shared weak Hamiltonian assembly helper from weak-form
   identification and validates `HamiltonianSINDy` structure matrices on held-out `SINDyData`,
-  `WeakData`, and `TrajectoryData` evaluation sets.
+  `WeakData`, and `TrajectoryData` evaluation sets under `:aicc` and `:bic` residual evaluation.
