@@ -1,4 +1,4 @@
-using AbstractNeuralNetworks: NestedSymbolicChain, PolynomialLayer
+using AbstractNeuralNetworks: Linear, NestedSymbolicChain, PolynomialLayer
 using GeometricBase: GeometricBase, interface_violations
 using GeometricEquations: GeometricEquations, HODEProblem, ODEProblem
 using GeometricIntegrators: ImplicitMidpoint, integrate
@@ -3076,9 +3076,11 @@ end
         # Ensure B∇H differs from raw ∇H = [1.4 q, 2.6 p].
         @test !(ż_vals ≈ T[1.4 * zv[1], 2.6 * zv[2]])
 
-        # ODEProblem attaches symbolic equations to its vector field.
+        # ODEProblem attaches live symbolic equations synced with prob.functions.v.coefficients.
         prob_can = ODEProblem(res_can, (zero(T), one(T)), T(0.1), zv)
         @test isequal(equations(prob_can.functions.v), ż_eq)
+        prob_can.functions.v.coefficients .= zero(T)
+        @test all(e -> isequal(e, Num(0)), equations(prob_can.functions.v))
 
         # All-zero coefficients give exact Num(0) and [Num(0), Num(0)].
         res_zero = HamiltonianSINDyResult(
@@ -3136,11 +3138,16 @@ end
     @test_throws r"^ArgumentError: symbolic equations are unavailable for this HamiltonianSINDyVectorField" equations(
         vf_num)
 
-    # 5) Raw 3-arg HamiltonianSINDyVectorField without symbolic expressions throws.
+    # 5) Raw 3-arg HamiltonianSINDyVectorField without symbolic expressions throws,
+    #    and 5-arg constructor validates a_vars length against coefficients.
     hf_raw = hamiltonian_functions(1, 2, 0)
     vf_raw = HamiltonianSINDyVectorField(ones(hf_raw.nparam), hf_raw.ż, 2)
     @test_throws r"^ArgumentError: symbolic equations are unavailable for this HamiltonianSINDyVectorField" equations(
         vf_raw)
+    @test_throws r"^DimensionMismatch: a_vars has length 2, expected 5 to match coefficients$" HamiltonianSINDyVectorField(
+        ones(5), hf_raw.ż, 2, hf_raw.ż_expr, hf_raw.a_vars[1:2])
+    @test_throws r"^DimensionMismatch: a_vars has length 5, expected 2 to match coefficients$" HamiltonianSINDyVectorField(
+        ones(2), hf_raw.ż, 2, hf_raw.ż_expr, hf_raw.a_vars)
 
     # 6) Defensive copy of caller coefficients & synchronization of equations(vf) with vf.coefficients.
     let
@@ -3170,5 +3177,63 @@ end
         dz_ch = zeros(2)
         hf_ch.ż(dz_ch, [1.5, -0.7], [0.0, 0.0, 0.5, 0.0, 0.5])
         @test isapprox(dz_ch, [-0.7, -1.5]; rtol = 8 * eps(Float64))
+    end
+
+    # 8) Parametric Chain HamiltonianSINDy with ConstantStructure (real & complex) and
+    #    PoissonStructure (symbolic & numeric-only).
+    let
+        ch3 = NestedSymbolicChain(
+            PolynomialLayer(3, 2; include_constant = false), Linear(9, 1))
+        res_p_const = identify(SINDyData(X3, dX3),
+            HamiltonianSINDy(ch3; λ = 0.05, structure = ConstantStructure(B_const)))
+        vf_p_const = HamiltonianSINDyVectorField(res_p_const)
+        @test equations(res_p_const) isa Num
+        ż_pc = equations(vf_p_const)
+        @test ż_pc isa Vector{Num}
+        @test length(ż_pc) == 3
+        dz_pc = zeros(3)
+        vf_p_const(dz_pc, zv3)
+        @test isapprox(dz_pc, B_const * ∇H3(zv3); atol = 1e-6)
+        @test isapprox(
+            [Symbolics.value(substitute(e, subs3; fold = Val(true))) for e in ż_pc], dz_pc;
+            rtol = 8 * eps(Float64), atol = 8 * eps(Float64))
+
+        # Complex ConstantStructure with parametric Chain hits non-real _ConstantPoissonField branch.
+        ch2 = NestedSymbolicChain(
+            PolynomialLayer(2, 2; include_constant = false), Linear(5, 1))
+        B_im = ComplexF64[0 im; -im 0]
+        dX2_im = vcat(X2_64[2:2, :], -X2_64[1:1, :])
+        res_p_im = identify(SINDyData(X2_64, dX2_im),
+            HamiltonianSINDy(ch2; λ = 0.05, structure = ConstantStructure(B_im)))
+        vf_p_im = HamiltonianSINDyVectorField(res_p_im)
+        @test eltype(parameters(res_p_im)) === ComplexF64
+        @test equations(res_p_im) isa Num
+        @test_throws r"^ArgumentError: symbolic equations are unavailable for this HamiltonianSINDyVectorField" equations(
+            vf_p_im)
+
+        # Symbolic PoissonStructure with parametric Chain.
+        res_p_rb = identify(SINDyData(X3, dX_rb),
+            HamiltonianSINDy(ch3; λ = 0.05, structure = PoissonStructure(B_rb)))
+        vf_p_rb = HamiltonianSINDyVectorField(res_p_rb)
+        @test equations(res_p_rb) isa Num
+        ż_prb = equations(vf_p_rb)
+        @test ż_prb isa Vector{Num}
+        dz_prb = zeros(3)
+        vf_p_rb(dz_prb, zv3)
+        @test isapprox(dz_prb, B_rb(zv3) * ∇H3(zv3); atol = 1e-6)
+        @test isapprox(
+            [Symbolics.value(substitute(e, subs3; fold = Val(true))) for e in ż_prb],
+            dz_prb; rtol = 8 * eps(Float64), atol = 8 * eps(Float64))
+
+        # Numeric-only PoissonStructure with parametric Chain hits _NumericPoissonField branch.
+        res_p_num = identify(SINDyData(X3, dX_rb),
+            HamiltonianSINDy(ch3; λ = 0.05, structure = PoissonStructure(B_num_only)))
+        vf_p_num = HamiltonianSINDyVectorField(res_p_num)
+        dz_pnum = zeros(3)
+        vf_p_num(dz_pnum, zv3)
+        @test isapprox(dz_pnum, B_rb(zv3) * ∇H3(zv3); atol = 1e-6)
+        @test equations(res_p_num) isa Num
+        @test_throws r"^ArgumentError: symbolic equations are unavailable for this HamiltonianSINDyVectorField" equations(
+            vf_p_num)
     end
 end

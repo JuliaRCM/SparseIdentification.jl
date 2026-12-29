@@ -400,11 +400,8 @@ function _build_noncanonical_basis_grad(basis::Union{AbstractBasis, Chain}, nd::
     return (z, a, H, ∇H, Hfun, nparam)
 end
 
-function _build_hamiltonian_functions(
-        basis::Union{AbstractBasis, Chain}, nd::Int, s::ConstantStructure)
-    nd == size(s.B, 1) || throw(DimensionMismatch(
-        "state dimension $nd does not match ConstantStructure matrix size $(size(s.B))"))
-    z, a, H_expr, ∇H, Hfun, nparam = _build_noncanonical_basis_grad(basis, nd)
+function _compile_noncanonical_hamiltonian(
+        z, a, H_expr, ∇H, Hfun, nd::Int, nparam::Int, s::ConstantStructure)
     if eltype(s.B) <: Real
         ż_expr = Num.(s.B * ∇H)
         ż = @RuntimeGeneratedFunction(build_function(ż_expr, z, a)[2])
@@ -418,11 +415,8 @@ function _build_hamiltonian_functions(
     end
 end
 
-function _build_hamiltonian_functions(
-        basis::Union{AbstractBasis, Chain}, nd::Int, s::PoissonStructure)
-    nd ≥ 2 || throw(ArgumentError(
-        "state dimension must be ≥ 2 for PoissonStructure, got $nd"))
-    z, a, H_expr, ∇H, Hfun, nparam = _build_noncanonical_basis_grad(basis, nd)
+function _compile_noncanonical_hamiltonian(
+        z, a, H_expr, ∇H, Hfun, nd::Int, nparam::Int, s::PoissonStructure)
     B_sym = _try_symbolic_poisson_matrix(s.B, z, nd)
     if B_sym !== nothing
         ż_expr = Num.(B_sym * ∇H)
@@ -435,6 +429,22 @@ function _build_hamiltonian_functions(
         return HamiltonianFunctions(
             Hfun, nothing, nothing, ż, 0, nd, nparam, s, a, H_expr, nothing)
     end
+end
+
+function _build_hamiltonian_functions(
+        basis::Union{AbstractBasis, Chain}, nd::Int, s::ConstantStructure)
+    nd == size(s.B, 1) || throw(DimensionMismatch(
+        "state dimension $nd does not match ConstantStructure matrix size $(size(s.B))"))
+    z, a, H_expr, ∇H, Hfun, nparam = _build_noncanonical_basis_grad(basis, nd)
+    return _compile_noncanonical_hamiltonian(z, a, H_expr, ∇H, Hfun, nd, nparam, s)
+end
+
+function _build_hamiltonian_functions(
+        basis::Union{AbstractBasis, Chain}, nd::Int, s::PoissonStructure)
+    nd ≥ 2 || throw(ArgumentError(
+        "state dimension must be ≥ 2 for PoissonStructure, got $nd"))
+    z, a, H_expr, ∇H, Hfun, nparam = _build_noncanonical_basis_grad(basis, nd)
+    return _compile_noncanonical_hamiltonian(z, a, H_expr, ∇H, Hfun, nd, nparam, s)
 end
 
 function _build_parametric_hamiltonian_functions(
@@ -472,61 +482,33 @@ function _build_parametric_hamiltonian_functions(
         Hfun, vfun, ffun, ż, d, nd, nparam, s, a_vec, H_expr, ż_expr)
 end
 
-function _build_parametric_hamiltonian_functions(
-        chain::Chain, nd::Int, s::ConstantStructure, layout)
-    nd == size(s.B, 1) || throw(DimensionMismatch(
-        "state dimension $nd does not match ConstantStructure matrix size $(size(s.B))"))
+function _build_parametric_noncanonical_grad(chain::Chain, nd::Int, layout)
     nparam = parameterlength(chain)
     z = _symbolic_state(nd)
     a = Symbolics.variables(:a, 1:nparam)
-
     ps_sym = unflatten(layout, a)
     H_expr = Num(chain(z, ps_sym)[1])
     Dz = Differential.(z)
     ∇H = [expand_derivatives(dz(H_expr)) for dz in Dz]
     H_raw = @RuntimeGeneratedFunction(build_function(H_expr, z, a))
     Hfun = (t, z_in, params) -> H_raw(z_in, params.a)
+    return (z, a, H_expr, ∇H, Hfun, nparam)
+end
 
-    if eltype(s.B) <: Real
-        ż_expr = Num.(s.B * ∇H)
-        ż = @RuntimeGeneratedFunction(build_function(ż_expr, z, a)[2])
-        return HamiltonianFunctions(
-            Hfun, nothing, nothing, ż, 0, nd, nparam, s, a, H_expr, ż_expr)
-    else
-        ∇H_fn = @RuntimeGeneratedFunction(build_function(∇H, z, a)[2])
-        ż = _ConstantPoissonField(copy(s.B), ∇H_fn)
-        return HamiltonianFunctions(
-            Hfun, nothing, nothing, ż, 0, nd, nparam, s, a, H_expr, nothing)
-    end
+function _build_parametric_hamiltonian_functions(
+        chain::Chain, nd::Int, s::ConstantStructure, layout)
+    nd == size(s.B, 1) || throw(DimensionMismatch(
+        "state dimension $nd does not match ConstantStructure matrix size $(size(s.B))"))
+    z, a, H_expr, ∇H, Hfun, nparam = _build_parametric_noncanonical_grad(chain, nd, layout)
+    return _compile_noncanonical_hamiltonian(z, a, H_expr, ∇H, Hfun, nd, nparam, s)
 end
 
 function _build_parametric_hamiltonian_functions(
         chain::Chain, nd::Int, s::PoissonStructure, layout)
     nd ≥ 2 || throw(ArgumentError(
         "state dimension must be ≥ 2 for PoissonStructure, got $nd"))
-    nparam = parameterlength(chain)
-    z = _symbolic_state(nd)
-    a = Symbolics.variables(:a, 1:nparam)
-
-    ps_sym = unflatten(layout, a)
-    H_expr = Num(chain(z, ps_sym)[1])
-    Dz = Differential.(z)
-    ∇H = [expand_derivatives(dz(H_expr)) for dz in Dz]
-    H_raw = @RuntimeGeneratedFunction(build_function(H_expr, z, a))
-    Hfun = (t, z_in, params) -> H_raw(z_in, params.a)
-
-    B_sym = _try_symbolic_poisson_matrix(s.B, z, nd)
-    if B_sym !== nothing
-        ż_expr = Num.(B_sym * ∇H)
-        ż = @RuntimeGeneratedFunction(build_function(ż_expr, z, a)[2])
-        return HamiltonianFunctions(
-            Hfun, nothing, nothing, ż, 0, nd, nparam, s, a, H_expr, ż_expr)
-    else
-        ∇H_fn = @RuntimeGeneratedFunction(build_function(∇H, z, a)[2])
-        ż = _NumericPoissonField(s.B, ∇H_fn, nd)
-        return HamiltonianFunctions(
-            Hfun, nothing, nothing, ż, 0, nd, nparam, s, a, H_expr, nothing)
-    end
+    z, a, H_expr, ∇H, Hfun, nparam = _build_parametric_noncanonical_grad(chain, nd, layout)
+    return _compile_noncanonical_hamiltonian(z, a, H_expr, ∇H, Hfun, nd, nparam, s)
 end
 
 function _hamiltonian_symbolic_subs(a_vars::Vector{Num}, coeffs::AbstractVector)
@@ -538,12 +520,6 @@ function _hamiltonian_symbolic_H(hfuns::HamiltonianFunctions, coeffs::AbstractVe
     (hfuns.H_expr === nothing || hfuns.a_vars === nothing) && return nothing
     subs = _hamiltonian_symbolic_subs(hfuns.a_vars, coeffs)
     return Num(substitute(hfuns.H_expr, subs))
-end
-
-function _hamiltonian_symbolic_ż(hfuns::HamiltonianFunctions, coeffs::AbstractVector)
-    (hfuns.ż_expr === nothing || hfuns.a_vars === nothing) && return nothing
-    subs = _hamiltonian_symbolic_subs(hfuns.a_vars, coeffs)
-    return Num[Num(substitute(e, subs)) for e in hfuns.ż_expr]
 end
 
 function hamiltonian_functions(d::Int, polyorder::Int, trig_wave_num::Int;

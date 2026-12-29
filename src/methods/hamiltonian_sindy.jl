@@ -1153,6 +1153,11 @@ struct HamiltonianSINDyVectorField{
         Base.require_one_based_indexing(coefficients)
         statedim ≥ 2 || throw(ArgumentError(
             "HamiltonianSINDyVectorField state dimension must be ≥ 2, got $statedim"))
+        if a_vars !== nothing && length(a_vars) != length(coefficients)
+            throw(DimensionMismatch(
+                "a_vars has length $(length(a_vars)), expected $(length(coefficients)) " *
+                "to match coefficients"))
+        end
         coeffs_copy = copy(coefficients)
         new{DT, typeof(coeffs_copy), GHT, AT, SZT}(
             coeffs_copy, fθ, statedim, a_vars, symbolic_ż)

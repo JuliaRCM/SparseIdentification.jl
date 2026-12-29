@@ -656,11 +656,16 @@ function symbolic_chain(result::SINDyResult)
     b = basis(result)
     if b isa Chain && parameterlength(b) > 0
         θ = parameters(result)
+        θ isa AbstractVector || throw(ArgumentError(
+            "symbolic_chain for a parametric Chain requires a coefficient vector, " *
+            "got $(typeof(θ))"))
         Base.require_one_based_indexing(θ)
         n_p = parameterlength(b)
         length(θ) == n_p || throw(DimensionMismatch(
             "coefficients has length $(length(θ)), expected $n_p"))
-        T_tmpl = real(float(eltype(θ)))
+        T_el = _element_type(θ)
+        T_tmpl = (T_el !== Union{} && isconcretetype(T_el) && T_el <: Number) ?
+                 real(float(T_el)) : Float64
         ps_template = initialparameters(
             Random.Xoshiro(0), GlorotUniform(), b, CPU(), T_tmpl)
         _, layout = flatten(T_tmpl, ps_template)
@@ -668,6 +673,8 @@ function symbolic_chain(result::SINDyResult)
     end
 
     Ξ = parameters(result)
+    Ξ isa AbstractMatrix || throw(ArgumentError(
+        "symbolic_chain requires a coefficient matrix, got $(typeof(Ξ))"))
     Base.require_one_based_indexing(Ξ)
     n_terms, d = size(Ξ)
     n_terms ≥ 1 || throw(ArgumentError(
@@ -709,14 +716,19 @@ end
 
 function _sindy_equations(b::Union{AbstractBasis, Chain}, coefficients::AbstractArray)
     Base.require_one_based_indexing(coefficients)
-    ET_sym = eltype(coefficients) <: Complex ? Complex{Num} : Num
+    T_coeff = _element_type(coefficients)
+    ET_sym = (T_coeff !== Union{} && T_coeff <: Complex) ? Complex{Num} : Num
     if b isa Chain && parameterlength(b) > 0
+        coefficients isa AbstractVector || throw(ArgumentError(
+            "equations for a parametric Chain requires a coefficient vector, " *
+            "got $(typeof(coefficients))"))
         n_p = parameterlength(b)
         length(coefficients) == n_p || throw(DimensionMismatch(
             "coefficients has length $(length(coefficients)), expected $n_p"))
         d = input_dimension(b)
         z = _symbolic_state(d)
-        T_tmpl = real(float(eltype(coefficients)))
+        T_tmpl = (T_coeff !== Union{} && isconcretetype(T_coeff) && T_coeff <: Number) ?
+                 real(float(T_coeff)) : Float64
         ps_template = initialparameters(
             Random.Xoshiro(0), GlorotUniform(), b, CPU(), T_tmpl)
         _, layout = flatten(T_tmpl, ps_template)
@@ -730,6 +742,8 @@ function _sindy_equations(b::Union{AbstractBasis, Chain}, coefficients::Abstract
         return ET_sym.(b(collect(z), ps_sym))
     end
 
+    coefficients isa AbstractMatrix || throw(ArgumentError(
+        "equations requires a coefficient matrix, got $(typeof(coefficients))"))
     n_terms, d = size(coefficients)
     z = _symbolic_state(d)
     φ = basis_functions(b, z)
@@ -882,13 +896,35 @@ SINDyVectorField(result::SINDyResult) = SINDyVectorField(basis(result), result.c
 
 GeometricBase.equations(vf::SINDyVectorField) = _sindy_equations(vf.basis, vf.coefficients)
 
+@inline _unwrap_state(x) = x
+@inline _unwrap_state(x::GeometricBase.StateVariable) = _unwrap_state(parent(x))
+
 @inline function _root_parent(x)
     p = parent(x)
     return p === x ? x : _root_parent(p)
 end
 
+@inline _any_disjoint(::Tuple{}, ::Tuple{}) = false
+@inline function _any_disjoint(a::Tuple, b::Tuple)
+    isdisjoint(first(a), first(b)) || _any_disjoint(Base.tail(a), Base.tail(b))
+end
+
+@inline function _disjoint_subarrays(a::SubArray, b::SubArray)
+    _unwrap_state(parent(a)) === _unwrap_state(parent(b)) || return false
+    ia = parentindices(a)
+    ib = parentindices(b)
+    length(ia) == length(ib) || return false
+    return _any_disjoint(ia, ib)
+end
+@inline _disjoint_subarrays(_, _) = false
+
 @inline function _arrays_might_alias(a, b)
-    return (a === b) || (_root_parent(a) === _root_parent(b))
+    a === b && return true
+    ua = _unwrap_state(a)
+    ub = _unwrap_state(b)
+    ua === ub && return true
+    _root_parent(ua) === _root_parent(ub) || return false
+    return !_disjoint_subarrays(ua, ub)
 end
 
 function (vf::SINDyVectorField)(dy, y)

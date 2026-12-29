@@ -922,6 +922,21 @@ end
         @test min_allocated(vf, sv_dy, zero(T), sv_y, nothing) == 0
         @test collect(sv_dy) ≈ dy rtol=(8 * eps(T))
 
+        # Disjoint views of one backing buffer do not alias and allocate 0 B.
+        buf = T[0, 0, y[1], y[2]]
+        dy_v = view(buf, 1:2)
+        y_v = view(buf, 3:4)
+        @test !SparseIdentification._arrays_might_alias(dy_v, y_v)
+        @test min_allocated(vf, dy_v, y_v) == 0
+        @test isapprox(dy_v, dy; rtol = 8 * eps(T))
+
+        sv_buf = StateVariable(T[0, 0, y[1], y[2]])
+        sv_dy_v = view(sv_buf, 1:2)
+        sv_y_v = view(sv_buf, 3:4)
+        @test !SparseIdentification._arrays_might_alias(sv_dy_v, sv_y_v)
+        @test min_allocated(vf, sv_dy_v, sv_y_v) == 0
+        @test isapprox(sv_dy_v, dy; rtol = 8 * eps(T))
+
         # All-zero Ξ allocates 0 B on both Vector{T} and StateVariable{T}.
         vf_zero = SINDyVectorField(basis, zeros(T, nterms(basis, 2), 2))
         dy_z = ones(T, 2)
@@ -996,6 +1011,22 @@ end
         vf_al32(sv_ref, sv_same)
         vf_al32(sv_same, sv_same)
         @test isapprox(collect(sv_same), collect(sv_ref); rtol = 8 * eps(Float32))
+
+        # StateVariable aliasing its backing Vector is detected and evaluated safely.
+        raw_alias = Float32[1.5, -2.3]
+        sv_alias = StateVariable(raw_alias)
+        @test SparseIdentification._arrays_might_alias(sv_alias, raw_alias)
+        vf_al32(sv_alias, raw_alias)
+        @test isapprox(collect(sv_alias), collect(sv_ref); rtol = 8 * eps(Float32))
+
+        # Overlapping views of a StateVariable are detected and evaluated safely.
+        sv_ov_buf = StateVariable(Float32[1.0, 2.0, 3.0])
+        dy_sv_ov_ref = zeros(Float32, 2)
+        vf_al32(dy_sv_ov_ref, Float32[1.0, 2.0])
+        @test SparseIdentification._arrays_might_alias(
+            view(sv_ov_buf, 2:3), view(sv_ov_buf, 1:2))
+        vf_al32(view(sv_ov_buf, 2:3), view(sv_ov_buf, 1:2))
+        @test isapprox(collect(sv_ov_buf)[2:3], dy_sv_ov_ref; rtol = 8 * eps(Float32))
 
         c_al = NestedSymbolicChain(PolynomialLayer(2, 1), Linear(2, 2))
         vf_c_al = SINDyVectorField(c_al, [-0.3, -1.9, 1.7, -0.2])
@@ -1075,7 +1106,7 @@ end
     @test_throws r"^DimensionMismatch: coefficients has 3 rows, expected 2 for Chain$" symbolic_chain(
         SINDyResult(SINDy(ch_dim2), zeros(3, 2)))
 
-    # Parametric Chain validates 1-based indexing and length in symbolic_chain and equations.
+    # Parametric Chain validates 1-based indexing, shape, and length in symbolic_chain and equations.
     c_int = NestedSymbolicChain(PolynomialLayer(2, 1; include_constant = false), Linear(2, 2))
     @test_throws r"^ArgumentError: offset arrays are not supported" symbolic_chain(
         SINDyResult(SINDy(c_int), ZeroBasedSINDyVFVec([1.0, 0.0, 2.0, -3.0])))
@@ -1083,6 +1114,14 @@ end
         SINDyResult(SINDy(c_int), ZeroBasedSINDyVFVec([1.0, 0.0, 2.0, -3.0])))
     @test_throws r"^DimensionMismatch: coefficients has length 2, expected 4$" symbolic_chain(
         SINDyResult(SINDy(c_int), [1.0, 2.0]))
+    @test_throws r"^ArgumentError: symbolic_chain for a parametric Chain requires a coefficient vector" symbolic_chain(
+        SINDyResult(SINDy(c_int), reshape(Float64[1, 2, 3, 4], 2, 2)))
+    @test_throws r"^ArgumentError: equations for a parametric Chain requires a coefficient vector" equations(
+        SINDyResult(SINDy(c_int), reshape(Float64[1, 2, 3, 4], 2, 2)))
+    @test_throws r"^ArgumentError: symbolic_chain requires a coefficient matrix" symbolic_chain(
+        SINDyResult(SINDy(CompoundBasis(polyorder = 1)), Float64[1.0, 2.0, 3.0]))
+    @test_throws r"^ArgumentError: equations requires a coefficient matrix" equations(
+        SINDyResult(SINDy(CompoundBasis(polyorder = 1)), Float64[1.0, 2.0, 3.0]))
 
     # Parametric Chain with integer coefficients preserves Int element type in symbolic_chain and equations.
     res_p_int = SINDyResult(SINDy(c_int), Int[1, 0, 2, -3])
@@ -1146,6 +1185,19 @@ end
         @test length(eqs_pc) == 2
         @test isequal(equations(SINDyVectorField(res_pc)), eqs_pc)
     end
+
+    # Abstract-eltype Number containers holding complex entries return Vector{Complex{Num}}.
+    eqs_num_c = equations(SINDyResult(
+        SINDy(CompoundBasis(polyorder = 1)), Number[1+im 0; 0 1; 0 0]))
+    @test eqs_num_c isa Vector{Complex{Num}}
+    @test length(eqs_num_c) == 2
+    @test isequal(eqs_num_c[1], Complex{Num}(1, 1))
+    @test isequal(eqs_num_c[2], Complex{Num}(z_sym[1], 0))
+
+    ch_nc = NestedSymbolicChain(PolynomialLayer(2, 1), Linear(2, 2))
+    eqs_pnc = equations(SINDyResult(SINDy(ch_nc), Number[1 + im, 0, 2, 3 - im]))
+    @test eqs_pnc isa Vector{Complex{Num}}
+    @test length(eqs_pnc) == 2
 end
 
 @testset "Parametric Chain SINDy unit checks" begin

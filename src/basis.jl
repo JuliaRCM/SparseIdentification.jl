@@ -77,10 +77,19 @@ function _abs_pow_numeric(u, k::Integer)
     end
 end
 _abs_pow_numeric(u, k) = float(abs(u))^(-k)
+function _negate_symbolic_power(k)
+    if k isa Bool
+        return -Int(k)
+    elseif k isa Unsigned
+        return -signed(widen(k))
+    elseif k isa _BitSigned && k == typemin(typeof(k))
+        return -widen(k)
+    else
+        return -k
+    end
+end
 function (f::_AbsPow)(u::Num)
-    k = f.k
-    exp_val = (k isa _BitSigned && k == typemin(typeof(k))) ? -widen(k) : -k
-    return abs(u)^exp_val
+    return abs(u)^_negate_symbolic_power(f.k)
 end
 (f::_AbsPow)(u) = _abs_pow_numeric(u, f.k)
 Base.:(==)(a::_AbsPow, b::_AbsPow) = a.k == b.k
@@ -844,6 +853,14 @@ function evaluate(data::AbstractVector{<:AbstractVector}, basis::AbstractBasis)
         Val(isconcretetype(eltype(eltype(data)))), data, basis, d, n)
 end
 
+@inline function _needs_chain_widen(::Type{T_cur}, yi) where {T_cur}
+    T_i = eltype(yi)
+    T_i === T_cur && return false
+    promote_type(T_cur, T_i) === T_cur && return false
+    T_actual = isconcretetype(T_i) ? T_i : _element_type(yi)
+    return T_actual !== T_cur && promote_type(T_cur, T_actual) !== T_cur
+end
+
 function _chain_eval_matrix_widen(
         chain::Chain, ps, snapshots, Θ_prev::Matrix{T_prev},
         start_i::Int, y_start) where {T_prev}
@@ -853,18 +870,22 @@ function _chain_eval_matrix_widen(
     if !isconcretetype(T_new)
         return _eval_heterogeneous_matrix(chain, ps, snapshots)
     end
-    Θ = Matrix{T_new}(undef, n_snaps, n_terms)
-    @inbounds for r in 1:(start_i - 1), k in 1:n_terms
+    Θ = if T_new === T_prev
+        Θ_prev
+    else
+        M = Matrix{T_new}(undef, n_snaps, n_terms)
+        @inbounds for r in 1:(start_i - 1), k in 1:n_terms
 
-        Θ[r, k] = Θ_prev[r, k]
+            M[r, k] = Θ_prev[r, k]
+        end
+        M
     end
     @inbounds for k in 1:n_terms
         Θ[start_i, k] = y_start[k]
     end
     for i in (start_i + 1):n_snaps
         yi = chain(_snapshot(snapshots[i]), ps)
-        T_i = eltype(yi)
-        if T_i !== T_new && promote_type(T_new, T_i) !== T_new
+        if _needs_chain_widen(T_new, yi)
             return _chain_eval_matrix_widen(chain, ps, snapshots, Θ, i, yi)
         end
         @inbounds for k in 1:n_terms
@@ -888,8 +909,7 @@ function _chain_eval_matrix(chain::Chain, ps, snapshots)
     end
     for i in 2:n_snaps
         yi = chain(_snapshot(snapshots[i]), ps)
-        T_i = eltype(yi)
-        if T_i !== T_cur && promote_type(T_cur, T_i) !== T_cur
+        if _needs_chain_widen(T_cur, yi)
             return _chain_eval_matrix_widen(chain, ps, snapshots, Θ, i, yi)
         end
         @inbounds for k in 1:n_terms

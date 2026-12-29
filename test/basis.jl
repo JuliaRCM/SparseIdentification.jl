@@ -1,5 +1,5 @@
-using AbstractNeuralNetworks: Chain, DictionaryLayer, FixedLinear, NestedSymbolicChain,
-                              PolynomialLayer
+using AbstractNeuralNetworks: AbstractNeuralNetworks, Chain, DictionaryLayer, FixedLinear,
+                              NestedSymbolicChain, PolynomialLayer
 using GeometricBase: StateVariable
 using Random
 using SparseIdentification
@@ -492,6 +492,17 @@ end
     bf_big = basis_functions(RationalBasis(; powers = (big(-1),)), z1)
     @test isequal(bf_big, [abs(z1[1])])
 
+    # Unsigned and Bool powers agree between symbolic `basis_functions` and numeric `evaluate`.
+    for (p_u, p_s) in ((UInt8(1), 1), (UInt64(2), 2), (UInt128(1), 1), (true, 1))
+        b_u = RationalBasis(; powers = (p_u,))
+        b_s = RationalBasis(; powers = (p_s,))
+        @test isequal(basis_functions(b_u, z1), basis_functions(b_s, z1))
+        @test evaluate(Float64[2.0], b_u) == evaluate(Float64[2.0], b_s)
+    end
+    y_empty_rat = evaluate(Float32[2.0f0;;], RationalBasis(; powers = Any[]))
+    @test eltype(y_empty_rat) === Float32
+    @test size(y_empty_rat) == (1, 0)
+
     # Snapshot-dependent DictionaryLayer op promotes across all snapshots without InexactError.
     ch_mix1 = NestedSymbolicChain(DictionaryLayer(1, (x -> x > 0 ? x : 0,)))
     Θ_mix1 = evaluate(Float64[-0.5 0.5], ch_mix1)
@@ -503,14 +514,110 @@ end
     @test eltype(Θ_mix2) === Float64
     @test Θ_mix2 == reshape([1.0, 1.5], 2, 1)
 
+    # Abstract-eltype Vector{Any} outputs holding values compatible with T_cur do not trigger
+    # repeated widening or stack overflow, while incompatible values widen once or fall back.
+    struct _MixedAnyChainLayer <: AbstractNeuralNetworks.AbstractExplicitLayer{1, 1}
+        mode::Symbol
+    end
+    function (l::_MixedAnyChainLayer)(x::AbstractVector, ps)
+        if l.mode === :same_type
+            return x[1] == 0.0 ? Float64[x[1]] : Any[Float64(x[1])]
+        elseif l.mode === :widen_once
+            return x[1] == 0.0 ? Int[0] : Any[Float64(x[1])]
+        else
+            return x[1] == 0.0 ? Float64[x[1]] : Any["s"]
+        end
+    end
+    AbstractNeuralNetworks.parameterlength(::_MixedAnyChainLayer) = 0
+    function AbstractNeuralNetworks.initialparameters(
+            ::Random.AbstractRNG, ::AbstractNeuralNetworks.Initializer,
+            ::_MixedAnyChainLayer, ::AbstractNeuralNetworks.NeuralNetworkBackend,
+            ::Type{T}; kwargs...) where {T}
+        return NamedTuple()
+    end
+
+    c_same = Chain(_MixedAnyChainLayer(:same_type))
+    X_big = reshape(Float64[0.0; ones(20_000)], 1, :)
+    Θ_big = evaluate(X_big, c_same)
+    @test size(Θ_big) == (20_001, 1)
+    @test eltype(Θ_big) === Float64
+    @test Θ_big[1, 1] === 0.0
+    @test Θ_big[end, 1] === 1.0
+
+    c_widen = Chain(_MixedAnyChainLayer(:widen_once))
+    Θ_widen = evaluate(reshape(Float64[0.0, 1.5, 2.5], 1, :), c_widen)
+    @test eltype(Θ_widen) === Float64
+    @test Θ_widen == reshape([0.0, 1.5, 2.5], 3, 1)
+
+    c_het = Chain(_MixedAnyChainLayer(:het))
+    Θ_het = evaluate(reshape(Float64[0.0, 1.0], 1, :), c_het)
+    @test eltype(Θ_het) === Any
+    @test Θ_het[1, 1] === 0.0
+    @test Θ_het[2, 1] == "s"
+
+    # Abstract-eltype inputs on AbstractBasis and parameterless Chain (Vector, Matrix, VoV).
+    b_p1 = PolynomialBasis(1)
+    b_z0 = TrigonometricBasis(0)
+    @test evaluate(Number[1.0f0, 2.0], b_p1) == transpose([1.0, 2.0])
+    @test eltype(evaluate(Number[1.0f0, 2.0], b_p1)) === Float64
+    @test size(evaluate(Number[1.0f0, 2.0], b_z0)) == (1, 0)
+    @test size(evaluate(Matrix{Number}(reshape(Number[1.0f0, 2.0], 2, 1)), b_z0)) == (1, 0)
+    @test size(evaluate(Vector{Vector{Number}}([Number[1.0f0, 2.0]]), b_z0)) == (1, 0)
+
+    M_any = Matrix{Any}(undef, 2, 2)
+    M_any[:, 1] = Any[1.0, 2.0]
+    M_any[:, 2] = Any[3.0, 4.0]
+    @test evaluate(M_any, b_p1) == [1.0 2.0; 3.0 4.0]
+    @test evaluate(Vector{Any}[Any[1.0, 2.0], Any[3.0, 4.0]], b_p1) == [1.0 2.0; 3.0 4.0]
+
+    ch_p1 = NestedSymbolicChain(PolynomialLayer(2, 1; include_constant = false))
+    @test evaluate(Number[1.0f0, 2.0], ch_p1) == transpose([1.0, 2.0])
+    @test eltype(evaluate(Number[1.0f0, 2.0], ch_p1)) === Float64
+    @test evaluate(Matrix{Number}(reshape(Number[1.0f0, 2.0, 3.0, 4.0], 2, 2)), ch_p1) ==
+          [1.0 2.0; 3.0 4.0]
+    @test evaluate([[1.0, 2.0], [3.0, 4.0]], ch_p1) == [1.0 2.0; 3.0 4.0]
+    @test evaluate(Vector{Vector{Number}}([Number[1.0f0, 2.0], Number[3.0, 4.0]]), ch_p1) ==
+          [1.0 2.0; 3.0 4.0]
+    @test_throws r"^DimensionMismatch: Chain expects input dimension 2, got 3$" evaluate(
+        zeros(3, 2), ch_p1)
+    @test_throws r"^DimensionMismatch: Chain expects input dimension 2, got 3$" evaluate(
+        zeros(3), ch_p1)
+    @test_throws r"^DimensionMismatch: Chain expects input dimension 2, got 3$" evaluate(
+        [zeros(3)], ch_p1)
+    @test_throws r"^DimensionMismatch: Chain expects input dimension 2, got 3$" basis_functions(
+        ch_p1, Symbolics.variables(:z, 1:3))
+    @test_throws r"^DimensionMismatch: Chain expects input dimension 2, got 3$" nterms(
+        ch_p1, 3)
+
+    # _DifferenceMatrix indexing, copy, size, and dimension guard; equality and hashing.
+    D_chk = SparseIdentification._difference_matrix(Differences(1:3; consecutive = true), 3)
+    @test size(D_chk) == (2, 3)
+    @test Matrix(D_chk) == [-1 1 0; 0 -1 1]
+    @test copy(D_chk) == D_chk
+    @test_throws r"^DimensionMismatch: matrix has 3 columns, vector has length 2$" D_chk *
+                                                                                   [
+        1.0, 2.0]
+    @test Differences(1:3; consecutive = true) == Differences([1, 2, 3]; consecutive = true)
+    @test hash(Differences(1:3; consecutive = true)) ==
+          hash(Differences([1, 2, 3]; consecutive = true))
+    @test ExponentialBasis(; rates = (1.0,)) == ExponentialBasis(; rates = (1.0,))
+    @test hash(ExponentialBasis(; rates = (1.0,))) ==
+          hash(ExponentialBasis(; rates = (1.0,)))
+    @test RationalBasis(; powers = (1,)) == RationalBasis(; powers = (1,))
+    @test hash(RationalBasis(; powers = (1,))) == hash(RationalBasis(; powers = (1,)))
+    @test SparseIdentification.basis_arguments(StateComponents(), [1.0, 2.0]) == [1.0, 2.0]
+    @test SparseIdentification.basis_arguments(Differences(1:2), [1.0, 4.0]) == [3.0]
+
     # Type-stable Chain stays @inferred.
     ch_stable = NestedSymbolicChain(PolynomialLayer(2, 2))
     @test eltype(@inferred evaluate(Float32[1.0 2.0; 3.0 4.0], ch_stable)) === Float32
 
-    # Empty Chain guard.
+    # Empty Chain and nested empty Chain guards.
     empty_ch = Chain()
     @test_throws r"^ArgumentError: Chain must contain at least one layer$" evaluate(
         [1.0; 2.0;;], empty_ch)
+    @test_throws r"^ArgumentError: Chain must contain at least one layer$" evaluate(
+        [1.0; 2.0;;], Chain(Chain()))
     @test_throws r"^ArgumentError: Chain must contain at least one layer$" basis_functions(
         empty_ch, Symbolics.variables(:z, 1:2))
     @test_throws r"^ArgumentError: Chain must contain at least one layer$" nterms(empty_ch, 2)
