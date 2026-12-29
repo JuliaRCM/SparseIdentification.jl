@@ -8,7 +8,7 @@ Abstract supertype of compiled vector fields produced from sparse identification
 
 Subtypes are callable in-place both as `vf(dz, z)` and in the `GeometricEquations`
 signature `vf(dz, t, z, params)`, so they can be passed directly to
-`GeometricEquations.ODEProblem` and `GeometricEquations.HODEProblem`.
+`GeometricEquations.ODEProblem`.
 
 Concrete subtypes are [`SINDyVectorField`](@ref) and [`HamiltonianSINDyVectorField`](@ref).
 """
