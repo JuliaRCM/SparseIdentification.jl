@@ -80,9 +80,14 @@ equations(hres)
 | **[API Reference](@ref)** | Complete reference for exported types, methods, solvers, and ecosystem accessors |
 
 Executed benchmarks in the **Examples** section are grouped into **Classical SINDy**
-([Linear 2D Oscillator](@ref), [Lorenz Attractor](@ref)) and **Hamiltonian and Poisson SINDy**
-([Ideal Mass–Spring](@ref), [Ideal Pendulum](@ref), [Nonlinear Oscillator](@ref),
-[Toda Lattice](@ref), [Charged Particle in Electromagnetic Fields](@ref)).
+([Linear 2D Oscillator](@ref), [Lorenz Attractor](@ref), [Cylinder Wake](@ref),
+[Hyperbolic Slow-Manifold System](@ref), [Damped Cubic Oscillator](@ref),
+[Van der Pol Oscillator](@ref), [Parametric Hopf Bifurcation](@ref)),
+**Hamiltonian and Poisson SINDy** ([Ideal Mass–Spring](@ref), [Ideal Pendulum](@ref),
+[Nonlinear Oscillator](@ref), [Duffing Oscillator](@ref), [Toda Lattice](@ref),
+[Planar Point Vortices](@ref), [Gravitational Kepler Problem](@ref),
+[Charged Particle in Electromagnetic Fields](@ref)), and **Metriplectic SINDy**
+([Damped Nonlinear Oscillator (Metriplectic)](@ref)).
 
 ## Provenance and Scope
 
