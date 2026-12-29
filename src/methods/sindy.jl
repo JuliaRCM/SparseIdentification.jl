@@ -899,23 +899,24 @@ SINDyVectorField(result::SINDyResult) = SINDyVectorField(basis(result), result.c
 
 GeometricBase.equations(vf::SINDyVectorField) = _sindy_equations(vf.basis, vf.coefficients)
 
-@inline _unwrap_state(x) = x
+@inline _unwrap_state(x) = (x, true)
+@inline _unwrap_state(x::Array) = (x, true)
 @inline _unwrap_state(x::GeometricBase.StateVariable) = _unwrap_state(parent(x))
 @inline function _unwrap_state(x::SubArray)
     p = parent(x)
-    up = _unwrap_state(p)
-    up === p && return x
-    return axes(up) == axes(p) ? view(up, parentindices(x)...) : up
+    up, exact = _unwrap_state(p)
+    up === p && return (x, true)
+    return exact ? (view(up, parentindices(x)...), true) : (up, false)
 end
 @inline function _unwrap_state(x::AbstractArray)
     p = parent(x)
-    p === x && return x
-    up = _unwrap_state(p)
-    return up === p ? x : up
+    p === x && return (x, true)
+    up, _ = _unwrap_state(p)
+    return up === p ? (x, true) : (up, false)
 end
 
 @inline function _arrays_might_alias(a, b)
-    return Base.mightalias(_unwrap_state(a), _unwrap_state(b))
+    return Base.mightalias(first(_unwrap_state(a)), first(_unwrap_state(b)))
 end
 
 function (vf::SINDyVectorField)(dy, y)

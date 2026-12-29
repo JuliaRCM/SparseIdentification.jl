@@ -1079,6 +1079,23 @@ end
         vf_al(view(reshape(buf_sh, 2, 3), :, 1), view(buf_sh, 1:2))
         @test isapprox(buf_sh[1:2], dy_ov_ref; rtol = 8 * eps(Float64))
 
+        # Views of index-remapping wrappers over a StateVariable are detected safely when
+        # they overlap a view of the backing buffer.
+        M_tr = Float64[1.0 2.0; 3.0 4.0]
+        sv_M_tr = StateVariable(M_tr)
+        @test SparseIdentification._arrays_might_alias(
+            vec(view(transpose(sv_M_tr), :, 1:1)), view(M_tr, :, 2))
+        @test SparseIdentification._arrays_might_alias(
+            vec(view(adjoint(sv_M_tr), :, 1:1)), view(M_tr, :, 2))
+        @test SparseIdentification._arrays_might_alias(
+            view(PermutedDimsArray(sv_M_tr, (2, 1)), :, 1), view(M_tr, :, 2))
+        dy_perm_ref = zeros(2)
+        vf_al(dy_perm_ref, Float64[1.0, 2.0])
+        M_perm = Float64[1.0 2.0; 3.0 4.0]
+        sv_M_perm = StateVariable(M_perm)
+        vf_al(view(M_perm, :, 2), view(PermutedDimsArray(sv_M_perm, (2, 1)), :, 1))
+        @test isapprox(M_perm[:, 2], dy_perm_ref; rtol = 8 * eps(Float64))
+
         c_al = NestedSymbolicChain(PolynomialLayer(2, 1), Linear(2, 2))
         vf_c_al = SINDyVectorField(c_al, [-0.3, -1.9, 1.7, -0.2])
         yc = copy(y_ref)
@@ -1249,6 +1266,28 @@ end
     eqs_pnc = equations(SINDyResult(SINDy(ch_nc), Number[1 + im, 0, 2, 3 - im]))
     @test eqs_pnc isa Vector{Complex{Num}}
     @test length(eqs_pnc) == 2
+
+    # Empty abstract Complex containers select Complex{Num} even when _element_type is Union{}.
+    eqs_empty_c = equations(SINDyResult(
+        SINDy(TrigonometricBasis(0)), Matrix{Complex}(undef, 0, 2)))
+    @test eqs_empty_c isa Vector{Complex{Num}}
+    @test length(eqs_empty_c) == 2
+    @test all(e -> isequal(e, Complex{Num}(0, 0)), eqs_empty_c)
+
+    # Heterogeneous abstract-eltype containers whose promoted type is not <: Complex still
+    # select Complex{Num} when any entry is Complex.
+    struct _EqsHeterogeneousNum <: Number
+        v::Float64
+    end
+    Base.iszero(a::_EqsHeterogeneousNum) = iszero(a.v)
+    Base.:*(a::_EqsHeterogeneousNum, b::Num) = a.v * b
+    C_het_c = Number[1.0 + 2.0im 0.0; 0.0 _EqsHeterogeneousNum(3.0); 0.0 0.0]
+    @test !(SparseIdentification._element_type(C_het_c) <: Complex)
+    eqs_het_c = equations(SINDyResult(SINDy(CompoundBasis(polyorder = 1)), C_het_c))
+    @test eqs_het_c isa Vector{Complex{Num}}
+    @test length(eqs_het_c) == 2
+    @test isequal(eqs_het_c[1], Complex{Num}(1.0, 2.0))
+    @test isequal(eqs_het_c[2], Complex{Num}(3.0 * z_sym[1], 0))
 end
 
 @testset "Parametric Chain SINDy unit checks" begin
