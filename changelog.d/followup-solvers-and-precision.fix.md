@@ -1,0 +1,6 @@
+- Add a generic non-BLAS pivoted-QR path to `_nullspace_parametrization` so `LinearConstraints` supports `BigFloat`, `Complex{BigFloat}`, and `Float16` constraints.
+- Guard the subnormal pre-scale branch in `_map_constrained_to_phys` so extreme `ForwardDiff.Dual` partials do not overflow before dividing by `col_norms`.
+- Add power-of-two exponent equilibration and consistent `NaN` propagation for non-finite square and rectangular design matrices in `solve(::AbstractMatrix, _, ::JuliaLeastSquare)`.
+- Preserve `Float32` working precision in `HamiltonianSINDy` on `Float32` `TrajectoryData`, `SINDyData`, and `WeakData` when default `Float64` hyperparameters (`λ`, `γ = 0`, `integrator_timestep`) are used.
+- Include the types of `Δt` and `method.integrator_timestep` in the `HamiltonianSINDy` timestep-mismatch `ArgumentError`.
+- Unify concrete numeric float-type promotion into `_concrete_numeric_float_type` and defer the `Union{} -> Float64` fallback in `_sindy_work_type` until after promoting with ridge penalties and constraints.

@@ -343,15 +343,6 @@ function _validate_hamiltonian_constraints(constraints, nparam::Int)
     return constraints
 end
 
-function _concrete_numeric_float_type(T_raw)
-    T_raw === Union{} && return Float64
-    if isconcretetype(T_raw) && T_raw <: Number
-        return float(T_raw)
-    end
-    throw(ArgumentError(
-        "cannot determine a concrete numeric element type from $T_raw"))
-end
-
 function _hamiltonian_functions_for_dim(method::HamiltonianSINDy, nd::Int)
     s = method.structure
     if s isa CanonicalSymplectic
@@ -806,10 +797,11 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
 
     fθ = hfuns.ż
     xs, ys = _as_vector_of_states(problem.x), _as_vector_of_states(problem.y)
-    T_base = _structure_work_type(
-        float(promote_type(_states_eltype(xs), _states_eltype(ys),
-            typeof(method.integrator_timestep), typeof(method.λ), typeof(method.γ))),
+    T_data = _structure_work_type(
+        _concrete_numeric_float_type(promote_type(_states_eltype(xs), _states_eltype(ys))),
         hfuns.structure)
+    γ_eff = _linear_hamiltonian_ridge(method, T_data, constraints)
+    T_base = iszero(γ_eff) ? T_data : float(promote_type(T_data, typeof(γ_eff)))
     T = constraints isa LinearConstraints ?
         float(promote_type(T_base, eltype(constraints.C))) : T_base
     R = real(T)
@@ -821,7 +813,7 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
     m = length(xs_T) * nd
     inv_sqrt_N = inv(sqrt(R(length(xs_T))))
     use_norm = normalize_columns(method)
-    γ_T = R(ridge_penalty(method))
+    γ_T = R(γ_eff)
 
     col_norms, s_eff = if use_norm
         cn = Vector{R}(undef, nparam)
@@ -904,6 +896,16 @@ function _validate_parametric_hamiltonian_chain(chain::Chain, nd::Int, s)
     return nothing
 end
 
+function _check_trajectory_timestep(problem::TrajectoryData, method::HamiltonianSINDy)
+    Δt = timestep(problem)
+    isapprox(Δt, method.integrator_timestep; rtol = √eps(float(typeof(Δt)))) ||
+        throw(ArgumentError(
+            "the step of the data is $Δt::$(typeof(Δt)), but HamiltonianSINDy integrates at " *
+            "`integrator_timestep = $(method.integrator_timestep)::$(typeof(method.integrator_timestep))` " *
+            "and never reads the step of the data"))
+    return nothing
+end
+
 function _identify_parametric_hamiltonian_trajectory(
         problem::TrajectoryData, method::HamiltonianSINDy, solver, constraints,
         initial_params, rng)
@@ -911,19 +913,15 @@ function _identify_parametric_hamiltonian_trajectory(
     nd = statedimension(problem)
     _validate_parametric_hamiltonian_chain(chain, nd, method.structure)
 
-    Δt_prob = timestep(problem)
-    isapprox(Δt_prob, method.integrator_timestep; rtol = √eps(float(typeof(Δt_prob)))) ||
-        throw(ArgumentError("the step of the data is $Δt_prob, but HamiltonianSINDy integrates at " *
-                            "`integrator_timestep = $(method.integrator_timestep)` and never " *
-                            "reads the step of the data"))
+    _check_trajectory_timestep(problem, method)
 
     xs = _as_vector_of_states(problem.x)
     ys = _as_vector_of_states(problem.y)
-    T = _structure_work_type(
-        _concrete_numeric_float_type(
-            promote_type(_states_eltype(xs), _states_eltype(ys),
-            typeof(method.integrator_timestep), typeof(method.λ), typeof(method.γ))),
+    T_data = _structure_work_type(
+        _concrete_numeric_float_type(promote_type(_states_eltype(xs), _states_eltype(ys))),
         method.structure)
+    γ_eff = _linear_hamiltonian_ridge(method, T_data, nothing)
+    T = iszero(γ_eff) ? T_data : float(promote_type(T_data, typeof(γ_eff)))
     xs_T = [Vector{T}(x) for x in xs]
     ys_T = [Vector{T}(y) for y in ys]
     (all(x -> all(isfinite, x), xs_T) && all(y -> all(isfinite, y), ys_T)) ||
@@ -952,7 +950,7 @@ function _identify_parametric_hamiltonian_trajectory(
     # On TrajectoryData, the implicit symplectic flow map is nonlinear in all parameters,
     # so solve via LeastSquaresProblem + sequential thresholding of `part.linear`.
     coeffs = _solve_parametric_nonlinear(flow_residual!, m, θ_init, part,
-        sparsity_threshold(method), nloops(method), ridge_penalty(method), eff_solver;
+        sparsity_threshold(method), nloops(method), γ_eff, eff_solver;
         use_vp = false, data_scale = maximum(LinearAlgebra.norm, ys_T))
     return HamiltonianSINDyResult(method, coeffs, hfuns)
 end
@@ -976,11 +974,7 @@ function identify(problem::TrajectoryData, method::HamiltonianSINDy;
     end
 
     # `sparsify` integrates at the method's step and never reads the data's.
-    Δt = timestep(problem)
-    isapprox(Δt, method.integrator_timestep; rtol = √eps(float(typeof(Δt)))) ||
-        throw(ArgumentError("the step of the data is $Δt, but HamiltonianSINDy integrates at " *
-                            "`integrator_timestep = $(method.integrator_timestep)` and never " *
-                            "reads the step of the data"))
+    _check_trajectory_timestep(problem, method)
 
     hfuns = _hamiltonian_functions_for_dim(method, nd)
     coeffs = sparsify(method, hfuns, problem, eff_solver; verbose, constraints)

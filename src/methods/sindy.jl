@@ -141,18 +141,18 @@ function _validate_sindy_constraints(constraints, n_cols::Int, n_comp::Int)
 end
 
 function _sindy_work_type(Θ, ẋ, γ, constraints)
-    T = _promoted_solve_float_type(Θ, ẋ)
+    T_raw = promote_type(_element_type(Θ), _element_type(ẋ))
     if !iszero(γ)
-        T = float(promote_type(T, typeof(γ)))
+        T_raw = promote_type(T_raw, typeof(γ))
     end
     if constraints isa LinearConstraints
-        T = float(promote_type(T, eltype(constraints.C)))
+        T_raw = promote_type(T_raw, eltype(constraints.C))
     elseif constraints isa AbstractVector
         for c in constraints
-            c isa LinearConstraints && (T = float(promote_type(T, eltype(c.C))))
+            c isa LinearConstraints && (T_raw = promote_type(T_raw, eltype(c.C)))
         end
     end
-    return T
+    return _concrete_numeric_float_type(T_raw)
 end
 
 function _solve_sindy_constrained_component(

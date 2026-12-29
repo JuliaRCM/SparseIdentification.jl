@@ -102,10 +102,15 @@ end
     x = [randn(2) for _ in 1:5]
     y = [randn(2) for _ in 1:5]
     method = HamiltonianSINDy(integrator_timestep = 0.01, polyorder = 2)
-    @test_throws r"^ArgumentError: the step of the data is 0.02" identify(
+    @test_throws r"^ArgumentError: the step of the data is 0.02::Float64, but HamiltonianSINDy integrates at `integrator_timestep = 0.01::Float64`" identify(
         TrajectoryData(x, y, 0.02), method)
     @test_throws r"^ArgumentError: the step of the data is" identify(
         TrajectoryData(x, y, (1 + 1e-4) * 0.01), method)
+
+    # Precision mismatch (`0.01::Float64` vs `0.01f0::Float32`) names both types clearly.
+    method_f32 = HamiltonianSINDy(λ = 0.05f0, integrator_timestep = 0.01f0, polyorder = 2)
+    @test_throws r"^ArgumentError: the step of the data is 0\.01::Float64, but HamiltonianSINDy integrates at `integrator_timestep = 0\.01::Float32`" identify(
+        TrajectoryData(x, y, 0.01), method_f32)
 end
 
 @testset "An odd state dimension is rejected" begin
@@ -143,6 +148,37 @@ end
         vf(dz2, z)
         vf(dz4, zero(T), z, nothing)
         @test dz2 == dz4
+    end
+
+    # Default HamiltonianSINDy (Float64 defaults for λ, γ = 0, integrator_timestep = 0.01)
+    # preserves Float32 precision on Float32 TrajectoryData and SINDyData.
+    let
+        Δt32 = 0.01f0
+        R32 = Float32[cos(Δt32) sin(Δt32); -sin(Δt32) cos(Δt32)]
+        hx32 = [Float32.(xⱼ) for xⱼ in x64]
+        hy32 = [R32 * xⱼ for xⱼ in hx32]
+        m_default = HamiltonianSINDy(polyorder = 2)
+
+        res_td_def = identify(TrajectoryData(hx32, hy32, Δt32), m_default)
+        a_td_def = parameters(res_td_def)
+        @test eltype(a_td_def) === Float32
+        @test a_td_def[3] ≈ 0.5f0 atol = 1.0f-2
+        @test a_td_def[5] ≈ 0.5f0 atol = 1.0f-2
+        @test nterms(res_td_def) == 2
+
+        res_td_def_nc = identify(TrajectoryData(hx32, hy32, Δt32),
+            HamiltonianSINDy(polyorder = 2, normalize_columns = true);
+            constraints = exclude(5, 1))
+        @test eltype(parameters(res_td_def_nc)) === Float32
+
+        hx32_mat = reduce(hcat, hx32)
+        hdx32_mat = vcat(hx32_mat[2:2, :], -hx32_mat[1:1, :])
+        res_sd_def = identify(SINDyData(hx32_mat, hdx32_mat), m_default)
+        a_sd_def = parameters(res_sd_def)
+        @test eltype(a_sd_def) === Float32
+        @test a_sd_def[3] ≈ 0.5f0 atol = 1.0f-5
+        @test a_sd_def[5] ≈ 0.5f0 atol = 1.0f-5
+        @test nterms(res_sd_def) == 2
     end
 end
 
@@ -1292,11 +1328,12 @@ end
         SINDyData(fill(1.0f15, 2, 10), ones(Float32, 2, 10)),
         HamiltonianSINDy(λ = 0.05f0, polyorder = 4))
 
-    # Finite Θ_H and b_H that overflow inside least-squares are rejected rather than returning NaN.
-    z_ov = [isodd(j) ? 4e307 : -4e307 for i in 1:2, j in 1:5]
-    ż_ov = [isodd(j) ? 1e308 : -1e308 for i in 1:2, j in 1:5]
+    # Finite Θ_H and b_H whose true least-squares solution overflows Float64 are rejected
+    # rather than returning non-finite coefficients.
+    z_ov = 1e-100 .* Float64[1 2 3 4 5; -1 0 1 2 3]
+    ż_ov = 1e150 .* Float64[1 2 3 4 5; -1 0 1 2 3]
     @test_throws r"^ArgumentError: linear Hamiltonian SINDy regression produced non-finite coefficients$" identify(
-        SINDyData(z_ov, ż_ov), HamiltonianSINDy(λ = 0.05, polyorder = 2))
+        SINDyData(z_ov, ż_ov), HamiltonianSINDy(PolynomialBasis(3); λ = 0.05, nloops = 0))
 end
 
 # ── Noncanonical and Poisson structure matrices B(z) ─────────────────────────────────────────
@@ -2230,7 +2267,7 @@ end
 
         @test_throws r"^ArgumentError: stepper abstol 1\.0e300 overflows working precision Float32$" SparseIdentification._stepper_options(
             ST(; abstol = 1e300), Float32)
-        for big_tol in (big"1e400", big(10)^400, big(10)^400 // 1)
+        for big_tol in (big"1e400", big(10)^400, big(10)^400 // 1, big(10)^400 // 3)
             err = try
                 SparseIdentification._stepper_options(ST(; abstol = big_tol), Float64)
                 nothing
@@ -2743,6 +2780,24 @@ end
         @test isfinite(sk_c)
         @test isapprox(sk_c, T(0.8) * floatmax(T) * (inv_sqrt_N * sqrt(T(2)));
             rtol = 8 * eps(T))
+
+        # Full complex vectors at `0.7 * floatmax(T)` (scaled norm `0.7 √2 floatmax < floatmax`)
+        # and at `(floatmax, floatmax)` with `inv(sqrt(200))` stay finite without secondary
+        # norm overflow, while `(floatmax, floatmax)` with `inv(sqrt(100))` genuinely exceeds
+        # `floatmax(T)` (`√2 * floatmax`) and returns `Inf`.
+        sk_c_full = SparseIdentification._scaled_col_norm!(
+            fill(Complex{T}(T(0.7) * floatmax(T), T(0.7) * floatmax(T)), 100), inv_sqrt_N)
+        @test isfinite(sk_c_full)
+        @test isapprox(sk_c_full, T(0.7) * sqrt(T(2)) * floatmax(T); rtol = 8 * eps(T))
+
+        sk_c_exact = SparseIdentification._scaled_col_norm!(
+            fill(Complex{T}(floatmax(T), floatmax(T)), 100), inv(sqrt(T(200))))
+        @test isfinite(sk_c_exact)
+        @test isapprox(sk_c_exact, floatmax(T); rtol = 8 * eps(T))
+
+        sk_c_over = SparseIdentification._scaled_col_norm!(
+            fill(Complex{T}(floatmax(T), floatmax(T)), 100), inv_sqrt_N)
+        @test isinf(sk_c_over) && sk_c_over > zero(T)
         @test SparseIdentification._scaled_col_norm!(zeros(Complex{T}, 100), inv_sqrt_N) ===
               zero(T)
         @test !isfinite(SparseIdentification._scaled_col_norm!(
