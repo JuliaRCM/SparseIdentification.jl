@@ -284,7 +284,7 @@ nothing # hide
    By Noether's theorem for the constant Poisson bracket ``P``, the learned dynamics conserve
    not only the learned energy ``H_{\mathrm{id}}(z)`` (preserved by `Gauss(2)` to
    ``\sim 10^{-15}``) but also the exact rotational angular impulse ``I(z)`` to machine precision
-   (``\sim 10^{-15}``, because `Gauss(2)` conserves all quadratic invariants identically!).
+   (``\sim 10^{-15}``, because `Gauss(2)` conserves all quadratic invariants identically).
 2. **Expressing multi-coordinate Euclidean interactions with `AbstractNeuralNetworks.Chain`.**
    Built-in univariate bases act on single state components or one-dimensional differences.
    Composing `FixedLinear`, `DictionaryLayer`, and `ConcatLayer` inside a parameterless

@@ -112,7 +112,7 @@ for ic in ([1.5, 3.0], [-1.5, 0.5], [1.0, -1.0], [-0.8, 2.0])
     end
 end
 Z_multi = reduce(hcat, Z_m_cols)
-dZ_multi = reduce(hcat, dZ_m_cols) .+ 0.03 .* randn(MersenneTwister(402), size(Z_m_cols, 1) > 0 ? (2, length(Z_m_cols)) : (2, 0))
+dZ_multi = reduce(hcat, dZ_m_cols) .+ 0.03 .* randn(MersenneTwister(402), size(Z_multi))
 res_multi = identify(SINDyData(Z_multi, dZ_multi), method)
 
 Ξ_true = zeros(6, 2)

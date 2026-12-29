@@ -236,6 +236,6 @@ nothing # hide
    with zero secular growth. Because finite-difference attenuation biases both ``\hat{a}_{q^2}``
    and ``\hat{a}_{p^2}`` downward together, the `SINDyData` model shifts the oscillation
    frequency ``\hat{\omega} = 2\sqrt{\hat{a}_{q^2}\hat{a}_{p^2}}`` downward by ``\approx 1.4\%``
-   (visible as the growing phase lag of the orange energy-error lobes over ``t \in [0, 80]``),
+   (visible as the growing phase lag of the vermilion energy-error lobes over ``t \in [0, 80]``),
    whereas [`WeakData`](@ref) and [`TrajectoryData`](@ref) stay closely in phase with the true
    frequency.

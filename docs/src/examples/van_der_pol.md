@@ -27,7 +27,7 @@ defines
 ```
 
 with default nonlinear damping strength ``\mu = 2.0``. For ``\mu > 0`` the origin is an unstable
-focus and the flow admits a unique stable limit cycle characterized by alternating slow
+focus and the flow admits a unique stable limit cycle characterised by alternating slow
 drift segments (near the cubic nullcline ``y \approx x / (\mu(1 - x^2))``) and rapid relaxation
 jumps across ``|x| \approx 1``. The exact governing equations contain ``4`` nonzero terms inside
 the ``10``-term degree-3 polynomial library per state component.
@@ -183,7 +183,7 @@ nothing # hide
    faithfully. Choosing `points_per_subdomain = 25` (window width ``0.24`` at ``\Delta t = 0.01``)
    balances noise smoothing against temporal resolution.
 2. **Generalisation off the attracting cycle.** Although the training trajectory begins on the
-   limit cycle at ``(2, 0)``, the identified model generalizes accurately to the held-out interior
+   limit cycle at ``(2, 0)``, the identified model generalises accurately to the held-out interior
    initial condition ``(0.4, 0.2)`` near the unstable origin, matching both the outward spiralling
    transient and the exact limit-cycle amplitude and period.
 3. **Coefficient balance determines oscillation period.** For the Van der Pol oscillator, the

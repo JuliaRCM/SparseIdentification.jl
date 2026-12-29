@@ -16,7 +16,7 @@ polynomial–trigonometric library on noisy multi-trajectory data from `Geometri
 ## Mathematical Formulation
 
 On canonical phase space ``z = (q, p)^\top \in \mathbb{R}^2``, `GeometricProblems.Pendulum`
-parametrizes the mathematical pendulum with length ``l``, mass ``m``, and gravitational
+parametrises the mathematical pendulum with length ``l``, mass ``m``, and gravitational
 acceleration ``g`` by
 
 ```math
