@@ -136,6 +136,14 @@
 
   Canonical Hamiltonian mechanics, Poisson brackets, Lie–Poisson systems, and Casimir invariants.
 
+- [Morrison1986](@id Morrison1986)
+  **Philip J. Morrison**, *A Paradigm for Joined Hamiltonian and Dissipative Systems*. Physica D:
+  Nonlinear Phenomena **18**(1–3), 410–419, 1986.
+  [doi:10.1016/0167-2789(86)90209-5](https://doi.org/10.1016/0167-2789(86)90209-5)
+
+  Metriplectic bracket formulation coupling a skew-symmetric Poisson bracket with a symmetric
+  positive semidefinite metric bracket under mutual degeneracy conditions.
+
 - [Morrison1998](@id Morrison1998)
   **Philip J. Morrison**, *Hamiltonian description of the ideal fluid*. Reviews of Modern Physics
   **70**(2), 467–521, 1998.

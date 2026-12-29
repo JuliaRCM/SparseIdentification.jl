@@ -30,6 +30,7 @@ makedocs(;
             "Hamiltonian and Poisson Systems" => "theory/hamiltonian_systems.md",
             "Sparse Identification" => "theory/sindy.md",
             "Hamiltonian SINDy" => "theory/hamiltonian_sindy.md",
+            "Metriplectic SINDy" => "theory/metriplectic_sindy.md",
             "Failure Modes and Scope" => "theory/limitations.md"
         ],
         "User Manual" => [
@@ -40,11 +41,28 @@ makedocs(;
             "API Reference" => "manual/library.md"
         ],
         "Examples" => [
-            "Linear 2D Oscillator" => "examples/linear_oscillator.md",
-            "Lorenz Attractor" => "examples/lorenz.md",
-            "Nonlinear Oscillator" => "examples/nonlinear_oscillator.md",
-            "Toda Lattice" => "examples/toda_lattice.md",
-            "Charged Particle" => "examples/charged_particle.md"
+            "Classical SINDy" => [
+                "Linear 2D Oscillator" => "examples/linear_oscillator.md",
+                "Lorenz Attractor" => "examples/lorenz.md",
+                "Cylinder Wake" => "examples/cylinder_wake.md",
+                "Hyperbolic Slow-Manifold System" => "examples/hyperbolic_system.md",
+                "Damped Cubic Oscillator" => "examples/damped_cubic_oscillator.md",
+                "Van der Pol Oscillator" => "examples/van_der_pol.md",
+                "Parametric Hopf Bifurcation" => "examples/hopf_bifurcation.md"
+            ],
+            "Hamiltonian and Poisson SINDy" => [
+                "Ideal Mass–Spring" => "examples/ideal_mass_spring.md",
+                "Ideal Pendulum" => "examples/ideal_pendulum.md",
+                "Nonlinear Oscillator" => "examples/nonlinear_oscillator.md",
+                "Duffing Oscillator" => "examples/duffing_oscillator.md",
+                "Toda Lattice" => "examples/toda_lattice.md",
+                "Planar Point Vortices" => "examples/point_vortices.md",
+                "Gravitational Kepler Problem" => "examples/kepler_problem.md",
+                "Charged Particle" => "examples/charged_particle.md"
+            ],
+            "Metriplectic SINDy" => [
+                "Damped Nonlinear Oscillator" => "examples/damped_nonlinear_oscillator.md"
+            ]
         ],
         "References" => "references.md",
         "Release Notes" => "releasenotes.md"

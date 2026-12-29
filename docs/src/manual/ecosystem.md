@@ -19,15 +19,17 @@ result   = identify(problem, method)    # SparseIdentification
 ```
 
 [`SINDyData`](@ref), [`TrajectoryData`](@ref), and [`WeakData`](@ref) subtype
-[`IdentificationProblem`](@ref) ``<:`` `GeometricBase.AbstractProblem`, and [`SINDy`](@ref) and
-[`HamiltonianSINDy`](@ref) subtype [`SparsificationMethod`](@ref) ``<:``
-`GeometricBase.AbstractMethod`. Standard `GeometricBase` accessors follow the same ecosystem
-conventions by role: problems expose `nsamples`, `datatype`, and `arrtype`, with `timestep` on
-[`TrajectoryData`](@ref) (plus `SparseIdentification`'s own [`statedimension`](@ref) accessor);
-methods expose `basis`, `name`, `description`, and `reference`; and results expose `parameters`
-and `datatype`, with `basis` on [`SINDyResult`](@ref) and [`EnsembleResult`](@ref), `functions`
-on [`HamiltonianSINDyResult`](@ref), and `equations` on [`SINDyResult`](@ref),
-[`HamiltonianSINDyResult`](@ref), and their compiled vector fields.
+[`IdentificationProblem`](@ref) ``<:`` `GeometricBase.AbstractProblem`, and [`SINDy`](@ref),
+[`HamiltonianSINDy`](@ref), and [`MetriplecticSINDy`](@ref) subtype
+[`SparsificationMethod`](@ref) ``<:`` `GeometricBase.AbstractMethod`. Standard `GeometricBase`
+accessors follow the same ecosystem conventions by role: problems expose `nsamples`, `datatype`,
+and `arrtype`, with `timestep` on [`TrajectoryData`](@ref) (plus `SparseIdentification`'s own
+[`statedimension`](@ref) accessor); methods expose `basis`, `name`, `description`, and
+`reference`; and results expose `parameters` and `datatype`, with `basis` on [`SINDyResult`](@ref),
+[`MetriplecticSINDyResult`](@ref), and [`EnsembleResult`](@ref), `functions` on
+[`HamiltonianSINDyResult`](@ref) and [`MetriplecticSINDyResult`](@ref), and `equations` on
+[`SINDyResult`](@ref), [`HamiltonianSINDyResult`](@ref), [`MetriplecticSINDyResult`](@ref), and
+their compiled vector fields.
 
 ## Closing the Integrate–Identify–Integrate Loop
 
@@ -37,7 +39,8 @@ structure-preserving integration:
 
 ```@example gni
 using SparseIdentification
-using GeometricEquations: HODEProblem, ODEProblem, invariants
+using GeometricEquations: HODEProblem, ODEProblem, PoissonODEProblem, MetriplecticODEProblem,
+                          invariants, isconstantbracket, isconstantmetric
 using GeometricIntegrators
 using GeometricProblems.HarmonicOscillator
 
@@ -70,14 +73,31 @@ invariant, energy conservation along `id_sol` can be audited directly with
 `GeometricSolutions.compute_invariant_error`. The constructors `SINDyData(solution)` and
 `WeakData(solution)` support the same round trip for vector-field and weak-form workflows.
 
-## Noncanonical and Poisson Problems via `ODEProblem`
+## Noncanonical, Poisson, and Metriplectic Problems
 
-`GeometricEquations.ODEProblem(result, timespan, timestep, z₀; ...)` accepts both
-[`SINDyResult`](@ref) and [`HamiltonianSINDyResult`](@ref), including noncanonical
-[`ConstantStructure`](@ref) and state-dependent [`PoissonStructure`](@ref) results on
-odd-dimensional phase spaces. For a [`HamiltonianSINDyResult`](@ref), `ODEProblem` wraps
-[`HamiltonianSINDyVectorField`](@ref) and automatically attaches the identified Hamiltonian
-`H(t, z, params)` in `invariants`:
+`GeometricEquations.ODEProblem(result, timespan, timestep, z₀; ...)` accepts [`SINDyResult`](@ref),
+[`HamiltonianSINDyResult`](@ref), and [`MetriplecticSINDyResult`](@ref), including noncanonical
+[`ConstantStructure`](@ref), state-dependent [`PoissonStructure`](@ref), and metriplectic or
+purely dissipative results on arbitrary state spaces. For a [`HamiltonianSINDyResult`](@ref),
+`ODEProblem` wraps [`HamiltonianSINDyVectorField`](@ref) and automatically attaches the identified
+Hamiltonian `H(t, z, params)` in `invariants`. For a [`MetriplecticSINDyResult`](@ref),
+`ODEProblem` wraps [`MetriplecticSINDyVectorField`](@ref) and defaults `invariants` to
+`GeometricEquations.NullInvariants()` because global energy conservation is not guaranteed by
+construction; callers may supply `invariants` explicitly.
+
+To preserve the bracket decomposition directly inside `GeometricEquations`:
+
+- [`GeometricEquations.PoissonODEProblem`](@ref)`(result::HamiltonianSINDyResult, timespan, timestep, z₀; ...)`
+  supports [`CanonicalSymplectic`](@ref), [`ConstantStructure`](@ref), and [`PoissonStructure`](@ref)
+  results. Constant brackets pass their matrix directly (`isconstantbracket(prob) == true`), while
+  state-dependent brackets pass a matrix-free action (`isconstantbracket(prob) == false`). The
+  problem attaches `H`, `∇H` (when available), the compiled [`HamiltonianSINDyVectorField`](@ref)
+  as `v`, and `H` in `invariants`.
+- [`GeometricEquations.MetriplecticODEProblem`](@ref)`(result::MetriplecticSINDyResult, timespan, timestep, z₀; ...)`
+  passes constant `P` and `G` matrices directly (`isconstantbracket` / `isconstantmetric` report
+  `true`) and matrix-free actions for state-dependent structures, attaching `H` and `∇H` (or
+  `nothing` in purely dissipative mode), `S`, `∇S`, and the compiled
+  [`MetriplecticSINDyVectorField`](@ref) as `v`, with `invariants = NullInvariants()` by default.
 
 ```@example gni
 using Random
@@ -92,9 +112,33 @@ dZ = reduce(hcat, [B_rb(Z[:, j]) * (I_inv .* Z[:, j]) for j in axes(Z, 2)])
 
 rb_method = HamiltonianSINDy(polyorder = 2; λ = 0.05, structure = PoissonStructure(B_rb))
 rb_res = identify(SINDyData(Z, dZ), rb_method)
-rb_prob = ODEProblem(rb_res, (0.0, 1.0), 0.01, [1.0, 0.5, 0.2])
+rb_ode = ODEProblem(rb_res, (0.0, 1.0), 0.01, [1.0, 0.5, 0.2])
+rb_pprob = PoissonODEProblem(rb_res, (0.0, 1.0), 0.01, [1.0, 0.5, 0.2])
 
-(equations(rb_res), haskey(invariants(rb_prob), :H))
+# Metriplectic rigid body with selective decay G(z) = ‖∇H‖² I - (∇H)(∇H)ᵀ
+function G_rb(z)
+    gH = [z[1], 0.5 * z[2], z[3] / 3.0]
+    n2 = sum(abs2, gH)
+    return [(i == j ? n2 : zero(n2)) - gH[i] * gH[j] for i in 1:3, j in 1:3]
+end
+dZ_mp = reduce(hcat, [B_rb(Z[:, j]) * (I_inv .* Z[:, j]) + G_rb(Z[:, j]) * (-Z[:, j])
+                      for j in axes(Z, 2)])
+
+mp_method = MetriplecticSINDy(hamiltonian_basis(polyorder = 2), hamiltonian_basis(polyorder = 2);
+    poisson = PoissonStructure(B_rb), metric = MetricStructure(G_rb),
+    λ = 0.05, enforce_degeneracy = true)
+mp_res = identify(SINDyData(Z, dZ_mp), mp_method)
+mp_prob = MetriplecticODEProblem(mp_res, (0.0, 1.0), 0.01, [1.0, 0.5, 0.2])
+mp_ode = ODEProblem(mp_res, (0.0, 1.0), 0.01, [1.0, 0.5, 0.2])
+
+(
+    poisson = (H = equations(rb_res), has_H_inv = haskey(invariants(rb_pprob), :H),
+        constant_P = isconstantbracket(rb_pprob)),
+    metriplectic = (potentials = equations(mp_res),
+        constant_P = isconstantbracket(mp_prob),
+        constant_G = isconstantmetric(mp_prob),
+        ode_type = typeof(mp_ode).name.name)
+)
 ```
 
 ## Integration with `ReducedComplexityModeling`
@@ -121,11 +165,15 @@ using SparseIdentification: issymplectic, isenergypreserving, isexplicit, isimpl
 m_sindy = SINDy(CompoundBasis(polyorder = 2); λ = 0.05)
 m_canon = HamiltonianSINDy(polyorder = 2; λ = 0.05)
 m_poiss = HamiltonianSINDy(polyorder = 2; λ = 0.05, structure = PoissonStructure(B_rb))
+m_metri = MetriplecticSINDy(hamiltonian_basis(polyorder = 2), hamiltonian_basis(polyorder = 2);
+    poisson = PoissonStructure(B_rb), metric = MetricStructure(G_rb), λ = 0.05)
 
 (
     sindy = (symplectic = issymplectic(m_sindy), energy = isenergypreserving(m_sindy)),
     canonical = (symplectic = issymplectic(m_canon), energy = isenergypreserving(m_canon)),
-    poisson = (symplectic = issymplectic(m_poiss), energy = isenergypreserving(m_poiss))
+    poisson = (symplectic = issymplectic(m_poiss), energy = isenergypreserving(m_poiss)),
+    metriplectic = (symplectic = issymplectic(m_metri), energy = isenergypreserving(m_metri),
+        implicit = isimplicit(m_metri))
 )
 ```
 
