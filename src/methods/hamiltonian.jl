@@ -249,8 +249,13 @@ The compiled functions of a parametrised Hamiltonian `H(z; a)` and its structure
   - `statedim`: the full state dimension (`2d` for canonical, `nd` for noncanonical)
   - `nparam`: the number of coefficients
   - `structure`: the [`AbstractSymplecticStructure`](@ref) used to construct `ż`
+  - `a_vars`: symbolic parameter variables `a[1:nparam]`, or `nothing` for manual construction
+  - `H_expr`: symbolic Hamiltonian expression `H(q, p; a)` or `H(z; a)`, or `nothing`
+  - `ż_expr`: symbolic vector-field expressions `B(z) ∇H(z; a)`, or `nothing` when unavailable
 """
-struct HamiltonianFunctions{HT, VT, FT, ZT, ST <: AbstractSymplecticStructure}
+struct HamiltonianFunctions{HT, VT, FT, ZT, ST <: AbstractSymplecticStructure,
+    AT <: Union{Nothing, Vector{Num}}, HXT <: Union{Nothing, Num},
+    ZXT <: Union{Nothing, Vector{Num}}}
     H::HT
     v::VT
     f::FT
@@ -259,6 +264,16 @@ struct HamiltonianFunctions{HT, VT, FT, ZT, ST <: AbstractSymplecticStructure}
     statedim::Int
     nparam::Int
     structure::ST
+    a_vars::AT
+    H_expr::HXT
+    ż_expr::ZXT
+end
+
+function HamiltonianFunctions(H::HT, v::VT, f::FT, ż::ZT, d::Int, statedim::Int,
+        nparam::Int, structure::ST) where {
+        HT, VT, FT, ZT, ST <: AbstractSymplecticStructure}
+    HamiltonianFunctions(
+        H, v, f, ż, d, statedim, nparam, structure, nothing, nothing, nothing)
 end
 
 function HamiltonianFunctions(H::HT, v::VT, f::FT, ż::ZT, d::Int,
@@ -285,14 +300,15 @@ end
 """
     strip_constants(basis, z)
 
-The basis functions of `basis` whose gradient is not identically zero.
+The basis functions of `basis` (an [`AbstractBasis`](@ref) or parameterless
+`AbstractNeuralNetworks.Chain`) whose gradient is not identically zero.
 
 A term with vanishing gradient — a constant — cannot be identified from `ż = B(z) ∇H`: it
 contributes an all-zero column, which makes the linear formulation singular and wastes a parameter
 in the nonlinear one. Filtering on the gradient rather than on the type of the term catches every
 such case, whatever basis it came from.
 """
-function strip_constants(basis::AbstractBasis, z)
+function strip_constants(basis::Union{AbstractBasis, Chain}, z)
     φ = basis_functions(basis, z)
     Dz = Differential.(z)
     keep = [any(!iszero, [expand_derivatives(dz(φₖ)) for dz in Dz]) for φₖ in φ]
@@ -306,7 +322,8 @@ end
 Build the symbolic Hamiltonian `H(z; a) = Σₖ aₖ φₖ(z)` and compile it, together with its
 Hamiltonian or Poisson vector field `ż = B(z) ∇H(z; a)`, into [`HamiltonianFunctions`](@ref).
 
-Under [`CanonicalSymplectic`](@ref) (the default), `d` is the number of degrees of freedom
+Accepts any [`AbstractBasis`](@ref) or parameterless `AbstractNeuralNetworks.Chain`. Under
+[`CanonicalSymplectic`](@ref) (the default), `d` is the number of degrees of freedom
 (so `statedim = 2d` and `H(t, q, p, params)` takes four arguments). Under a noncanonical
 structure ([`ConstantStructure`](@ref), a bare skew-symmetric `AbstractMatrix`, or
 [`PoissonStructure`](@ref)), `d` is the full state dimension `nd` (`statedim = nd`, `d = 0`,
@@ -314,18 +331,19 @@ structure ([`ConstantStructure`](@ref), a bare skew-symmetric `AbstractMatrix`, 
 
 Constant terms are dropped, since they are unidentifiable; see [`strip_constants`](@ref).
 """
-function hamiltonian_functions(basis::AbstractBasis, d::Int;
+function hamiltonian_functions(basis::Union{AbstractBasis, Chain}, d::Int;
         structure = CanonicalSymplectic())
+    basis isa Chain && _validate_parameterless_chain(basis, "hamiltonian_functions")
     s = _normalize_structure(structure)
     return _build_hamiltonian_functions(basis, d, s)
 end
 
 function _build_hamiltonian_functions(
-        basis::AbstractBasis, d::Int, s::CanonicalSymplectic)
+        basis::Union{AbstractBasis, Chain}, d::Int, s::CanonicalSymplectic)
     d ≥ 1 ||
         throw(ArgumentError("number of degrees of freedom d must be ≥ 1, got $d"))
-    @variables q[1:d]
-    @variables p[1:d]
+    q = Symbolics.variables(:q, 1:d)
+    p = Symbolics.variables(:p, 1:d)
     z = vcat(q, p)
 
     φ = strip_constants(basis, z)
@@ -334,8 +352,8 @@ function _build_hamiltonian_functions(
         throw(ArgumentError("the basis has no identifiable terms: every candidate " *
                             "function has vanishing gradient"))
 
-    @variables a[1:nparam]
-    H = sum(collect(a)[k] * φ[k] for k in eachindex(φ))
+    a_vec = Symbolics.variables(:a, 1:nparam)
+    H = Num(sum(a_vec[k] * φ[k] for k in eachindex(φ)))
 
     Dz = Differential.(z)
     ∇H = [expand_derivatives(dz(H)) for dz in Dz]
@@ -343,27 +361,28 @@ function _build_hamiltonian_functions(
     # q̇ = ∂H/∂p and ṗ = -∂H/∂q
     v_expr = ∇H[(d + 1):(2d)]
     f_expr = -∇H[1:d]
+    ż_expr = Num.(vcat(v_expr, f_expr))
 
     # The combined field the regression evaluates, as a function of (out, z, a).
-    ż = @RuntimeGeneratedFunction(build_function(vcat(v_expr, f_expr), z, a)[2])
+    ż = @RuntimeGeneratedFunction(build_function(ż_expr, z, a_vec)[2])
 
     # The GeometricEquations calling conventions. `a` is passed inside `params`, so the generated
     # code takes it as an ordinary argument and a wrapper unpacks it — the same one-definition,
     # two-callers split EulerLagrange uses.
-    v_raw = @RuntimeGeneratedFunction(build_function(v_expr, q, p, a)[2])
-    f_raw = @RuntimeGeneratedFunction(build_function(f_expr, q, p, a)[2])
-    H_raw = @RuntimeGeneratedFunction(build_function(H, q, p, a))
+    v_raw = @RuntimeGeneratedFunction(build_function(v_expr, q, p, a_vec)[2])
+    f_raw = @RuntimeGeneratedFunction(build_function(f_expr, q, p, a_vec)[2])
+    H_raw = @RuntimeGeneratedFunction(build_function(H, q, p, a_vec))
 
     Hfun = (t, q, p, params) -> H_raw(q, p, params.a)
     vfun = (v, t, q, p, params) -> v_raw(v, q, p, params.a)
     ffun = (f, t, q, p, params) -> f_raw(f, q, p, params.a)
 
-    return HamiltonianFunctions(Hfun, vfun, ffun, ż, d, 2 * d, nparam, s)
+    return HamiltonianFunctions(
+        Hfun, vfun, ffun, ż, d, 2 * d, nparam, s, a_vec, H, ż_expr)
 end
 
-function _build_noncanonical_basis_grad(basis::AbstractBasis, nd::Int)
-    @variables z_arr[1:nd]
-    z = collect(z_arr)
+function _build_noncanonical_basis_grad(basis::Union{AbstractBasis, Chain}, nd::Int)
+    z = _symbolic_state(nd)
 
     φ = strip_constants(basis, z)
     nparam = length(φ)
@@ -371,62 +390,140 @@ function _build_noncanonical_basis_grad(basis::AbstractBasis, nd::Int)
         throw(ArgumentError("the basis has no identifiable terms: every candidate " *
                             "function has vanishing gradient"))
 
-    @variables a_arr[1:nparam]
-    a = collect(a_arr)
-    H = sum(a[k] * φ[k] for k in eachindex(φ))
+    a = Symbolics.variables(:a, 1:nparam)
+    H = Num(sum(a[k] * φ[k] for k in eachindex(φ)))
 
     Dz = Differential.(z)
     ∇H = [expand_derivatives(dz(H)) for dz in Dz]
     H_raw = @RuntimeGeneratedFunction(build_function(H, z, a))
     Hfun = (t, z_in, params) -> H_raw(z_in, params.a)
-    return (z, a, ∇H, Hfun, nparam)
+    return (z, a, H, ∇H, Hfun, nparam)
+end
+
+function _compile_noncanonical_hamiltonian(
+        z, a, H_expr, ∇H, Hfun, nd::Int, nparam::Int, s::ConstantStructure)
+    if eltype(s.B) <: Real
+        ż_expr = Num.(s.B * ∇H)
+        ż = @RuntimeGeneratedFunction(build_function(ż_expr, z, a)[2])
+        return HamiltonianFunctions(
+            Hfun, nothing, nothing, ż, 0, nd, nparam, s, a, H_expr, ż_expr)
+    else
+        ∇H_fn = @RuntimeGeneratedFunction(build_function(∇H, z, a)[2])
+        ż = _ConstantPoissonField(copy(s.B), ∇H_fn)
+        return HamiltonianFunctions(
+            Hfun, nothing, nothing, ż, 0, nd, nparam, s, a, H_expr, nothing)
+    end
+end
+
+function _compile_noncanonical_hamiltonian(
+        z, a, H_expr, ∇H, Hfun, nd::Int, nparam::Int, s::PoissonStructure)
+    B_sym = _try_symbolic_poisson_matrix(s.B, z, nd)
+    if B_sym !== nothing
+        ż_expr = Num.(B_sym * ∇H)
+        ż = @RuntimeGeneratedFunction(build_function(ż_expr, z, a)[2])
+        return HamiltonianFunctions(
+            Hfun, nothing, nothing, ż, 0, nd, nparam, s, a, H_expr, ż_expr)
+    else
+        ∇H_fn = @RuntimeGeneratedFunction(build_function(∇H, z, a)[2])
+        ż = _NumericPoissonField(s.B, ∇H_fn, nd)
+        return HamiltonianFunctions(
+            Hfun, nothing, nothing, ż, 0, nd, nparam, s, a, H_expr, nothing)
+    end
 end
 
 function _build_hamiltonian_functions(
-        basis::AbstractBasis, nd::Int, s::ConstantStructure)
+        basis::Union{AbstractBasis, Chain}, nd::Int, s::ConstantStructure)
     nd == size(s.B, 1) || throw(DimensionMismatch(
         "state dimension $nd does not match ConstantStructure matrix size $(size(s.B))"))
-    z, a, ∇H, Hfun, nparam = _build_noncanonical_basis_grad(basis, nd)
-    ż = if eltype(s.B) <: Real
-        ż_expr = s.B * ∇H
-        @RuntimeGeneratedFunction(build_function(ż_expr, z, a)[2])
-    else
-        ∇H_fn = @RuntimeGeneratedFunction(build_function(∇H, z, a)[2])
-        _ConstantPoissonField(copy(s.B), ∇H_fn)
-    end
-    return HamiltonianFunctions(Hfun, nothing, nothing, ż, 0, nd, nparam, s)
+    z, a, H_expr, ∇H, Hfun, nparam = _build_noncanonical_basis_grad(basis, nd)
+    return _compile_noncanonical_hamiltonian(z, a, H_expr, ∇H, Hfun, nd, nparam, s)
 end
 
 function _build_hamiltonian_functions(
-        basis::AbstractBasis, nd::Int, s::PoissonStructure)
+        basis::Union{AbstractBasis, Chain}, nd::Int, s::PoissonStructure)
     nd ≥ 2 || throw(ArgumentError(
         "state dimension must be ≥ 2 for PoissonStructure, got $nd"))
-    z, a, ∇H, Hfun, nparam = _build_noncanonical_basis_grad(basis, nd)
-    B_sym = _try_symbolic_poisson_matrix(s.B, z, nd)
-    ż = if B_sym !== nothing
-        ż_expr = B_sym * ∇H
-        @RuntimeGeneratedFunction(build_function(ż_expr, z, a)[2])
-    else
-        ∇H_fn = @RuntimeGeneratedFunction(build_function(∇H, z, a)[2])
-        _NumericPoissonField(s.B, ∇H_fn, nd)
-    end
-    return HamiltonianFunctions(Hfun, nothing, nothing, ż, 0, nd, nparam, s)
+    z, a, H_expr, ∇H, Hfun, nparam = _build_noncanonical_basis_grad(basis, nd)
+    return _compile_noncanonical_hamiltonian(z, a, H_expr, ∇H, Hfun, nd, nparam, s)
+end
+
+function _build_parametric_hamiltonian_functions(
+        chain::Chain, nd::Int, s::CanonicalSymplectic, layout)
+    iseven(nd) || throw(ArgumentError(
+        "a Hamiltonian system needs an even state dimension, got $nd"))
+    d = nd ÷ 2
+    d ≥ 1 || throw(ArgumentError("number of degrees of freedom d must be ≥ 1, got $d"))
+    nparam = parameterlength(chain)
+    q_vec = Symbolics.variables(:q, 1:d)
+    p_vec = Symbolics.variables(:p, 1:d)
+    z = vcat(q_vec, p_vec)
+    a_vec = Symbolics.variables(:a, 1:nparam)
+
+    ps_sym = unflatten(layout, a_vec)
+    H_out = chain(z, ps_sym)
+    H_expr = Num(H_out[1])
+
+    Dz = Differential.(z)
+    ∇H = [expand_derivatives(dz(H_expr)) for dz in Dz]
+    v_expr = ∇H[(d + 1):(2d)]
+    f_expr = -∇H[1:d]
+    ż_expr = Num.(vcat(v_expr, f_expr))
+
+    ż = @RuntimeGeneratedFunction(build_function(ż_expr, z, a_vec)[2])
+    v_raw = @RuntimeGeneratedFunction(build_function(v_expr, q_vec, p_vec, a_vec)[2])
+    f_raw = @RuntimeGeneratedFunction(build_function(f_expr, q_vec, p_vec, a_vec)[2])
+    H_raw = @RuntimeGeneratedFunction(build_function(H_expr, q_vec, p_vec, a_vec))
+
+    Hfun = (t, q_in, p_in, params) -> H_raw(q_in, p_in, params.a)
+    vfun = (v, t, q_in, p_in, params) -> v_raw(v, q_in, p_in, params.a)
+    ffun = (f, t, q_in, p_in, params) -> f_raw(f, q_in, p_in, params.a)
+
+    return HamiltonianFunctions(
+        Hfun, vfun, ffun, ż, d, nd, nparam, s, a_vec, H_expr, ż_expr)
+end
+
+function _build_parametric_noncanonical_grad(chain::Chain, nd::Int, layout)
+    nparam = parameterlength(chain)
+    z = _symbolic_state(nd)
+    a = Symbolics.variables(:a, 1:nparam)
+    ps_sym = unflatten(layout, a)
+    H_expr = Num(chain(z, ps_sym)[1])
+    Dz = Differential.(z)
+    ∇H = [expand_derivatives(dz(H_expr)) for dz in Dz]
+    H_raw = @RuntimeGeneratedFunction(build_function(H_expr, z, a))
+    Hfun = (t, z_in, params) -> H_raw(z_in, params.a)
+    return (z, a, H_expr, ∇H, Hfun, nparam)
+end
+
+function _build_parametric_hamiltonian_functions(
+        chain::Chain, nd::Int, s::ConstantStructure, layout)
+    nd == size(s.B, 1) || throw(DimensionMismatch(
+        "state dimension $nd does not match ConstantStructure matrix size $(size(s.B))"))
+    z, a, H_expr, ∇H, Hfun, nparam = _build_parametric_noncanonical_grad(chain, nd, layout)
+    return _compile_noncanonical_hamiltonian(z, a, H_expr, ∇H, Hfun, nd, nparam, s)
+end
+
+function _build_parametric_hamiltonian_functions(
+        chain::Chain, nd::Int, s::PoissonStructure, layout)
+    nd ≥ 2 || throw(ArgumentError(
+        "state dimension must be ≥ 2 for PoissonStructure, got $nd"))
+    z, a, H_expr, ∇H, Hfun, nparam = _build_parametric_noncanonical_grad(chain, nd, layout)
+    return _compile_noncanonical_hamiltonian(z, a, H_expr, ∇H, Hfun, nd, nparam, s)
+end
+
+function _hamiltonian_symbolic_subs(a_vars::Vector{Num}, coeffs::AbstractVector)
+    return Dict{Num, Any}(a_vars[k] => (iszero(coeffs[k]) ? 0 : coeffs[k])
+    for k in eachindex(a_vars))
+end
+
+function _hamiltonian_symbolic_H(hfuns::HamiltonianFunctions, coeffs::AbstractVector)
+    (hfuns.H_expr === nothing || hfuns.a_vars === nothing) && return nothing
+    subs = _hamiltonian_symbolic_subs(hfuns.a_vars, coeffs)
+    return Num(substitute(hfuns.H_expr, subs))
 end
 
 function hamiltonian_functions(d::Int, polyorder::Int, trig_wave_num::Int;
         structure = CanonicalSymplectic())
     hamiltonian_functions(
         hamiltonian_basis(; polyorder, trigonometric = trig_wave_num), d; structure)
-end
-
-"""
-    hamilGrad_func_builder(d, polyorder, trig_wave_num)
-
-The symplectic gradient `J∇H` of the parametrised Hamiltonian, callable as `out = f(out, z, a)`.
-
-A thin wrapper over [`hamiltonian_functions`](@ref) for the regression, which needs only the
-combined field.
-"""
-function hamilGrad_func_builder(d, polyorder, trig_wave_num)
-    hamiltonian_functions(d, polyorder, trig_wave_num).ż
 end

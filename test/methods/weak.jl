@@ -1,3 +1,5 @@
+using AbstractNeuralNetworks: ConcatLayer, DictionaryLayer, FixedLinear, Linear,
+                              NestedSymbolicChain, PolynomialLayer
 using GeometricEquations: HODEProblem, ODEProblem
 using GeometricIntegrators: ExplicitMidpoint, ImplicitMidpoint, integrate
 using GeometricProblems.HarmonicOscillator: hodeproblem, odeproblem
@@ -1358,4 +1360,64 @@ end
         @test eltype(parameters(res_r32)) === Float32
         @test isapprox(parameters(res_r32), a32_ho; atol = 2.0f-3)
     end
+end
+
+@testset "Parametric Chain WeakData guards" begin
+    # Case B non-finite snapshot design matrix must throw ArgumentError instead of returning NaN.
+    t_w = collect(range(0.0, 1.0; length = 20))
+    x_w = reshape(collect(range(-0.5, 0.5; length = 20)), 1, :)
+    x_w[1, 5] = 0.0
+    c_sing = NestedSymbolicChain(DictionaryLayer(1, (u -> inv(u),)), Linear(1, 1))
+    @test_throws r"^ArgumentError: parametric Chain design matrix contains non-finite values$" identify(
+        WeakData(t_w, x_w), SINDy(c_sing; λ = 0.0))
+
+    # normalize_columns = true rejected on nonlinear parametric Chain WeakData (SINDy & HamiltonianSINDy).
+    x_ok = reshape(collect(range(0.2, 1.2; length = 40)), 1, :)
+    t_ok = collect(range(0.0, 1.0; length = 40))
+    c_nl = NestedSymbolicChain(
+        PolynomialLayer(1, 1), Linear(1, 1), DictionaryLayer(1, (exp,)), Linear(1, 1))
+    @test_throws r"^ArgumentError: normalize_columns = true is not supported for parametric Chain with nonlinear parameters$" identify(
+        WeakData(t_ok, x_ok), SINDy(c_nl; λ = 0.05, normalize_columns = true))
+
+    c_hnl = NestedSymbolicChain(
+        FixedLinear([1 0]), Linear(1, 1), DictionaryLayer(1, (cos,)), Linear(1, 1))
+    X2_ok = vcat(x_ok, x_ok)
+    @test_throws r"^ArgumentError: normalize_columns = true is not supported for parametric Chain with nonlinear parameters$" identify(
+        WeakData(t_ok, X2_ok), HamiltonianSINDy(c_hnl; λ = 0.05, normalize_columns = true))
+end
+
+@testset "Parametric Chain Case B WeakData SINDy" begin
+    # Linear-in-parameters Chain on WeakData: ẋ₁ = -0.7 x₁ + 1.3 x₂, ẋ₂ = -1.9 x₁ - 0.4 x₂.
+    A_true = [-0.7 1.3; -1.9 -0.4]
+    t_b = collect(range(0.0, 3.0; length = 161))
+    X_b64 = rk4_trajectory(u -> A_true * u, [1.2, -0.8], t_b)
+    c_lin = NestedSymbolicChain(
+        PolynomialLayer(2, 2; include_constant = false), Linear(5, 2))
+    # Linear(5, 2) parameters are column-major 2×5: cols 1..2 are linear terms z₁, z₂.
+    θ_expected = Float64[-0.7, -1.9, 1.3, -0.4, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+    for T in (Float32, Float64)
+        wd = WeakData(T.(t_b), T.(X_b64))
+        res = identify(wd, SINDy(c_lin; λ = T(0.05)))
+        @test eltype(parameters(res)) === T
+        @test isapprox(
+            parameters(res), T.(θ_expected); atol = T === Float32 ? 2.0f-3 : 1e-4)
+    end
+
+    # LinearConstraints supported on Case B parametric Chain WeakData; bad type/columns rejected.
+    wd64 = WeakData(t_b, X_b64)
+    # Fix θ[1] + θ[4] == -1.1 (trace of A_true).
+    C_tr = zeros(Float64, 1, 10)
+    C_tr[1, 1] = 1.0
+    C_tr[1, 4] = 1.0
+    res_con = identify(wd64, SINDy(c_lin; λ = 0.05);
+        constraints = LinearConstraints(C_tr, [-1.1]))
+    @test isapprox(parameters(res_con), θ_expected; atol = 1e-4)
+    @test isapprox(parameters(res_con)[1] + parameters(res_con)[4], -1.1; atol = 1e-10)
+
+    @test_throws r"^ArgumentError: constraints must be nothing or a LinearConstraints for parametric Chain" identify(
+        wd64, SINDy(c_lin; λ = 0.05); constraints = "invalid")
+    @test_throws r"^DimensionMismatch: LinearConstraints has 4 columns, expected 10$" identify(
+        wd64, SINDy(c_lin; λ = 0.05);
+        constraints = LinearConstraints(zeros(1, 4), [0.0]))
 end

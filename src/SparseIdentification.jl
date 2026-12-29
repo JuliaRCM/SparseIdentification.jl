@@ -2,9 +2,14 @@ module SparseIdentification
 
 import LinearAlgebra
 import Random
+using AbstractNeuralNetworks: CPU, Chain, ConcatLayer, DictionaryLayer, FixedLinear,
+                              GlorotUniform, MaskedAffine, NestedSymbolicChain,
+                              PolynomialLayer, initialparameters, input_dimension,
+                              output_dimension, parameter_partition, parameterlength
+using NeuralNetworkParameters: NetworkParameters, flatten, flatten!, unflatten
 using RuntimeGeneratedFunctions: RuntimeGeneratedFunctions, @RuntimeGeneratedFunction
-using Symbolics: Symbolics, @variables, Differential, Num, build_function,
-                 expand_derivatives
+using Symbolics: Symbolics, Differential, Num, build_function,
+                 expand_derivatives, substitute
 
 import GeometricBase
 import GeometricEquations
@@ -19,7 +24,7 @@ using GeometricSolvers: Backtracking, Bisection, GaussNewton, LUFactorization,
                         LeastSquaresProblem, LevenbergMarquardt, LinearProblem, Newton,
                         NonlinearMethod, NonlinearProblem, Options, Picard,
                         QRFactorization, STALLED, SUCCESS, SVDFactorization, Static,
-                        StrongWolfe
+                        StrongWolfe, VariableProjection
 
 # The verbs this package answers. GeometricBase declares most of these as bare stubs and exports
 # only a handful, so they have to be imported by name before methods can be added, and re-exported
@@ -51,8 +56,6 @@ export name, description, reference
 # `issymmetric`, `isstifflyaccurate` and `order` describe a Runge–Kutta tableau and are left at
 # GeometricBase's `missing`.
 
-export calculate_nparams, hamiltonian_poly
-
 include("util.jl")
 
 export AbstractBasis, PolynomialBasis, TrigonometricBasis, CompoundBasis
@@ -83,6 +86,7 @@ include("methods/method.jl")
 include("methods/vectorfield.jl")
 
 export SINDy, SINDyResult, SINDyVectorField
+export symbolic_chain
 
 include("methods/sindy.jl")
 

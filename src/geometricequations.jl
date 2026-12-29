@@ -73,10 +73,17 @@ function GeometricEquations.ODEProblem(result::HamiltonianSINDyResult, timespan,
         ics...; parameters = (a = result.coefficients,),
         invariants = (H = _hamiltonian_invariant(result.hamiltonian),),
         kwargs...)
-    coeffs = _extract_hamiltonian_coefficients(parameters, result.hamiltonian.nparam)
+    hf = result.hamiltonian
+    coeffs = _extract_hamiltonian_coefficients(parameters, hf.nparam)
+    vf = if hf.ż_expr !== nothing && hf.a_vars !== nothing
+        HamiltonianSINDyVectorField(
+            coeffs, hf.ż, statedimension(result), hf.ż_expr, hf.a_vars)
+    else
+        HamiltonianSINDyVectorField(
+            coeffs, hf.ż, statedimension(result), nothing, nothing)
+    end
     GeometricEquations.ODEProblem(
-        HamiltonianSINDyVectorField(coeffs, result.hamiltonian.ż, statedimension(result)),
-        timespan, timestep, ics...;
+        vf, timespan, timestep, ics...;
         parameters = parameters, invariants = invariants, kwargs...)
 end
 

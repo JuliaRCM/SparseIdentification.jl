@@ -239,8 +239,7 @@ function _weak_integrate_basis(Θ::AbstractMatrix, starts::Vector{Int}, K::Int,
     return G
 end
 
-# Function barrier after `evaluate` (whose return type is `Any`) so weak quadrature and sparse
-# regression run with concrete `Θ` and `T_eff`.
+# Function barrier so weak quadrature and sparse regression run with concrete `Θ` and `T_eff`.
 function _weak_sindy_solve(
         Θ::AbstractMatrix, X_mat::Matrix{T}, starts::Vector{Int}, K::Int,
         w_ψ::Matrix{R}, w_dψ::Matrix{R}, method::SINDy, solver, constraints) where {
@@ -266,12 +265,118 @@ function _weak_sindy_solve(
     return SINDyResult(method, Ξ)
 end
 
+function _identify_parametric_weak_sindy(
+        problem::WeakData, method::SINDy, solver, test_basis::WeakTestBasis,
+        constraints, initial_params, rng)
+    chain = method.basis::Chain
+    d = statedimension(problem)
+    input_dimension(chain) == d || throw(DimensionMismatch(
+        "parametric Chain expects input dimension $(input_dimension(chain)), got $d"))
+    output_dimension(chain) == d || throw(DimensionMismatch(
+        "parametric Chain for SINDy expects output dimension $d, got $(output_dimension(chain))"))
+
+    T = _weak_work_type(problem)
+    R = real(T)
+    X_mat = _as_typed_matrix(problem.x, T)
+    all(isfinite, X_mat) ||
+        throw(ArgumentError("WeakData state data x contains non-finite values"))
+
+    starts, K, w_ψ, w_dψ = _weak_quadrature(test_basis, problem.t, R)
+    B_rhs = _weak_integrate_rhs(X_mat, starts, K, w_dψ)
+    all(isfinite, B_rhs) ||
+        throw(ArgumentError("weak quadrature produced non-finite values"))
+
+    θ_init, layout, part = _prepare_parametric_initial_params(
+        chain, T, initial_params, rng)
+    has_nonlinear = !isempty(part.nonlinear)
+    eff_solver = _resolve_parametric_solver(
+        solver, has_nonlinear, constraints, normalize_columns(method))
+
+    M = length(starts)
+    N = size(X_mat, 2)
+    if !has_nonlinear
+        n_p = length(θ_init)
+        if constraints !== nothing
+            constraints isa LinearConstraints || throw(ArgumentError(
+                "constraints must be nothing or a LinearConstraints for parametric Chain, " *
+                "got $(typeof(constraints))"))
+            size(constraints.C, 2) == n_p || throw(DimensionMismatch(
+                "LinearConstraints has $(size(constraints.C, 2)) columns, expected $n_p"))
+        end
+        Θ_snap = _sindy_parametric_design_matrix(chain, layout, X_mat, n_p)
+        all(isfinite, Θ_snap) || throw(ArgumentError(
+            "parametric Chain design matrix contains non-finite values"))
+        G_lin = Matrix{T}(undef, M * d, n_p)
+        @inbounds for k in 1:n_p
+            for m_idx in 1:M
+                i1 = starts[m_idx]
+                row_offset = (m_idx - 1) * d
+                for i in 1:d
+                    acc = zero(T)
+                    for l in 1:K
+                        acc += w_ψ[l, m_idx] * Θ_snap[(i1 + l - 2) * d + i, k]
+                    end
+                    G_lin[row_offset + i, k] = acc
+                end
+            end
+        end
+        all(isfinite, G_lin) ||
+            throw(ArgumentError("weak quadrature produced non-finite values"))
+        b_lin = vec(B_rhs)
+        θ_sol = vec(_linear_sparsify(G_lin, reshape(b_lin, 1, :),
+            sparsity_threshold(method), nloops(method), normalize_columns(method),
+            ridge_penalty(method), eff_solver, constraints))
+        return SINDyResult(method, θ_sol)
+    end
+
+    m_res = M * d
+    function eval_weak_res!(r, θ)
+        ET = eltype(θ)
+        ps = unflatten(layout, θ)
+        Y_pred = Matrix{ET}(undef, d, N)
+        for j in 1:N
+            yj = chain(view(X_mat, :, j), ps)
+            @inbounds for i in 1:d
+                Y_pred[i, j] = yj[i]
+            end
+        end
+        @inbounds for m_idx in 1:M
+            i1 = starts[m_idx]
+            row_offset = (m_idx - 1) * d
+            for i in 1:d
+                acc = zero(ET)
+                for l in 1:K
+                    acc += w_ψ[l, m_idx] * Y_pred[i, i1 + l - 1]
+                end
+                r[row_offset + i] = acc - B_rhs[i, m_idx]
+            end
+        end
+        return r
+    end
+
+    θ_sol = _solve_parametric_nonlinear(eval_weak_res!, m_res, θ_init, part,
+        sparsity_threshold(method), nloops(method), ridge_penalty(method), eff_solver;
+        use_vp = true, data_scale = LinearAlgebra.norm(B_rhs))
+    return SINDyResult(method, θ_sol)
+end
+
 function identify(problem::WeakData, method::SINDy;
-        solver::AbstractSolver = JuliaLeastSquare(),
+        solver = nothing,
         test_basis = WeakTestBasis(),
-        constraints = nothing)
+        constraints = nothing,
+        initial_params = nothing,
+        rng::Random.AbstractRNG = Random.Xoshiro(0))
     test_basis isa WeakTestBasis || throw(ArgumentError(
         "test_basis must be a WeakTestBasis, got $(typeof(test_basis))"))
+
+    if _is_parametric_chain(method.basis)
+        return _identify_parametric_weak_sindy(
+            problem, method, solver, test_basis, constraints, initial_params, rng)
+    end
+    initial_params === nothing || throw(ArgumentError(
+        "initial_params is only supported for parametric Chain bases"))
+    _validate_solver_arg(solver)
+    eff_solver = something(solver, JuliaLeastSquare())
 
     T = _weak_work_type(problem)
     R = real(T)
@@ -281,16 +386,119 @@ function identify(problem::WeakData, method::SINDy;
 
     starts, K, w_ψ, w_dψ = _weak_quadrature(test_basis, problem.t, R)
     Θ = evaluate(X_mat, method.basis)
-    return _weak_sindy_solve(Θ, X_mat, starts, K, w_ψ, w_dψ, method, solver, constraints)
+    return _weak_sindy_solve(
+        Θ, X_mat, starts, K, w_ψ, w_dψ, method, eff_solver, constraints)
+end
+
+function _identify_parametric_weak_hamiltonian(
+        problem::WeakData, method::HamiltonianSINDy, solver, test_basis::WeakTestBasis,
+        constraints, initial_params, rng)
+    chain = method.basis::Chain
+    nd = statedimension(problem)
+    _validate_parametric_hamiltonian_chain(chain, nd, method.structure)
+
+    T = _structure_work_type(_weak_work_type(problem), method.structure)
+    R = real(T)
+    X_mat = _as_typed_matrix(problem.x, T)
+    all(isfinite, X_mat) ||
+        throw(ArgumentError("WeakData state data x contains non-finite values"))
+    _validate_structure_on_states(method.structure, eachcol(X_mat), nd)
+
+    starts, K, w_ψ, w_dψ = _weak_quadrature(test_basis, problem.t, R)
+    B_rhs = _weak_integrate_rhs(X_mat, starts, K, w_dψ)
+    all(isfinite, B_rhs) ||
+        throw(ArgumentError("weak Hamiltonian quadrature produced non-finite values"))
+
+    θ_init, layout, part = _prepare_parametric_initial_params(
+        chain, T, initial_params, rng)
+    has_nonlinear = !isempty(part.nonlinear)
+    eff_solver = _resolve_parametric_solver(
+        solver, has_nonlinear, constraints, normalize_columns(method))
+
+    hfuns = _build_parametric_hamiltonian_functions(chain, nd, method.structure, layout)
+    M = length(starts)
+    N = size(X_mat, 2)
+    if !has_nonlinear
+        _validate_hamiltonian_constraints(constraints, hfuns.nparam)
+        Θ_H = _hamiltonian_design_matrix(hfuns, eachcol(X_mat), T)
+        all(isfinite, Θ_H) || throw(ArgumentError(
+            "symplectic-gradient design matrix Θ_H contains non-finite values"))
+        nparam = hfuns.nparam
+        G_H = Matrix{T}(undef, M * nd, nparam)
+        @inbounds for k in 1:nparam
+            for m_idx in 1:M
+                i1 = starts[m_idx]
+                row_offset = (m_idx - 1) * nd
+                for i in 1:nd
+                    acc = zero(T)
+                    for l in 1:K
+                        acc += w_ψ[l, m_idx] * Θ_H[(i1 + l - 2) * nd + i, k]
+                    end
+                    G_H[row_offset + i, k] = acc
+                end
+            end
+        end
+        all(isfinite, G_H) || throw(ArgumentError(
+            "weak Hamiltonian quadrature produced non-finite values"))
+        b_H = vec(B_rhs)
+        γ_eff = _linear_hamiltonian_ridge(method, T, constraints)
+        coeffs = vec(_linear_sparsify(
+            G_H, reshape(b_H, 1, :), sparsity_threshold(method), nloops(method),
+            normalize_columns(method), γ_eff, eff_solver, constraints))
+        return HamiltonianSINDyResult(method, coeffs, hfuns)
+    end
+
+    fθ = hfuns.ż
+    m_res = M * nd
+    function eval_weak_ham_res!(r, θ)
+        ET = eltype(θ)
+        f_buf = Vector{ET}(undef, nd)
+        F_all = Matrix{ET}(undef, nd, N)
+        for j in 1:N
+            fθ(f_buf, view(X_mat, :, j), θ)
+            @inbounds for i in 1:nd
+                F_all[i, j] = f_buf[i]
+            end
+        end
+        @inbounds for m_idx in 1:M
+            i1 = starts[m_idx]
+            row_offset = (m_idx - 1) * nd
+            for i in 1:nd
+                acc = zero(ET)
+                for l in 1:K
+                    acc += w_ψ[l, m_idx] * F_all[i, i1 + l - 1]
+                end
+                r[row_offset + i] = acc - B_rhs[i, m_idx]
+            end
+        end
+        return r
+    end
+
+    γ_eff = _linear_hamiltonian_ridge(method, T, nothing)
+    coeffs = _solve_parametric_nonlinear(eval_weak_ham_res!, m_res, θ_init, part,
+        sparsity_threshold(method), nloops(method), γ_eff, eff_solver;
+        use_vp = true, data_scale = LinearAlgebra.norm(B_rhs))
+    return HamiltonianSINDyResult(method, coeffs, hfuns)
 end
 
 function identify(problem::WeakData, method::HamiltonianSINDy;
-        solver::AbstractSolver = JuliaLeastSquare(),
+        solver = nothing,
         test_basis = WeakTestBasis(),
-        constraints = nothing)
+        constraints = nothing,
+        initial_params = nothing,
+        rng::Random.AbstractRNG = Random.Xoshiro(0))
     nd = statedimension(problem)
     test_basis isa WeakTestBasis || throw(ArgumentError(
         "test_basis must be a WeakTestBasis, got $(typeof(test_basis))"))
+
+    if _is_parametric_chain(method.basis)
+        return _identify_parametric_weak_hamiltonian(
+            problem, method, solver, test_basis, constraints, initial_params, rng)
+    end
+    initial_params === nothing || throw(ArgumentError(
+        "initial_params is only supported for parametric Chain bases"))
+    _validate_solver_arg(solver)
+    eff_solver = something(solver, JuliaLeastSquare())
 
     hfuns = _hamiltonian_functions_for_dim(method, nd)
     _validate_hamiltonian_constraints(constraints, hfuns.nparam)
@@ -331,7 +539,7 @@ function identify(problem::WeakData, method::HamiltonianSINDy;
     γ_eff = _linear_hamiltonian_ridge(method, T, constraints)
     coeffs = vec(_linear_sparsify(
         G_H, reshape(b_H, 1, :), sparsity_threshold(method), nloops(method),
-        normalize_columns(method), γ_eff, solver, constraints))
+        normalize_columns(method), γ_eff, eff_solver, constraints))
     all(isfinite, coeffs) || throw(ArgumentError(
         "weak Hamiltonian SINDy regression produced non-finite coefficients"))
     return HamiltonianSINDyResult(method, coeffs, hfuns)

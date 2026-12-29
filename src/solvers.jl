@@ -157,6 +157,24 @@ function solve(prob::LeastSquaresProblem, x₀::AbstractVector,
     return x
 end
 
+"""
+    solve(prob::VariableProjection, x₀::AbstractVector, solver::NonlinearLeastSquaresSolver; p = nothing)
+
+Solve the variable-projection problem `prob` starting from `x₀` with `solver`, returning the
+solution vector. `x₀` is not modified.
+"""
+function solve(prob::VariableProjection, x₀::AbstractVector,
+        solver::NonlinearLeastSquaresSolver; p = nothing)
+    Base.require_one_based_indexing(x₀)
+    x, status = solve(prob, x₀, solver.method, p; options = solver.options)
+    if solver.check_convergence && status.code != SUCCESS
+        error("NonlinearLeastSquaresSolver did not converge: " *
+              "code = $(status.code), iterations = $(status.iterations), " *
+              "fnorm = $(status.fnorm)")
+    end
+    return x
+end
+
 _check_options(::Type, ::Nothing) = nothing
 function _check_options(::Type{T}, ::Options{R}) where {T, R}
     R === real(T) || throw(ArgumentError(

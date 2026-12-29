@@ -1,3 +1,5 @@
+using AbstractNeuralNetworks: ConcatLayer, DictionaryLayer, FixedLinear, Linear,
+                              NestedSymbolicChain, PolynomialLayer
 using GeometricSolvers: QRFactorization
 using LinearAlgebra
 using Random
@@ -1606,4 +1608,53 @@ end
             @test !iszero(er_f32t.coefficients[i])
         end
     end
+end
+
+@testset "pareto_sweep with parametric Chain (SINDyData and WeakData)" begin
+    # 1) Parametric SINDy Chain on SINDyData and WeakData.
+    ch_s = NestedSymbolicChain(
+        PolynomialLayer(1, 1), Linear(1, 2), DictionaryLayer(2, (exp, sin)), Linear(2, 1))
+    x1 = reshape(collect(range(-1.2, 1.2; length = 50)), 1, :)
+    dx1 = 2.5 .* exp.(-0.7 .* x1)
+    psr_s = pareto_sweep(SINDyData(x1, dx1), SINDy(ch_s; nloops = 5), [0.0, 0.2];
+        criterion = :bic, initial_params = [-0.5, 1.5, 0.0, 0.0])
+    @test all(isfinite, psr_s.losses)
+    @test psr_s.losses[2] < 1e-12
+    @test psr_s.best_index == 2
+
+    ch_sw = NestedSymbolicChain(
+        PolynomialLayer(1, 1), Linear(1, 1), DictionaryLayer(1, (exp,)), Linear(1, 1))
+    t_w = collect(range(0.0, 1.0; length = 120))
+    x_w = rk4_integrate(u -> [2.5 * exp(-0.7 * u[1])], [-0.8], t_w)
+    tb = WeakTestBasis(; order = 4, nsubdomains = 25, points_per_subdomain = 21)
+    psr_sw = pareto_sweep(WeakData(t_w, x_w), SINDy(ch_sw; nloops = 5), [0.0, 10.0];
+        criterion = :aicc, test_basis = tb, initial_params = [-0.5, 0.0])
+    @test all(isfinite, psr_sw.losses)
+    @test psr_sw.losses[1] < 1e-4
+    @test psr_sw.losses[2] > 1e-1
+    @test psr_sw.best_index == 1
+
+    # 2) Parametric HamiltonianSINDy Chain on SINDyData and WeakData (nonlinear parameter-aware residual).
+    ch_h = NestedSymbolicChain(
+        ConcatLayer(
+            NestedSymbolicChain(FixedLinear([0 1]), DictionaryLayer(1, (u -> u^2,))),
+            NestedSymbolicChain(FixedLinear([1 0]), Linear(1, 1), DictionaryLayer(1, (cos,)))),
+        Linear(2, 1))
+    rng_p = MersenneTwister(9101)
+    Xh = vcat(transpose(collect(range(-1.4, 1.4; length = 50))), transpose(randn(rng_p, 50)))
+    dXh = vcat(Xh[2:2, :], (1.4 * 1.7) .* sin.(1.7 .* Xh[1:1, :]))
+    psr_h = pareto_sweep(
+        SINDyData(Xh, dXh), HamiltonianSINDy(ch_h; nloops = 5), [0.0, 0.1];
+        criterion = :bic, initial_params = [1.4, 0.0, 0.0])
+    @test all(isfinite, psr_h.losses)
+    @test psr_h.losses[1] < 1e-12
+    @test psr_h.losses[2] < 1e-12
+
+    t_hw = collect(range(0.0, 3.0; length = 200))
+    x_hw = rk4_integrate(z -> [z[2], (1.4 * 1.7) * sin(1.7 * z[1])], [0.7, 0.2], t_hw)
+    psr_hw = pareto_sweep(
+        WeakData(t_hw, x_hw), HamiltonianSINDy(ch_h; nloops = 5), [0.0, 0.1];
+        criterion = :bic, test_basis = tb, initial_params = [1.4, 0.0, 0.0])
+    @test all(isfinite, psr_hw.losses)
+    @test psr_hw.losses[2] < 1e-4
 end

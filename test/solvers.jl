@@ -1,7 +1,8 @@
 using GeometricBase
 using GeometricSolvers: BF16, CholeskyFactorization, FP16, GaussNewton, LDLTFactorization,
                         LUFactorization, LeastSquaresProblem, LevenbergMarquardt, Newton,
-                        Options, QRFactorization, SVDFactorization, TF32
+                        Options, QRFactorization, SVDFactorization, TF32,
+                        VariableProjection
 using LinearAlgebra
 using Random
 using SparseIdentification
@@ -1582,4 +1583,110 @@ end
     cp_chain = SparseIdentification._constrained_parametrization(C_chain, d_chain, s_chain)
     @test all(isfinite, cp_chain.ã_p_perp)
     @test isapprox(cp_chain.a_p, [zeros(9); 100.0]; atol = 64 * eps(Float64))
+end
+
+@testset "VariableProjection solver dispatch" begin
+    struct ZeroBasedVPVector{T, V <: AbstractVector{T}} <: AbstractVector{T}
+        parent::V
+    end
+    Base.size(a::ZeroBasedVPVector) = size(a.parent)
+    Base.axes(a::ZeroBasedVPVector) = (0:(length(a.parent) - 1),)
+    Base.getindex(a::ZeroBasedVPVector, i::Int) = a.parent[i + 1]
+
+    t64 = collect(range(0.0, 2.0; length = 40))
+    α_true = (-0.7, 1.8)
+    c_true = (2.5, -1.3)
+
+    function vp_res!(r, x, p)
+        t_grid, y_obs = p
+        α1, α2, c1, c2 = x[1], x[2], x[3], x[4]
+        @inbounds for i in eachindex(t_grid)
+            r[i] = c1 * exp(α1 * t_grid[i]) + c2 * sin(α2 * t_grid[i]) - y_obs[i]
+        end
+        return r
+    end
+    ls_prob = LeastSquaresProblem(vp_res!, length(t64))
+    vp_prob = VariableProjection(ls_prob, 3:4; outer = 1:2, linsolve = SVDFactorization(),
+        jacobian_mode = :kaufman, linear_inner = true)
+
+    for T in (Float32, Float64)
+        t_grid = T.(t64)
+        y_obs = [T(c_true[1]) * exp(T(α_true[1]) * ti) +
+                 T(c_true[2]) * sin(T(α_true[2]) * ti) for ti in t_grid]
+        p_data = (t_grid, y_obs)
+
+        x₀ = T[-0.5, 1.5, 0.0, 0.0]
+        x₀_copy = copy(x₀)
+        x_sol = solve(vp_prob, x₀, NonlinearLeastSquaresSolver(); p = p_data)
+
+        @test x₀ == x₀_copy
+        @test eltype(x_sol) === T
+        tol = T === Float32 ? 1.0f-3 : 1e-8
+        @test isapprox(x_sol, T[α_true[1], α_true[2], c_true[1], c_true[2]]; atol = tol)
+
+        # Non-convergent MAXITERS throws ErrorException when check_convergence = true.
+        s_max = NonlinearLeastSquaresSolver(;
+            options = Options(T; max_iterations = 1), check_convergence = true)
+        err_max = try
+            solve(vp_prob, x₀, s_max; p = p_data)
+            nothing
+        catch e
+            e
+        end
+        @test err_max isa ErrorException
+        @test occursin(
+            r"^NonlinearLeastSquaresSolver did not converge: code = MAXITERS, iterations = \d+, fnorm = \S+$",
+            err_max.msg)
+
+        # check_convergence = false returns Vector{T} without throwing.
+        s_max_unchecked = NonlinearLeastSquaresSolver(;
+            options = Options(T; max_iterations = 1), check_convergence = false)
+        x_un = solve(vp_prob, x₀, s_max_unchecked; p = p_data)
+        @test x_un isa Vector{T}
+
+        # NONFINITE residual throws ErrorException when check_convergence = true.
+        function nan_vp_res!(r, x, _)
+            r[1] = eltype(x)(NaN)
+            r[2] = x[1] + x[2]
+            r[3] = x[1] - x[2]
+            return r
+        end
+        vp_nan = VariableProjection(LeastSquaresProblem(nan_vp_res!, 3), 2:2; outer = 1:1)
+        err_nf = try
+            solve(vp_nan, T[1.0, 1.0], NonlinearLeastSquaresSolver())
+            nothing
+        catch e
+            e
+        end
+        @test err_nf isa ErrorException
+        @test occursin(
+            r"^NonlinearLeastSquaresSolver did not converge: code = NONFINITE, iterations = \d+, fnorm = \S+$",
+            err_nf.msg)
+
+        # STALLED status throws ErrorException when check_convergence = true.
+        function stalled_vp_res!(r, x, _)
+            r[1] = x[1]^2 + T(1e-3)
+            r[2] = x[2]
+            r[3] = x[1] * x[2]
+            return r
+        end
+        vp_stall = VariableProjection(LeastSquaresProblem(stalled_vp_res!, 3), 2:2; outer = 1:1)
+        err_st = try
+            solve(vp_stall, T[0.0, 0.0], NonlinearLeastSquaresSolver())
+            nothing
+        catch e
+            e
+        end
+        @test err_st isa ErrorException
+        @test occursin(
+            r"^NonlinearLeastSquaresSolver did not converge: code = STALLED, iterations = \d+, fnorm = \S+$",
+            err_st.msg)
+        x_st_un = solve(vp_stall, T[0.0, 0.0],
+            NonlinearLeastSquaresSolver(; check_convergence = false))
+        @test x_st_un isa Vector{T}
+
+        # Offset initial guess is rejected.
+        @test_throws r"^ArgumentError: offset arrays are not supported" solve(
+            vp_prob, ZeroBasedVPVector(x₀), NonlinearLeastSquaresSolver(); p = p_data)
+    end
 end

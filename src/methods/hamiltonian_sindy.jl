@@ -182,9 +182,12 @@ HamiltonianSINDy(hamiltonian_basis(polyorder = 2) ⊕
 ```
 
 The keyword form `HamiltonianSINDy(; polyorder, trigonometric)` builds the polynomial and
-trigonometric library and is equivalent to passing [`hamiltonian_basis`](@ref).
+trigonometric library and is equivalent to passing [`hamiltonian_basis`](@ref). `basis` also
+accepts an `AbstractNeuralNetworks.Chain` — either a parameterless feature library or a
+scalar-output parametric Hamiltonian model.
 """
-struct HamiltonianSINDy{T, BT <: AbstractBasis, ST <: AbstractSymplecticStructure,
+struct HamiltonianSINDy{T, BT <: Union{AbstractBasis, Chain},
+    ST <: AbstractSymplecticStructure,
     FMS <: AbstractFlowMapStepper} <: SparsificationMethod
     basis::BT
 
@@ -206,7 +209,8 @@ struct HamiltonianSINDy{T, BT <: AbstractBasis, ST <: AbstractSymplecticStructur
             normalize_columns::Bool = false,
             γ = zero(λ),
             structure = CanonicalSymplectic(),
-            stepper = ImplicitMidpointStep()) where {BT <: AbstractBasis}
+            stepper = ImplicitMidpointStep()) where {BT <: Union{AbstractBasis, Chain}}
+        basis isa Chain && _validate_nonempty_chain(basis)
         (isfinite(λ) && λ ≥ 0) ||
             throw(ArgumentError("sparsity threshold λ must be finite and ≥ 0, got $λ"))
         (isfinite(integrator_timestep) && integrator_timestep > 0) ||
@@ -888,8 +892,83 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
     return s_eff !== nothing ? (coeffs ./ s_eff) : coeffs
 end
 
+function _validate_parametric_hamiltonian_chain(chain::Chain, nd::Int, s)
+    input_dimension(chain) == nd || throw(DimensionMismatch(
+        "parametric Chain expects input dimension $(input_dimension(chain)), got $nd"))
+    output_dimension(chain) == 1 || throw(DimensionMismatch(
+        "parametric Chain for HamiltonianSINDy expects output dimension 1, got $(output_dimension(chain))"))
+    if s isa CanonicalSymplectic
+        iseven(nd) || throw(ArgumentError(
+            "a Hamiltonian system needs an even state dimension, got $nd"))
+    end
+    return nothing
+end
+
+function _identify_parametric_hamiltonian_trajectory(
+        problem::TrajectoryData, method::HamiltonianSINDy, solver, constraints,
+        initial_params, rng)
+    chain = method.basis::Chain
+    nd = statedimension(problem)
+    _validate_parametric_hamiltonian_chain(chain, nd, method.structure)
+
+    Δt_prob = timestep(problem)
+    isapprox(Δt_prob, method.integrator_timestep; rtol = √eps(float(typeof(Δt_prob)))) ||
+        throw(ArgumentError("the step of the data is $Δt_prob, but HamiltonianSINDy integrates at " *
+                            "`integrator_timestep = $(method.integrator_timestep)` and never " *
+                            "reads the step of the data"))
+
+    xs = _as_vector_of_states(problem.x)
+    ys = _as_vector_of_states(problem.y)
+    T = _structure_work_type(
+        _concrete_numeric_float_type(
+            promote_type(_states_eltype(xs), _states_eltype(ys),
+            typeof(method.integrator_timestep), typeof(method.λ), typeof(method.γ))),
+        method.structure)
+    xs_T = [Vector{T}(x) for x in xs]
+    ys_T = [Vector{T}(y) for y in ys]
+    (all(x -> all(isfinite, x), xs_T) && all(y -> all(isfinite, y), ys_T)) ||
+        throw(ArgumentError("TrajectoryData contains non-finite values"))
+    _validate_structure_on_states(method.structure, xs_T, nd)
+    _validate_structure_on_states(method.structure, ys_T, nd)
+
+    θ_init, layout, part = _prepare_parametric_initial_params(
+        chain, T, initial_params, rng)
+    has_nonlinear = !isempty(part.nonlinear)
+    eff_solver = _resolve_parametric_solver(
+        solver, has_nonlinear, constraints, normalize_columns(method);
+        default_linear_solver = NonlinearLeastSquaresSolver())
+
+    hfuns = _build_parametric_hamiltonian_functions(chain, nd, method.structure, layout)
+    if !has_nonlinear
+        coeffs = sparsify(method, hfuns, problem, eff_solver; constraints)
+        return HamiltonianSINDyResult(method, coeffs, hfuns)
+    end
+
+    Δt = T(method.integrator_timestep)
+    m = length(xs_T) * nd
+    flow_residual! = _flow_map_residual(
+        method.stepper, hfuns.ż, xs_T, ys_T, Δt, hfuns.nparam, T)
+
+    # On TrajectoryData, the implicit symplectic flow map is nonlinear in all parameters,
+    # so solve via LeastSquaresProblem + sequential thresholding of `part.linear`.
+    coeffs = _solve_parametric_nonlinear(flow_residual!, m, θ_init, part,
+        sparsity_threshold(method), nloops(method), ridge_penalty(method), eff_solver;
+        use_vp = false, data_scale = maximum(LinearAlgebra.norm, ys_T))
+    return HamiltonianSINDyResult(method, coeffs, hfuns)
+end
+
 function identify(problem::TrajectoryData, method::HamiltonianSINDy;
-        solver = NonlinearLeastSquaresSolver(), verbose = false, constraints = nothing)
+        solver = nothing, verbose = false, constraints = nothing,
+        initial_params = nothing, rng::Random.AbstractRNG = Random.Xoshiro(0))
+    if _is_parametric_chain(method.basis)
+        return _identify_parametric_hamiltonian_trajectory(
+            problem, method, solver, constraints, initial_params, rng)
+    end
+    initial_params === nothing || throw(ArgumentError(
+        "initial_params is only supported for parametric Chain bases"))
+    _validate_solver_arg(solver)
+    eff_solver = something(solver, NonlinearLeastSquaresSolver())
+
     nd = statedimension(problem)
     if method.structure isa CanonicalSymplectic
         iseven(nd) || throw(ArgumentError(
@@ -904,9 +983,65 @@ function identify(problem::TrajectoryData, method::HamiltonianSINDy;
                             "reads the step of the data"))
 
     hfuns = _hamiltonian_functions_for_dim(method, nd)
-    coeffs = sparsify(method, hfuns, problem, solver; verbose, constraints)
+    coeffs = sparsify(method, hfuns, problem, eff_solver; verbose, constraints)
 
     HamiltonianSINDyResult(method, coeffs, hfuns)
+end
+
+function _identify_parametric_hamiltonian_sindydata(
+        problem::SINDyData, method::HamiltonianSINDy, solver, constraints,
+        initial_params, rng)
+    chain = method.basis::Chain
+    nd = statedimension(problem)
+    _validate_parametric_hamiltonian_chain(chain, nd, method.structure)
+
+    T = _structure_work_type(
+        _concrete_numeric_float_type(
+            promote_type(_data_eltype(problem.x), _data_eltype(problem.ẋ))),
+        method.structure)
+    X_mat = _as_typed_matrix(problem.x, T)
+    dX_mat = _as_typed_matrix(problem.ẋ, T)
+    all(isfinite, X_mat) ||
+        throw(ArgumentError("state data x contains non-finite values"))
+    all(isfinite, dX_mat) ||
+        throw(ArgumentError("derivative data ẋ contains non-finite values"))
+    _validate_structure_on_states(method.structure, eachcol(X_mat), nd)
+
+    θ_init, layout, part = _prepare_parametric_initial_params(
+        chain, T, initial_params, rng)
+    has_nonlinear = !isempty(part.nonlinear)
+    eff_solver = _resolve_parametric_solver(
+        solver, has_nonlinear, constraints, normalize_columns(method))
+
+    hfuns = _build_parametric_hamiltonian_functions(chain, nd, method.structure, layout)
+    if !has_nonlinear
+        # Case B: purely linear parameters — reuse linear Hamiltonian sparsify without VariableProjection.
+        coeffs = sparsify(method, hfuns, problem, eff_solver; constraints)
+        return HamiltonianSINDyResult(method, coeffs, hfuns)
+    end
+
+    N = size(X_mat, 2)
+    m = nd * N
+    fθ = hfuns.ż
+    function eval_res!(r, θ)
+        ET = eltype(θ)
+        f_buf = Vector{ET}(undef, nd)
+        offset = 0
+        for j in 1:N
+            fθ(f_buf, view(X_mat, :, j), θ)
+            @inbounds for i in 1:nd
+                r[offset + i] = f_buf[i] - dX_mat[i, j]
+            end
+            offset += nd
+        end
+        return r
+    end
+
+    γ_eff = _linear_hamiltonian_ridge(method, T, nothing)
+    coeffs = _solve_parametric_nonlinear(eval_res!, m, θ_init, part,
+        sparsity_threshold(method), nloops(method), γ_eff, eff_solver;
+        use_vp = true, data_scale = LinearAlgebra.norm(dX_mat))
+    return HamiltonianSINDyResult(method, coeffs, hfuns)
 end
 
 """
@@ -950,10 +1085,20 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
 end
 
 function identify(problem::SINDyData, method::HamiltonianSINDy;
-        solver::AbstractSolver = JuliaLeastSquare(), constraints = nothing)
+        solver = nothing, constraints = nothing,
+        initial_params = nothing, rng::Random.AbstractRNG = Random.Xoshiro(0))
+    if _is_parametric_chain(method.basis)
+        return _identify_parametric_hamiltonian_sindydata(
+            problem, method, solver, constraints, initial_params, rng)
+    end
+    initial_params === nothing || throw(ArgumentError(
+        "initial_params is only supported for parametric Chain bases"))
+    _validate_solver_arg(solver)
+    eff_solver = something(solver, JuliaLeastSquare())
+
     nd = statedimension(problem)
     hfuns = _hamiltonian_functions_for_dim(method, nd)
-    coeffs = sparsify(method, hfuns, problem, solver; constraints)
+    coeffs = sparsify(method, hfuns, problem, eff_solver; constraints)
 
     HamiltonianSINDyResult(method, coeffs, hfuns)
 end
@@ -990,17 +1135,32 @@ In the four-argument form, `params.a` supplies the coefficients when `params` is
 `nothing` nor `GeometricBase.NullParameters`; otherwise the stored `vf.coefficients` are
 used.
 """
-struct HamiltonianSINDyVectorField{DT, CT, GHT} <: VectorField
+struct HamiltonianSINDyVectorField{
+    DT, CT, GHT, AT <: Union{Nothing, Vector{Num}}, SZT <: Union{Nothing, Vector{Num}}} <:
+       VectorField
     coefficients::CT
     fθ::GHT
     statedim::Int
+    a_vars::AT
+    symbolic_ż::SZT
 
     function HamiltonianSINDyVectorField(coefficients::CT, fθ::GHT,
-            statedim::Int) where {DT, CT <: AbstractVector{DT}, GHT}
+            statedim::Int,
+            symbolic_ż::SZT = nothing,
+            a_vars::AT = nothing) where {
+            DT, CT <: AbstractVector{DT}, GHT,
+            AT <: Union{Nothing, Vector{Num}}, SZT <: Union{Nothing, Vector{Num}}}
         Base.require_one_based_indexing(coefficients)
         statedim ≥ 2 || throw(ArgumentError(
             "HamiltonianSINDyVectorField state dimension must be ≥ 2, got $statedim"))
-        new{DT, CT, GHT}(coefficients, fθ, statedim)
+        if a_vars !== nothing && length(a_vars) != length(coefficients)
+            throw(DimensionMismatch(
+                "a_vars has length $(length(a_vars)), expected $(length(coefficients)) " *
+                "to match coefficients"))
+        end
+        coeffs_copy = copy(coefficients)
+        new{DT, typeof(coeffs_copy), GHT, AT, SZT}(
+            coeffs_copy, fθ, statedim, a_vars, symbolic_ż)
     end
 end
 
@@ -1008,8 +1168,30 @@ function HamiltonianSINDyVectorField(result::HamiltonianSINDyResult)
     length(result.coefficients) == result.hamiltonian.nparam || throw(DimensionMismatch(
         "result.coefficients has length $(length(result.coefficients)), " *
         "expected $(result.hamiltonian.nparam)"))
-    HamiltonianSINDyVectorField(
-        result.coefficients, result.hamiltonian.ż, statedimension(result))
+    hf = result.hamiltonian
+    if hf.ż_expr !== nothing && hf.a_vars !== nothing
+        return HamiltonianSINDyVectorField(
+            result.coefficients, hf.ż, statedimension(result), hf.ż_expr, hf.a_vars)
+    end
+    return HamiltonianSINDyVectorField(
+        result.coefficients, hf.ż, statedimension(result), nothing, nothing)
+end
+
+function GeometricBase.equations(result::HamiltonianSINDyResult)
+    H_sym = _hamiltonian_symbolic_H(result.hamiltonian, result.coefficients)
+    H_sym === nothing && throw(ArgumentError(
+        "symbolic Hamiltonian expression is unavailable for this HamiltonianSINDyResult"))
+    return H_sym
+end
+
+function GeometricBase.equations(vf::HamiltonianSINDyVectorField)
+    vf.symbolic_ż === nothing && throw(ArgumentError(
+        "symbolic equations are unavailable for this HamiltonianSINDyVectorField"))
+    if vf.a_vars !== nothing
+        subs = _hamiltonian_symbolic_subs(vf.a_vars, vf.coefficients)
+        return Num[Num(substitute(e, subs)) for e in vf.symbolic_ż]
+    end
+    return copy(vf.symbolic_ż)
 end
 
 function (vf::HamiltonianSINDyVectorField)(dz, z)
