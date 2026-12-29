@@ -257,6 +257,173 @@ nothing # hide
 
 ![Long-time Hamiltonian energy conservation for the two-particle Toda lattice](toda_energy_conservation.png)
 
+## Four-Particle Periodic Toda Lattice
+
+On a four-particle periodic ring (the four-particle Toda benchmark of [Khan2023](@ref)), the
+canonical phase space has dimension ``2d = 8`` with state
+``z = (q_1, q_2, q_3, q_4, p_1, p_2, p_3, p_4)^\top``. Because the linear terms telescope
+identically around a periodic ring (``\sum_{n=1}^{4} (q_{n+1} - q_n) = 0`` with
+``q_5 \equiv q_1``), `GeometricProblems.TodaLattice` defines the periodic Toda Hamiltonian with
+interaction strength ``\alpha`` (default ``\alpha = 0.64``) as
+
+```math
+H(q, p) = \frac{1}{2}\sum_{n=1}^{4} p_n^2
+        + \alpha \sum_{n=1}^{4} \mathrm{e}^{q_n - q_{n+1}},
+\qquad q_5 \equiv q_1 .
+```
+
+The scalar Hamiltonian library pairs quadratic polynomials with exponential nearest-neighbour
+differences via [`Differences`](@ref)`(1:4; consecutive = true)` and the periodic wrap-around bond
+[`Differences`](@ref)`([4, 1]; consecutive = true)`, including both the true rate ``-1`` (giving
+``\mathrm{e}^{q_1 - q_2}, \mathrm{e}^{q_2 - q_3}, \mathrm{e}^{q_3 - q_4}, \mathrm{e}^{q_4 - q_1}``)
+and the reverse-sign distractors (``\mathrm{e}^{-(q_n - q_{n+1})}``):
+
+```math
+\mathcal{B}_{H,4} = \texttt{hamiltonian\_basis(polyorder = 2)}
+\oplus \texttt{ExponentialBasis(Differences(1:4; consecutive = true); rates = (-1.0, 1.0))}
+\oplus \texttt{ExponentialBasis(Differences([4, 1]; consecutive = true); rates = (-1.0, 1.0))} .
+```
+
+This yields ``52`` scalar Hamiltonian candidates (``44`` quadratic/linear monomials plus ``8``
+exponential bond terms), compared with ``53`` terms per equation (``424`` scalar parameters) for
+classical [`SINDy`](@ref).
+
+```@example toda
+using GeometricProblems: TodaLattice
+
+params_toda4 = TodaLattice.default_parameters()
+α4 = params_toda4.α
+
+hbasis4 = hamiltonian_basis(polyorder = 2) ⊕
+          ExponentialBasis(Differences(1:4; consecutive = true); rates = (-1.0, 1.0)) ⊕
+          ExponentialBasis(Differences([4, 1]; consecutive = true); rates = (-1.0, 1.0))
+sbasis4 = CompoundBasis(polyorder = 2) ⊕
+          ExponentialBasis(Differences(1:4; consecutive = true); rates = (-1.0, 1.0)) ⊕
+          ExponentialBasis(Differences([4, 1]; consecutive = true); rates = (-1.0, 1.0))
+
+z_sym4 = Symbolics.variables(:z, 1:8)
+φ_h4 = basis_functions(hbasis4, z_sym4)
+hfuns4 = hamiltonian_functions(hbasis4, 4)
+
+a_true4 = zeros(hfuns4.nparam)
+for i in 5:8
+    a_true4[findfirst(isequal(z_sym4[i]^2), φ_h4)] = 0.5
+end
+a_true4[findfirst(isequal(exp(z_sym4[1] - z_sym4[2])), φ_h4)] = α4
+a_true4[findfirst(isequal(exp(z_sym4[2] - z_sym4[3])), φ_h4)] = α4
+a_true4[findfirst(isequal(exp(z_sym4[3] - z_sym4[4])), φ_h4)] = α4
+a_true4[findfirst(isequal(exp(z_sym4[4] - z_sym4[1])), φ_h4)] = α4
+
+# Collect training snapshots from 12 trajectories of GeometricProblems.TodaLattice.hodeproblem(4, ...)
+rng4 = MersenneTwister(401)
+Z4_cols = Vector{Vector{Float64}}()
+dZ4_cols = Vector{Vector{Float64}}()
+for _ in 1:12
+    q0_k = 0.6 .* randn(rng4, 4)
+    p0_k = 0.8 .* randn(rng4, 4)
+    prob_k = TodaLattice.hodeproblem(4, q0_k, p0_k;
+        timespan = (0.0, 4.0), timestep = 0.1, parameters = params_toda4)
+    sol_k = integrate(prob_k, ImplicitMidpoint())
+    sd_k = SINDyData(sol_k)
+    for j in 1:nsamples(sd_k)
+        push!(Z4_cols, sd_k.x[j])
+        push!(dZ4_cols, sd_k.ẋ[j])
+    end
+end
+Z4 = reduce(hcat, Z4_cols)
+dZ4 = reduce(hcat, dZ4_cols)
+dZ4_noisy = dZ4 .+ 0.15 .* randn(MersenneTwister(402), size(dZ4))
+
+res_h4_clean = identify(SINDyData(Z4, dZ4), HamiltonianSINDy(hbasis4; λ = 0.05))
+res_s4_clean = identify(SINDyData(Z4, dZ4), SINDy(sbasis4; λ = 0.05))
+res_h4_noisy = identify(SINDyData(Z4, dZ4_noisy), HamiltonianSINDy(hbasis4; λ = 0.05))
+res_s4_noisy = identify(SINDyData(Z4, dZ4_noisy), SINDy(sbasis4; λ = 0.05))
+
+(
+    nsamples = size(Z4, 2),
+    h_library = nterms(hbasis4, 8),
+    h_clean_nterms = nterms(res_h4_clean),
+    h_clean_max_err = maximum(abs, parameters(res_h4_clean) - a_true4),
+    s_clean_nterms = nterms(res_s4_clean),
+    h_noisy_nterms = nterms(res_h4_noisy),
+    h_noisy_max_err = maximum(abs, parameters(res_h4_noisy) - a_true4),
+    s_noisy_nterms = nterms(res_s4_noisy),
+    h_noisy_equation = equations(res_h4_noisy)
+)
+```
+
+On clean data, [`HamiltonianSINDy`](@ref) recovers the exact eight-term periodic Hamiltonian
+(four kinetic squares and all four cyclic exponential bonds including the wrap-around bond
+``\mathrm{e}^{q_4 - q_1}``) to ``\sim 10^{-15}``. Under ``\eta = 0.15`` derivative noise,
+[`HamiltonianSINDy`](@ref) retains the exact eight-term support with maximum coefficient error
+``\approx 3.5 \times 10^{-3}``, whereas unconstrained classical [`SINDy`](@ref) overfits to
+``85`` active terms across the eight state equations (compared to ``12`` true vector-field terms).
+
+```@example toda
+# Rollout comparison on a held-out initial condition over t ∈ [0, 50]
+q0_4 = [0.5, -0.3, 0.2, -0.4]
+p0_4 = [0.4, -0.5, 0.3, -0.2]
+tspan4 = (0.0, 50.0)
+Δt4 = 0.02
+
+prob_ref4 = TodaLattice.hodeproblem(4, q0_4, p0_4;
+    timespan = tspan4, timestep = Δt4, parameters = params_toda4)
+sol_ref4 = integrate(prob_ref4, ImplicitMidpoint())
+sol_h4 = integrate(HODEProblem(res_h4_noisy, tspan4, Δt4, q0_4, p0_4), ImplicitMidpoint())
+sol_s4 = integrate(ODEProblem(res_s4_noisy, tspan4, Δt4, vcat(q0_4, p0_4)), RK4())
+
+idx4 = collect(eachindex(sol_ref4.q))
+ts4 = Float64[sol_ref4.t[n] for n in idx4]
+H0_4 = TodaLattice.hamiltonian(0.0, q0_4, p0_4, params_toda4, 4)
+a_h4 = (a = parameters(res_h4_noisy),)
+H_id4_fn = res_h4_noisy.hamiltonian.H
+Hid0_4 = H_id4_fn(0.0, q0_4, p0_4, a_h4)
+
+dH_ref4 = [max(abs(TodaLattice.hamiltonian(0.0, collect(sol_ref4.q[n]), collect(sol_ref4.p[n]), params_toda4, 4) - H0_4), 1e-16) for n in idx4]
+dH_h4 = [max(abs(TodaLattice.hamiltonian(0.0, collect(sol_h4.q[n]), collect(sol_h4.p[n]), params_toda4, 4) - H0_4), 1e-16) for n in idx4]
+dHid_h4 = [max(abs(H_id4_fn(sol_h4.t[n], collect(sol_h4.q[n]), collect(sol_h4.p[n]), a_h4) - Hid0_4), 1e-16) for n in idx4]
+dH_s4 = [max(abs(TodaLattice.hamiltonian(0.0, collect(sol_s4.q[n])[1:4], collect(sol_s4.q[n])[5:8], params_toda4, 4) - H0_4), 1e-16) for n in idx4]
+
+apply_monograph_theme!()
+fig_toda4 = Figure(size = (920, 410))
+
+orb4_mask = ts4 .<= 20.0
+t4_orb = ts4[orb4_mask]
+ax_q4 = Axis(fig_toda4[1, 1];
+    xlabel = L"Time $t$",
+    ylabel = L"Particle 1 position $q_1(t)$",
+    title = "(a) Four-particle ring orbit (t ∈ [0, 20])")
+lines!(ax_q4, t4_orb, [sol_ref4.q[n][1] for n in idx4[orb4_mask]];
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.0, label = "Reference")
+lines!(ax_q4, t4_orb, [sol_h4.q[n][1] for n in idx4[orb4_mask]];
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.7, label = "HamiltonianSINDy (8 terms)")
+lines!(ax_q4, t4_orb, [sol_s4.q[n][1] for n in idx4[orb4_mask]];
+    color = MONOGRAPH_PALETTE.vermilion, linestyle = :dot, linewidth = 1.8, label = "Classical SINDy (85 terms)")
+Legend(fig_toda4[2, 1], ax_q4; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+ax_e4 = Axis(fig_toda4[1, 2];
+    yscale = log10,
+    xlabel = L"Time $t$",
+    ylabel = L"$|H(z(t)) - H(z(0))|$",
+    title = "(b) Energy conservation (t ∈ [0, 50])")
+lines!(ax_e4, ts4, dH_s4;
+    color = MONOGRAPH_PALETTE.vermilion, linewidth = 1.8, label = "Classical SINDy (true H)")
+lines!(ax_e4, ts4, dH_h4;
+    color = MONOGRAPH_PALETTE.blue, linewidth = 1.6, label = "H-SINDy (true H)")
+lines!(ax_e4, ts4, dHid_h4;
+    color = MONOGRAPH_PALETTE.bluish_green, linestyle = :dash, linewidth = 1.6, label = "H-SINDy (identified H)")
+lines!(ax_e4, ts4, dH_ref4;
+    color = MONOGRAPH_PALETTE.black, linestyle = :dot, linewidth = 1.6, label = "Reference (ImplicitMidpoint)")
+Legend(fig_toda4[2, 2], ax_e4; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+save_figure("toda_4particle_comparison.png", fig_toda4)
+nothing # hide
+```
+
+![Four-particle periodic Toda lattice orbit and energy conservation comparing HamiltonianSINDy and classical SINDy](toda_4particle_comparison.png)
+
 ## Discussion
 
 1. **Shared scalar coupling enforces action–reaction and energy conservation.** In the Toda chain,
@@ -267,9 +434,10 @@ nothing # hide
    by ``t = 80``). Parameterising a scalar Hamiltonian enforces conservative pairing identically,
    so the identified energy stays conserved at the symplectic integrator's ``\sim 7 \times 10^{-5}``
    floor and the true energy error remains bounded at ``\sim 1.3 \times 10^{-2}`` without secular
-   growth. On the larger four-particle benchmark of [Khan2023](@ref), imposing Hamiltonian
-   structure similarly reduces maximum coefficient residuals by roughly two orders of magnitude
-   relative to unconstrained regression on the same data.
+   growth. On the four-particle periodic ring above, the advantage widens sharply as the state
+   dimension grows: [`HamiltonianSINDy`](@ref) recovers all ``8`` terms cleanly from ``52``
+   candidates and keeps the true energy error below ``10^{-2}``, while unconstrained [`SINDy`](@ref)
+   retains ``85`` terms across ``424`` free parameters and drifts to ``|\Delta H| \approx 0.23``.
 2. **Exact symmetry enforcement with `LinearConstraints`.** While [`HamiltonianSINDy`](@ref)
    guarantees exact energy conservation for every coefficient vector, unconstrained
    position-dependent polynomial terms can break translation symmetry and violate total momentum
@@ -281,5 +449,6 @@ nothing # hide
    conservation directly inside every thresholding pass.
 3. **Pre-fit representability verification.** Checking [`hamiltonian_functions`](@ref)`(hbasis, d)` against
    the analytical vector field confirms that [`Differences`](@ref)`(1:2; consecutive = true)`
-   generates the exact exponential interaction ``\mathrm{e}^{-(q_2 - q_1)}`` before any regression
-   runs, preventing silent approximation bias from an incomplete library.
+   (and the wrap-around bond [`Differences`](@ref)`([4, 1]; consecutive = true)` on the periodic
+   ring) generates the exact exponential interactions before any regression runs, preventing
+   silent approximation bias from an incomplete library.

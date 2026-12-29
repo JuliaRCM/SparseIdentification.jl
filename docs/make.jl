@@ -30,6 +30,7 @@ makedocs(;
             "Hamiltonian and Poisson Systems" => "theory/hamiltonian_systems.md",
             "Sparse Identification" => "theory/sindy.md",
             "Hamiltonian SINDy" => "theory/hamiltonian_sindy.md",
+            "Metriplectic SINDy" => "theory/metriplectic_sindy.md",
             "Failure Modes and Scope" => "theory/limitations.md"
         ],
         "User Manual" => [
@@ -40,11 +41,17 @@ makedocs(;
             "API Reference" => "manual/library.md"
         ],
         "Examples" => [
-            "Linear 2D Oscillator" => "examples/linear_oscillator.md",
-            "Lorenz Attractor" => "examples/lorenz.md",
-            "Nonlinear Oscillator" => "examples/nonlinear_oscillator.md",
-            "Toda Lattice" => "examples/toda_lattice.md",
-            "Charged Particle" => "examples/charged_particle.md"
+            "Classical SINDy" => [
+                "Linear 2D Oscillator" => "examples/linear_oscillator.md",
+                "Lorenz Attractor" => "examples/lorenz.md"
+            ],
+            "Hamiltonian and Poisson SINDy" => [
+                "Ideal Mass–Spring" => "examples/ideal_mass_spring.md",
+                "Ideal Pendulum" => "examples/ideal_pendulum.md",
+                "Nonlinear Oscillator" => "examples/nonlinear_oscillator.md",
+                "Toda Lattice" => "examples/toda_lattice.md",
+                "Charged Particle" => "examples/charged_particle.md"
+            ]
         ],
         "References" => "references.md",
         "Release Notes" => "releasenotes.md"

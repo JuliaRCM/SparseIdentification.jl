@@ -4,15 +4,19 @@ CurrentModule = SparseIdentification
 
 # SparseIdentification.jl
 
-Data-driven discovery of governing equations for dynamical systems, with a structure-preserving
-formulation for canonical Hamiltonian and general Poisson systems.
+Data-driven discovery of governing equations for dynamical systems, with structure-preserving
+formulations for canonical Hamiltonian, general Poisson, metriplectic (GENERIC), and purely
+dissipative gradient-flow systems.
 
 Given measurements of a dynamical system's state, `SparseIdentification.jl` recovers compact
 governing equations by selecting active terms from a symbolic library of candidate functions or
-an `AbstractNeuralNetworks.Chain`. For Hamiltonian and Poisson systems, the package identifies
+an `AbstractNeuralNetworks.Chain`. For conservative systems, [`HamiltonianSINDy`](@ref) identifies
 the scalar **Hamiltonian** ``H(z)`` and derives the vector field ``\dot{z} = B(z)\nabla H(z)``
 directly from it, so energy conservation holds by construction for every candidate model rather
-than by soft penalisation.
+than by soft penalisation. For coupled conservative–dissipative systems and gradient flows,
+[`MetriplecticSINDy`](@ref) jointly identifies scalar energy ``H(z)`` and entropy ``S(z)``
+potentials generating ``\dot{z} = P(z)\nabla H(z) + G(z)\nabla S(z)`` with optional active-support
+degeneracy enforcement.
 
 ## Structure Preservation by Construction
 
@@ -67,12 +71,18 @@ equations(hres)
 | **[Hamiltonian and Poisson Systems](@ref)** | Canonical symplectic geometry, Poisson brackets, invariants, and structural constraints |
 | **[Sparse Identification](@ref)** | Classical SINDy, STLSQ and STRidge convergence, column normalisation, weak Galerkin forms, variable projection, and ensembles |
 | **[Hamiltonian SINDy](@ref)** | Linear vector-field, weak-form, and symplectic flow-map formulations; modified-Hamiltonian bias; noncanonical structures |
+| **[Metriplectic SINDy](@ref)** | Metriplectic / GENERIC brackets in Morrison's convention, thermodynamic consistency, purely dissipative gradient flows, and active-support QR–SVD degeneracy enforcement |
 | **[Failure Modes and Scope](@ref)** | Scale separation, library expressiveness, coordinate dependence, flow-map costs, and modelling assumptions |
 | **[Getting Started](@ref)** | Installation, data containers, and end-to-end runs for every formulation |
 | **[Basis Libraries and Layers](@ref)** | Symbolic bases, component differences, `AbstractNeuralNetworks` layers, and parametric chains |
 | **[Regularisation, Threshold Selection, and Ensembles](@ref)** | Column normalisation, STRidge, linear constraints, Pareto threshold sweeps, and Ensemble-SINDy |
-| **[JuliaGNI Integration](@ref)** | Interoperability with `GeometricEquations`, `GeometricIntegrators`, `GeometricSolutions`, and `ReducedComplexityModeling` |
+| **[JuliaGNI Integration](@ref)** | Interoperability with `GeometricEquations` (`ODEProblem`, `HODEProblem`, `PoissonODEProblem`, `MetriplecticODEProblem`), `GeometricIntegrators`, `GeometricSolutions`, and `ReducedComplexityModeling` |
 | **[API Reference](@ref)** | Complete reference for exported types, methods, solvers, and ecosystem accessors |
+
+Executed benchmarks in the **Examples** section are grouped into **Classical SINDy**
+([Linear 2D Oscillator](@ref), [Lorenz Attractor](@ref)) and **Hamiltonian and Poisson SINDy**
+([Ideal Mass–Spring](@ref), [Ideal Pendulum](@ref), [Nonlinear Oscillator](@ref),
+[Toda Lattice](@ref), [Charged Particle in Electromagnetic Fields](@ref)).
 
 ## Provenance and Scope
 
@@ -82,15 +92,19 @@ sparse identification framework of Brunton, Proctor, and Kutz [BruntonProctorKut
 
 The package provides:
 
-- Classical [`SINDy`](@ref) and structure-preserving [`HamiltonianSINDy`](@ref) with sequential
-  thresholding, optional column normalisation, STRidge ``\ell^2`` regularisation, and linear
-  equality constraints ([`LinearConstraints`](@ref), [`fixed`](@ref), [`exclude`](@ref)).
+- Classical [`SINDy`](@ref), conservative [`HamiltonianSINDy`](@ref), and metriplectic /
+  gradient-flow [`MetriplecticSINDy`](@ref) with sequential thresholding, optional column
+  normalisation, STRidge ``\ell^2`` regularisation, linear equality constraints
+  ([`LinearConstraints`](@ref), [`fixed`](@ref), [`exclude`](@ref)), and active-support QR–SVD
+  degeneracy enforcement.
 - Three data formulations: measured derivatives ([`SINDyData`](@ref)), Galerkin weak integration
   on uniform or non-uniform trajectories ([`WeakData`](@ref), [`WeakTestBasis`](@ref)), and
-  converged symplectic flow-map matching ([`TrajectoryData`](@ref),
+  converged implicit Runge–Kutta flow-map matching ([`TrajectoryData`](@ref),
   [`ImplicitMidpointStep`](@ref), [`Gauss2Step`](@ref)).
 - Canonical ([`CanonicalSymplectic`](@ref)), constant skew ([`ConstantStructure`](@ref)), and
-  state-dependent ([`PoissonStructure`](@ref)) Hamiltonian brackets.
+  state-dependent ([`PoissonStructure`](@ref)) Poisson brackets, paired with constant
+  ([`ConstantMetric`](@ref)) and state-dependent ([`MetricStructure`](@ref)) symmetric positive
+  semidefinite metric tensors.
 - Symbolic bases backed by `AbstractNeuralNetworks` layers, direct support for parameterless and
   parametric `Chain` libraries via `GeometricSolvers.VariableProjection`, and symbolic equation
   export via `equations` and [`symbolic_chain`](@ref).
