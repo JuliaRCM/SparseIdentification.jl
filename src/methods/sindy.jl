@@ -717,7 +717,10 @@ end
 function _sindy_equations(b::Union{AbstractBasis, Chain}, coefficients::AbstractArray)
     Base.require_one_based_indexing(coefficients)
     T_coeff = _element_type(coefficients)
-    ET_sym = (T_coeff !== Union{} && T_coeff <: Complex) ? Complex{Num} : Num
+    ET_sym = (eltype(coefficients) <: Complex ||
+              (T_coeff !== Union{} && T_coeff <: Complex) ||
+              (!isconcretetype(eltype(coefficients)) &&
+               any(x -> x isa Complex, coefficients))) ? Complex{Num} : Num
     if b isa Chain && parameterlength(b) > 0
         coefficients isa AbstractVector || throw(ArgumentError(
             "equations for a parametric Chain requires a coefficient vector, " *
@@ -898,33 +901,21 @@ GeometricBase.equations(vf::SINDyVectorField) = _sindy_equations(vf.basis, vf.co
 
 @inline _unwrap_state(x) = x
 @inline _unwrap_state(x::GeometricBase.StateVariable) = _unwrap_state(parent(x))
-
-@inline function _root_parent(x)
+@inline function _unwrap_state(x::SubArray)
     p = parent(x)
-    return p === x ? x : _root_parent(p)
+    up = _unwrap_state(p)
+    up === p && return x
+    return axes(up) == axes(p) ? view(up, parentindices(x)...) : up
 end
-
-@inline _any_disjoint(::Tuple{}, ::Tuple{}) = false
-@inline function _any_disjoint(a::Tuple, b::Tuple)
-    isdisjoint(first(a), first(b)) || _any_disjoint(Base.tail(a), Base.tail(b))
+@inline function _unwrap_state(x::AbstractArray)
+    p = parent(x)
+    p === x && return x
+    up = _unwrap_state(p)
+    return up === p ? x : up
 end
-
-@inline function _disjoint_subarrays(a::SubArray, b::SubArray)
-    _unwrap_state(parent(a)) === _unwrap_state(parent(b)) || return false
-    ia = parentindices(a)
-    ib = parentindices(b)
-    length(ia) == length(ib) || return false
-    return _any_disjoint(ia, ib)
-end
-@inline _disjoint_subarrays(_, _) = false
 
 @inline function _arrays_might_alias(a, b)
-    a === b && return true
-    ua = _unwrap_state(a)
-    ub = _unwrap_state(b)
-    ua === ub && return true
-    _root_parent(ua) === _root_parent(ub) || return false
-    return !_disjoint_subarrays(ua, ub)
+    return Base.mightalias(_unwrap_state(a), _unwrap_state(b))
 end
 
 function (vf::SINDyVectorField)(dy, y)

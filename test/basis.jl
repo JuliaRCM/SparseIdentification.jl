@@ -226,16 +226,29 @@ end
     @test Θ_real[2, 1] === 1.0 + 1e-12
     @test Θ_real[2, 2] === 2.0 + 1e-12
 
-    M_num = Matrix{Number}(undef, 2, 2)
+    M_num = Matrix{Number}(undef, 2, 3)
     M_num[:, 1] = Float32[1.0f0, 2.0f0]
-    M_num[:, 2] = ComplexF64[1.0 + 2.0im, 3.0 - 4.0im]
+    M_num[:, 2] = ComplexF32[1.0f0 + 2.0f0im, 3.0f0 - 4.0f0im]
+    M_num[:, 3] = Float64[1.0 + 1e-12, 2.0 + 1e-12]
     Θ_num = evaluate(M_num, PolynomialBasis(2))
     @test eltype(Θ_num) === ComplexF64
+    @test Θ_num[1, :] == ComplexF64[1.0, 2.0, 4.0]
     @test Θ_num[2, 1] ≈ (1.0 + 2.0im)^2
     @test Θ_num[2, 2] ≈ (1.0 + 2.0im) * (3.0 - 4.0im)
     @test Θ_num[2, 3] ≈ (3.0 - 4.0im)^2
+    @test Θ_num[3, 1] === ComplexF64((1.0 + 1e-12)^2, 0.0)
+    @test Θ_num[3, 2] === ComplexF64((1.0 + 1e-12) * (2.0 + 1e-12), 0.0)
+    @test Θ_num[3, 3] === ComplexF64((2.0 + 1e-12)^2, 0.0)
 
-    V_num = Vector{Vector{Number}}([Number[1.0f0, 2.0f0], Number[1.0 + 2.0im, 3.0 - 4.0im]])
+    Θ_num_cmp = evaluate(M_num, CompoundBasis(polyorder = 1))
+    @test eltype(Θ_num_cmp) === ComplexF64
+    @test Θ_num_cmp[3, 2] === ComplexF64(1.0 + 1e-12, 0.0)
+
+    V_num = Vector{Vector{Number}}([
+        Number[1.0f0, 2.0f0],
+        Number[1.0f0 + 2.0f0im, 3.0f0 - 4.0f0im],
+        Number[1.0 + 1e-12, 2.0 + 1e-12]
+    ])
     Θ_vnum = evaluate(V_num, PolynomialBasis(2))
     @test eltype(Θ_vnum) === ComplexF64
     @test Θ_vnum == Θ_num
@@ -465,26 +478,33 @@ end
     @test eltype(y_empty_any) === Float32
     @test size(y_empty_any) == (1, 0)
 
-    # RationalBasis with typemin(Int8)/typemin(Int64) avoids signed negation wrap,
+    # RationalBasis with typemin across all five BitSigned types avoids signed negation wrap,
     # and BigInt powers do not call typemin(BigInt).
-    y_tmin8 = evaluate(Float64[2.0], RationalBasis(; powers = (typemin(Int8),)))
-    @test eltype(y_tmin8) === Float64
-    @test isapprox(y_tmin8[1, 1], 2.0^(-widen(typemin(Int8))); rtol = 8 * eps(Float64))
-
     z1 = Symbolics.variables(:z, 1:1)
-    bf_tmin8 = basis_functions(RationalBasis(; powers = (typemin(Int8),)), z1)
-    @test isequal(bf_tmin8, [abs(z1[1])^(-widen(typemin(Int8)))])
+    for IT in (Int8, Int16, Int32, Int64, Int128)
+        p_min = typemin(IT)
+        b_min = RationalBasis(; powers = (p_min,))
+        bf_min = basis_functions(b_min, z1)
+        @test isequal(bf_min, [abs(z1[1])^(-widen(p_min))])
 
-    y_tmin64_1 = evaluate(Float64[1.0], RationalBasis(; powers = (typemin(Int64),)))
-    @test eltype(y_tmin64_1) === Float64
-    @test y_tmin64_1[1, 1] === 1.0
-    y_tmin64 = evaluate(Float64[2.0 0.5], RationalBasis(; powers = (typemin(Int64),)))
-    @test eltype(y_tmin64) === Float64
-    @test y_tmin64[1, 1] === Inf
-    @test y_tmin64[2, 1] === 0.0
-    y_tmin32 = evaluate(Float32[2.0f0;;], RationalBasis(; powers = (typemin(Int),)))
-    @test eltype(y_tmin32) === Float32
-    @test y_tmin32[1, 1] === Inf32
+        y_one = evaluate(Float64[1.0], b_min)
+        @test eltype(y_one) === Float64
+        @test y_one[1, 1] === 1.0
+
+        y_pair = evaluate(Float64[2.0 0.5], b_min)
+        @test eltype(y_pair) === Float64
+        if IT === Int8
+            @test isapprox(y_pair[1, 1], 2.0^(-widen(p_min)); rtol = 8 * eps(Float64))
+            @test isapprox(y_pair[2, 1], 0.5^(-widen(p_min)); rtol = 8 * eps(Float64))
+        else
+            @test y_pair[1, 1] === Inf
+            @test y_pair[2, 1] === 0.0
+        end
+
+        y_f32 = evaluate(Float32[2.0f0;;], b_min)
+        @test eltype(y_f32) === Float32
+        @test y_f32[1, 1] === Inf32
+    end
 
     y_big = evaluate([big(2.0)], RationalBasis(; powers = (big(-1),)))
     @test eltype(y_big) === BigFloat
@@ -499,6 +519,10 @@ end
         @test isequal(basis_functions(b_u, z1), basis_functions(b_s, z1))
         @test evaluate(Float64[2.0], b_u) == evaluate(Float64[2.0], b_s)
     end
+    b_u8_pair = RationalBasis(; powers = (UInt8(1), UInt8(2)))
+    b_s_pair = RationalBasis(; powers = (1, 2))
+    @test isequal(basis_functions(b_u8_pair, z1), basis_functions(b_s_pair, z1))
+    @test evaluate(Float64[2.0], b_u8_pair) == evaluate(Float64[2.0], b_s_pair)
     y_empty_rat = evaluate(Float32[2.0f0;;], RationalBasis(; powers = Any[]))
     @test eltype(y_empty_rat) === Float32
     @test size(y_empty_rat) == (1, 0)
@@ -555,6 +579,20 @@ end
     @test Θ_het[1, 1] === 0.0
     @test Θ_het[2, 1] == "s"
 
+    # `_chain_eval_matrix_widen` reuses `Θ_prev` directly without copying when `T_new === T_prev`.
+    let
+        ch_id = NestedSymbolicChain(PolynomialLayer(2, 1; include_constant = false))
+        ps_id = AbstractNeuralNetworks.initialparameters(
+            Random.Xoshiro(0), AbstractNeuralNetworks.GlorotUniform(),
+            ch_id, AbstractNeuralNetworks.CPU(), Float64)
+        Θ_prev = Float64[1.0 2.0; 0.0 0.0; 0.0 0.0]
+        snaps_id = [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]
+        Θ_out = SparseIdentification._chain_eval_matrix_widen(
+            ch_id, ps_id, snaps_id, Θ_prev, 2, Any[3.0, 4.0])
+        @test Θ_out === Θ_prev
+        @test Θ_out == Float64[1.0 2.0; 3.0 4.0; 5.0 6.0]
+    end
+
     # Abstract-eltype inputs on AbstractBasis and parameterless Chain (Vector, Matrix, VoV).
     b_p1 = PolynomialBasis(1)
     b_z0 = TrigonometricBasis(0)
@@ -589,7 +627,7 @@ end
     @test_throws r"^DimensionMismatch: Chain expects input dimension 2, got 3$" nterms(
         ch_p1, 3)
 
-    # _DifferenceMatrix indexing, copy, size, and dimension guard; equality and hashing.
+    # _DifferenceMatrix indexing, copy, size, and dimension/offset guards; equality and hashing.
     D_chk = SparseIdentification._difference_matrix(Differences(1:3; consecutive = true), 3)
     @test size(D_chk) == (2, 3)
     @test Matrix(D_chk) == [-1 1 0; 0 -1 1]
@@ -597,6 +635,15 @@ end
     @test_throws r"^DimensionMismatch: matrix has 3 columns, vector has length 2$" D_chk *
                                                                                    [
         1.0, 2.0]
+    @test_throws r"^DimensionMismatch: matrix has 3 columns, vector has length 2$" D_chk *
+                                                                                   view(
+        [1.0, 2.0, 3.0], 1:2)
+    @test_throws r"^DimensionMismatch: matrix has 3 columns, vector has length 4$" D_chk *
+                                                                                   view(
+        [1.0, 2.0, 3.0, 4.0], 1:4)
+    @test_throws r"^ArgumentError: offset arrays are not supported" D_chk *
+                                                                    view(
+        ZeroBasedBasisArray([1.0, 2.0, 3.0]), :)
     @test Differences(1:3; consecutive = true) == Differences([1, 2, 3]; consecutive = true)
     @test hash(Differences(1:3; consecutive = true)) ==
           hash(Differences([1, 2, 3]; consecutive = true))

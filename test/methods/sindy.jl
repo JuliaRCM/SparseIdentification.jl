@@ -927,8 +927,31 @@ end
         dy_v = view(buf, 1:2)
         y_v = view(buf, 3:4)
         @test !SparseIdentification._arrays_might_alias(dy_v, y_v)
+        @test !SparseIdentification._arrays_might_alias(y_v, dy_v)
         @test min_allocated(vf, dy_v, y_v) == 0
         @test isapprox(dy_v, dy; rtol = 8 * eps(T))
+
+        buf_rev = T[y[1], y[2], 0, 0]
+        dy_vr = view(buf_rev, 3:4)
+        y_vr = view(buf_rev, 1:2)
+        @test !SparseIdentification._arrays_might_alias(dy_vr, y_vr)
+        @test min_allocated(vf, dy_vr, y_vr) == 0
+        @test isapprox(dy_vr, dy; rtol = 8 * eps(T))
+
+        # Nested disjoint views and disjoint matrix column views allocate 0 B.
+        buf_nest = T[0, 0, y[1], y[2], 0, 0]
+        dy_nv = view(view(buf_nest, 1:4), 1:2)
+        y_nv = view(buf_nest, 3:4)
+        @test !SparseIdentification._arrays_might_alias(dy_nv, y_nv)
+        @test min_allocated(vf, dy_nv, y_nv) == 0
+        @test isapprox(dy_nv, dy; rtol = 8 * eps(T))
+
+        mat_buf = reshape(T[0, 0, y[1], y[2], 0, 0], 2, 3)
+        dy_mv = vec(view(mat_buf, :, 1))
+        y_mv = vec(view(mat_buf, :, 2))
+        @test !SparseIdentification._arrays_might_alias(dy_mv, y_mv)
+        @test min_allocated(vf, dy_mv, y_mv) == 0
+        @test isapprox(dy_mv, dy; rtol = 8 * eps(T))
 
         sv_buf = StateVariable(T[0, 0, y[1], y[2]])
         sv_dy_v = view(sv_buf, 1:2)
@@ -936,6 +959,15 @@ end
         @test !SparseIdentification._arrays_might_alias(sv_dy_v, sv_y_v)
         @test min_allocated(vf, sv_dy_v, sv_y_v) == 0
         @test isapprox(sv_dy_v, dy; rtol = 8 * eps(T))
+
+        # Disjoint views mixing StateVariable and its backing Vector allocate 0 B.
+        raw_mix = T[0, 0, y[1], y[2]]
+        sv_mix = StateVariable(raw_mix)
+        dy_sv_mix = view(sv_mix, 1:2)
+        y_raw_mix = view(raw_mix, 3:4)
+        @test !SparseIdentification._arrays_might_alias(dy_sv_mix, y_raw_mix)
+        @test min_allocated(vf, dy_sv_mix, y_raw_mix) == 0
+        @test isapprox(dy_sv_mix, dy; rtol = 8 * eps(T))
 
         # All-zero Ξ allocates 0 B on both Vector{T} and StateVariable{T}.
         vf_zero = SINDyVectorField(basis, zeros(T, nterms(basis, 2), 2))
@@ -1019,7 +1051,8 @@ end
         vf_al32(sv_alias, raw_alias)
         @test isapprox(collect(sv_alias), collect(sv_ref); rtol = 8 * eps(Float32))
 
-        # Overlapping views of a StateVariable are detected and evaluated safely.
+        # Overlapping views of a StateVariable (and mixed StateVariable/raw backing buffer)
+        # are detected and evaluated safely.
         sv_ov_buf = StateVariable(Float32[1.0, 2.0, 3.0])
         dy_sv_ov_ref = zeros(Float32, 2)
         vf_al32(dy_sv_ov_ref, Float32[1.0, 2.0])
@@ -1027,6 +1060,24 @@ end
             view(sv_ov_buf, 2:3), view(sv_ov_buf, 1:2))
         vf_al32(view(sv_ov_buf, 2:3), view(sv_ov_buf, 1:2))
         @test isapprox(collect(sv_ov_buf)[2:3], dy_sv_ov_ref; rtol = 8 * eps(Float32))
+
+        raw_ov = Float32[1.0, 2.0, 3.0]
+        sv_ov_raw = StateVariable(raw_ov)
+        @test SparseIdentification._arrays_might_alias(
+            view(sv_ov_raw, 2:3), view(raw_ov, 1:2))
+        @test SparseIdentification._arrays_might_alias(view(sv_ov_raw, 1:2), raw_ov)
+        vf_al32(view(sv_ov_raw, 2:3), view(raw_ov, 1:2))
+        @test isapprox(raw_ov[2:3], dy_sv_ov_ref; rtol = 8 * eps(Float32))
+
+        # Reshaped overlapping views sharing a backing buffer are detected via Base.mightalias.
+        buf_sh = Float64[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+        v_sh1 = vec(view(reshape(buf_sh, 2, 3), :, 1:2))
+        v_sh2 = vec(view(reshape(buf_sh, 2, 3), :, 2:3))
+        @test SparseIdentification._arrays_might_alias(v_sh1, v_sh2)
+        @test SparseIdentification._arrays_might_alias(
+            view(reshape(buf_sh, 2, 3), :, 1), view(buf_sh, 1:2))
+        vf_al(view(reshape(buf_sh, 2, 3), :, 1), view(buf_sh, 1:2))
+        @test isapprox(buf_sh[1:2], dy_ov_ref; rtol = 8 * eps(Float64))
 
         c_al = NestedSymbolicChain(PolynomialLayer(2, 1), Linear(2, 2))
         vf_c_al = SINDyVectorField(c_al, [-0.3, -1.9, 1.7, -0.2])
@@ -1188,11 +1239,11 @@ end
 
     # Abstract-eltype Number containers holding complex entries return Vector{Complex{Num}}.
     eqs_num_c = equations(SINDyResult(
-        SINDy(CompoundBasis(polyorder = 1)), Number[1+im 0; 0 1; 0 0]))
+        SINDy(CompoundBasis(polyorder = 1)), Number[1.0 + 2.0im 0.0; 0.0 3.0; 0.0 0.0]))
     @test eqs_num_c isa Vector{Complex{Num}}
     @test length(eqs_num_c) == 2
-    @test isequal(eqs_num_c[1], Complex{Num}(1, 1))
-    @test isequal(eqs_num_c[2], Complex{Num}(z_sym[1], 0))
+    @test isequal(eqs_num_c[1], Complex{Num}(1.0, 2.0))
+    @test isequal(eqs_num_c[2], Complex{Num}(3.0 * z_sym[1], 0))
 
     ch_nc = NestedSymbolicChain(PolynomialLayer(2, 1), Linear(2, 2))
     eqs_pnc = equations(SINDyResult(SINDy(ch_nc), Number[1 + im, 0, 2, 3 - im]))
