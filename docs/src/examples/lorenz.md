@@ -61,7 +61,7 @@ using GeometricIntegrators: RK4, integrate
 using Random
 using SparseIdentification
 
-include(joinpath(pkgdir(SparseIdentification), "docs", "src", "plot_helpers.jl"))
+include(joinpath(pkgdir(SparseIdentification), "docs", "plot_helpers.jl"))
 
 σ, ρ, β = 10.0, 28.0, 8.0 / 3.0
 

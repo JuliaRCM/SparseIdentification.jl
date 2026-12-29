@@ -65,7 +65,7 @@ using LinearAlgebra: norm
 using Random
 using SparseIdentification
 
-include(joinpath(pkgdir(SparseIdentification), "docs", "src", "plot_helpers.jl"))
+include(joinpath(pkgdir(SparseIdentification), "docs", "plot_helpers.jl"))
 
 A = [-0.1 2.0; -2.0 -0.1]
 basis3 = CompoundBasis(polyorder = 3, trigonometric = 0)
@@ -105,7 +105,7 @@ On clean data, [`SINDy`](@ref) recovers all four linear coefficients to machine 
 (``\sim 10^{-15}``) and sets every constant, quadratic, and cubic coefficient to exact zero.
 On the broad-domain degree-5 dataset under ``10\,\%`` derivative noise, all four linear terms
 are recovered within ``0.03`` of their true values, with one small spurious constant bias term
-and every polynomial term of degree two through five eliminated.
+(``-0.1642`` in ``\dot{x}_2``) and every polynomial term of degree two through five eliminated.
 
 ### Pareto Threshold Sweep and Ensemble-SINDy
 

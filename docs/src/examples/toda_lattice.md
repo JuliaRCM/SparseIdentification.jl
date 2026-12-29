@@ -78,7 +78,7 @@ using Random
 using SparseIdentification
 using Symbolics
 
-include(joinpath(pkgdir(SparseIdentification), "docs", "src", "plot_helpers.jl"))
+include(joinpath(pkgdir(SparseIdentification), "docs", "plot_helpers.jl"))
 
 V_toda(r) = exp(-r) + r - 1.0
 H_toda(q, p) = 0.5 * (p[1]^2 + p[2]^2) + V_toda(q[2] - q[1])

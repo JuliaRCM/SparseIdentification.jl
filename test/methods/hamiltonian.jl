@@ -1,3 +1,4 @@
+using AbstractNeuralNetworks: Linear, NestedSymbolicChain, PolynomialLayer
 using GeometricEquations: HODEProblem
 using GeometricIntegrators: ImplicitMidpoint, integrate
 using GeometricSolvers: LeastSquaresProblem, QRFactorization, SVDFactorization
@@ -92,10 +93,15 @@ end
     x = [randn(2) for _ in 1:5]
     y = [randn(2) for _ in 1:5]
     method = HamiltonianSINDy(integrator_timestep = 0.01, polyorder = 2)
-    @test_throws r"^ArgumentError: the step of the data is 0.02" identify(
+    @test_throws r"^ArgumentError: the step of the data is 0.02::Float64, but HamiltonianSINDy integrates at `integrator_timestep = 0.01::Float64`" identify(
         TrajectoryData(x, y, 0.02), method)
     @test_throws r"^ArgumentError: the step of the data is" identify(
         TrajectoryData(x, y, (1 + 1e-4) * 0.01), method)
+
+    # Precision mismatch (`0.01::Float64` vs `0.01f0::Float32`) names both types clearly.
+    method_f32 = HamiltonianSINDy(λ = 0.05f0, integrator_timestep = 0.01f0, polyorder = 2)
+    @test_throws r"^ArgumentError: the step of the data is 0\.01::Float64, but HamiltonianSINDy integrates at `integrator_timestep = 0\.01::Float32`" identify(
+        TrajectoryData(x, y, 0.01), method_f32)
 end
 
 @testset "An odd state dimension is rejected" begin
@@ -133,6 +139,57 @@ end
         vf(dz2, z)
         vf(dz4, zero(T), z, nothing)
         @test dz2 == dz4
+    end
+
+    # Default HamiltonianSINDy (Float64 defaults for λ, γ = 0, integrator_timestep = 0.01)
+    # preserves Float32 precision on Float32 TrajectoryData and SINDyData.
+    let
+        Δt32 = 0.01f0
+        R32 = Float32[cos(Δt32) sin(Δt32); -sin(Δt32) cos(Δt32)]
+        hx32 = [Float32.(xⱼ) for xⱼ in x64]
+        hy32 = [R32 * xⱼ for xⱼ in hx32]
+        m_default = HamiltonianSINDy(polyorder = 2)
+
+        res_td_def = identify(TrajectoryData(hx32, hy32, Δt32), m_default)
+        a_td_def = parameters(res_td_def)
+        @test eltype(a_td_def) === Float32
+        @test a_td_def[3] ≈ 0.5f0 atol = 1.0f-2
+        @test a_td_def[5] ≈ 0.5f0 atol = 1.0f-2
+        @test nterms(res_td_def) == 2
+
+        res_td_def_nc = identify(TrajectoryData(hx32, hy32, Δt32),
+            HamiltonianSINDy(polyorder = 2, normalize_columns = true);
+            constraints = exclude(5, 1))
+        @test eltype(parameters(res_td_def_nc)) === Float32
+
+        hx32_mat = reduce(hcat, hx32)
+        hdx32_mat = vcat(hx32_mat[2:2, :], -hx32_mat[1:1, :])
+        res_sd_def = identify(SINDyData(hx32_mat, hdx32_mat), m_default)
+        a_sd_def = parameters(res_sd_def)
+        @test eltype(a_sd_def) === Float32
+        @test a_sd_def[3] ≈ 0.5f0 atol = 1.0f-5
+        @test a_sd_def[5] ≈ 0.5f0 atol = 1.0f-5
+        @test nterms(res_sd_def) == 2
+
+        # Extreme Float64 timesteps outside Float32's normal finite range promote to Float64
+        # rather than overflowing to Inf32 or underflowing to 0.0f0 on both trajectory paths.
+        hx32_eq = [Float32[1, 0], Float32[0, 1], Float32[-1, 0], Float32[0, -1],
+            Float32[0.5, 0.5]]
+        ch_nl = NestedSymbolicChain(
+            Linear(2, 1), PolynomialLayer(1, 2; include_constant = false), Linear(2, 1))
+        for dt_ext in (1e40, 1e-50, 1e-45)
+            res_ext = identify(TrajectoryData(hx32_eq, hx32_eq, dt_ext),
+                HamiltonianSINDy(polyorder = 2; integrator_timestep = dt_ext, nloops = 0))
+            @test eltype(parameters(res_ext)) === Float64
+            @test all(isfinite, parameters(res_ext))
+            @test isapprox(parameters(res_ext), zeros(Float64, 5); atol = 8 * eps(Float64))
+
+            res_nl_ext = identify(TrajectoryData(hx32_eq, hx32_eq, dt_ext),
+                HamiltonianSINDy(ch_nl; integrator_timestep = dt_ext, nloops = 0);
+                initial_params = Float64[1.0, 0.0, 0.0, 0.0])
+            @test eltype(parameters(res_nl_ext)) === Float64
+            @test all(isfinite, parameters(res_nl_ext))
+        end
     end
 end
 
@@ -734,9 +791,10 @@ end
         SINDyData(fill(1.0f15, 2, 10), ones(Float32, 2, 10)),
         HamiltonianSINDy(λ = 0.05f0, polyorder = 4))
 
-    # Finite Θ_H and b_H that overflow inside least-squares are rejected rather than returning NaN.
-    z_ov = [isodd(j) ? 4e307 : -4e307 for i in 1:2, j in 1:5]
-    ż_ov = [isodd(j) ? 1e308 : -1e308 for i in 1:2, j in 1:5]
+    # Finite Θ_H and b_H whose true least-squares solution overflows Float64 are rejected
+    # rather than returning non-finite coefficients.
+    z_ov = 1e-100 .* Float64[1 2 3 4 5; -1 0 1 2 3]
+    ż_ov = 1e150 .* Float64[1 2 3 4 5; -1 0 1 2 3]
     @test_throws r"^ArgumentError: linear Hamiltonian SINDy regression produced non-finite coefficients$" identify(
-        SINDyData(z_ov, ż_ov), HamiltonianSINDy(λ = 0.05, polyorder = 2))
+        SINDyData(z_ov, ż_ov), HamiltonianSINDy(PolynomialBasis(3); λ = 0.05, nloops = 0))
 end

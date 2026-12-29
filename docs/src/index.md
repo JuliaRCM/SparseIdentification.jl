@@ -79,10 +79,6 @@ equations(hres)
 The Hamiltonian SINDy formulation originates in Nigel Bruce Khan's master's thesis at the
 Technische Universität München, supervised by Michael Kraus [Khan2023](@ref), building on the
 sparse identification framework of Brunton, Proctor, and Kutz [BruntonProctorKutz2016](@ref).
-Claims drawn from [Khan2023](@ref) are checked programmatically in
-`scripts/verify_thesis_examples.jl`; three printed equations in the thesis require correction,
-and those corrections are documented in [Nonlinear Oscillator](@ref) and
-[Failure Modes and Scope](@ref).
 
 The package provides:
 

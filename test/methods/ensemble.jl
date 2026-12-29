@@ -448,15 +448,18 @@ end
     @test all(s -> eltype(s) === Float64, er_het_narrow.samples)
     @test nterms(er_het_narrow) == 4
 
-    # Finite overflowing inputs produce NaN fits; consensus and inclusion probabilities must
-    # propagate NaN rather than collapsing NaN entries to zero.
+    # Finite overflowing inputs produce NaN fits for both rectangular (fraction = 0.8) and
+    # square (fraction = 0.6 -> 6×6) design matrices; consensus and inclusion probabilities
+    # must propagate NaN rather than throwing or collapsing NaN entries to zero.
     for (T_ov, scale_ov) in ((Float32, 1.0f25), (Float64, 1.0e200))
-        er_ov = ensemble_identify(
-            SINDyData(fill(scale_ov, 2, 10), fill(scale_ov, 2, 10)),
-            SINDy(CompoundBasis(polyorder = 2); λ = T_ov(0.05));
-            nmodels = 3, fraction = 0.8, rng = MersenneTwister(1))
-        @test all(isnan, er_ov.inclusion_probabilities)
-        @test all(isnan, er_ov.coefficients)
+        for frac_ov in (0.8, 0.6)
+            er_ov = ensemble_identify(
+                SINDyData(fill(scale_ov, 2, 10), fill(scale_ov, 2, 10)),
+                SINDy(CompoundBasis(polyorder = 2); λ = T_ov(0.05));
+                nmodels = 3, fraction = frac_ov, rng = MersenneTwister(1))
+            @test all(isnan, er_ov.inclusion_probabilities)
+            @test all(isnan, er_ov.coefficients)
+        end
     end
 
     # Generic BigFloat precision in ensemble_identify.

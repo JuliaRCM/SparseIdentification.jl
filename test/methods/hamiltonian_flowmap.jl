@@ -164,7 +164,7 @@ include(joinpath(@__DIR__, "..", "helpers", "hamiltonian.jl"))
 
         @test_throws r"^ArgumentError: stepper abstol 1\.0e300 overflows working precision Float32$" SparseIdentification._stepper_options(
             ST(; abstol = 1e300), Float32)
-        for big_tol in (big"1e400", big(10)^400, big(10)^400 // 1)
+        for big_tol in (big"1e400", big(10)^400, big(10)^400 // 1, big(10)^400 // 3)
             err = try
                 SparseIdentification._stepper_options(ST(; abstol = big_tol), Float64)
                 nothing
@@ -584,6 +584,24 @@ end
         @test isfinite(sk_c)
         @test isapprox(sk_c, T(0.8) * floatmax(T) * (inv_sqrt_N * sqrt(T(2)));
             rtol = 8 * eps(T))
+
+        # Full complex vectors at `0.7 * floatmax(T)` (scaled norm `0.7 √2 floatmax < floatmax`)
+        # and at `(floatmax, floatmax)` with `inv(sqrt(200))` stay finite without secondary
+        # norm overflow, while `(floatmax, floatmax)` with `inv(sqrt(100))` genuinely exceeds
+        # `floatmax(T)` (`√2 * floatmax`) and returns `Inf`.
+        sk_c_full = SparseIdentification._scaled_col_norm!(
+            fill(Complex{T}(T(0.7) * floatmax(T), T(0.7) * floatmax(T)), 100), inv_sqrt_N)
+        @test isfinite(sk_c_full)
+        @test isapprox(sk_c_full, T(0.7) * sqrt(T(2)) * floatmax(T); rtol = 8 * eps(T))
+
+        sk_c_exact = SparseIdentification._scaled_col_norm!(
+            fill(Complex{T}(floatmax(T), floatmax(T)), 100), inv(sqrt(T(200))))
+        @test isfinite(sk_c_exact)
+        @test isapprox(sk_c_exact, floatmax(T); rtol = 8 * eps(T))
+
+        sk_c_over = SparseIdentification._scaled_col_norm!(
+            fill(Complex{T}(floatmax(T), floatmax(T)), 100), inv_sqrt_N)
+        @test isinf(sk_c_over) && sk_c_over > zero(T)
         @test SparseIdentification._scaled_col_norm!(zeros(Complex{T}, 100), inv_sqrt_N) ===
               zero(T)
         @test !isfinite(SparseIdentification._scaled_col_norm!(

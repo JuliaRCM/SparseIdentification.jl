@@ -7,9 +7,7 @@
   Modeling and Analysis*. Master's Thesis, Technische Universität München, 30 November 2023.
   [mediaTUM 1747893](https://mediatum.ub.tum.de/1747893)
 
-  Origin of the Hamiltonian SINDy formulation and this package. Claims cited from this thesis are
-  checked in `scripts/verify_thesis_examples.jl`; corrections to printed equations are documented
-  in [Nonlinear Oscillator](@ref) and [Failure Modes and Scope](@ref).
+  Origin of the Hamiltonian SINDy formulation and this package.
 
 - [LeeTraskStinis2021](@id LeeTraskStinis2021)
   **Kookjin Lee, Nathaniel Trask, Panos Stinis**, *Structure-preserving Sparse Identification of

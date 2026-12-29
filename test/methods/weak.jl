@@ -672,11 +672,12 @@ end
     @test_throws r"^ArgumentError: weak quadrature produced non-finite values$" identify(
         WeakData(t_tiny, X_huge), SINDy(CompoundBasis(polyorder = 1); λ = 0.05))
 
-    # Finite G and B overflowing inside least-squares are rejected rather than returning NaN.
-    t_ov = [0.0, 0.1, 0.2, 1.0, 2.0]
-    X_ov = [isodd(j) ? 1e308 : -1e308 for i in 1:2, j in 1:5]
+    # Finite G and B whose true least-squares solution overflows Float64 are rejected rather
+    # than returning non-finite coefficients.
+    t_ov = [0.0, 1e-250, 2e-250, 3e-250, 4e-250]
+    X_ov = 1e-100 .* Float64[1 2 3 4 5; -1 0 1 2 3]
     @test_throws r"^ArgumentError: weak SINDy regression produced non-finite coefficients$" identify(
-        WeakData(t_ov, X_ov), SINDy(CompoundBasis(polyorder = 1); λ = 0.05))
+        WeakData(t_ov, X_ov), SINDy(PolynomialBasis(2); λ = 0.05))
 
     # Non-numeric Matrix{Any} returned by a custom AbstractBasis throws ArgumentError.
     @test_throws r"^ArgumentError: cannot determine a concrete numeric element type" identify(
@@ -1042,11 +1043,29 @@ end
             [isodd(j) ? 1e300 : -1e300 for i in 1:2, j in 1:5]),
         HamiltonianSINDy(λ = 0.05, polyorder = 2))
 
-    # Finite G_H and b_H overflowing inside least-squares are rejected rather than returning NaN.
+    # Default HamiltonianSINDy (Float64 defaults for λ, γ = 0, integrator_timestep) preserves
+    # Float32 precision on Float32 WeakData.
+    let
+        wd_ho32_def = WeakData(Float32.(t_ho64), Float32.(X_ho64))
+        res_def = identify(wd_ho32_def, HamiltonianSINDy(polyorder = 2))
+        a_def = parameters(res_def)
+        @test eltype(a_def) === Float32
+        @test nterms(res_def) == 2
+        @test isapprox(a_def, Float32[0, 0, 0.5, 0, 0.5]; atol = 1.0f-3)
+
+        res_def_nc = identify(wd_ho32_def,
+            HamiltonianSINDy(polyorder = 2, normalize_columns = true);
+            constraints = exclude(5, 1))
+        @test eltype(parameters(res_def_nc)) === Float32
+        @test isapprox(parameters(res_def_nc), Float32[0, 0, 0.5, 0, 0.5]; atol = 1.0f-3)
+    end
+
+    # Finite G_H and b_H whose true least-squares solution overflows Float64 are rejected rather
+    # than returning non-finite coefficients.
     @test_throws r"^ArgumentError: weak Hamiltonian SINDy regression produced non-finite coefficients$" identify(
-        WeakData([0.0, 0.1, 0.2, 1.0, 2.0],
-            Float64[8e307 -8e307 8e307 -8e307 8e307; -8e307 8e307 -8e307 8e307 -8e307]),
-        HamiltonianSINDy(λ = 0.05, polyorder = 2, nloops = 0))
+        WeakData([0.0, 1e-250, 2e-250, 3e-250, 4e-250],
+            1e-100 .* Float64[1 2 3 4 5; -1 0 1 2 3]),
+        HamiltonianSINDy(PolynomialBasis(3); λ = 0.05, nloops = 0))
 
     # WeakData(::GeometricSolution) for both ODE and partitioned HODE solutions in Float32 and
     # Float64 (including non-uniformly perturbed times and length(idx) < 2 rejection).

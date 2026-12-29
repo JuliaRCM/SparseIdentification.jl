@@ -152,7 +152,7 @@ end
 #
 # In the correct formulation the conjugate pair is the *two spatial coordinates* of each vortex —
 # √Γᵢ xᵢ and √Γᵢ yᵢ — and the strengths Γᵢ are fixed parameters, not dynamical variables:
-#   H = -1/(4π) Σᵢ<ⱼ Γᵢ Γⱼ log|rᵢ - rⱼ|.
+#   H = -1/(2π) Σᵢ<ⱼ Γᵢ Γⱼ log|rᵢ - rⱼ| = -1/(4π) Σᵢ≠ⱼ Γᵢ Γⱼ log|rᵢ - rⱼ|.
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 println("\n4. Point vortices, thesis Eq. (4.4)")
 
