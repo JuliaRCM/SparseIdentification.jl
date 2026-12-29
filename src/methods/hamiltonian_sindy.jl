@@ -453,15 +453,55 @@ end
     return r
 end
 
-function _stepper_options(stepper::AbstractFlowMapStepper, ::Type{R}) where {R}
+@inline function _scalar_primal_abs(x::Real, ::Type{R}) where {R <: AbstractFloat}
+    isfinite(x) || return R(Inf)
+    ax = abs(x)
+    ax > floatmin(R) || return zero(R)
+    e = min(exponent(ax), exponent(floatmax(R)) - 1)
+    return ldexp(R(2), e)
+end
+
+@inline function _scalar_primal_abs(x::Complex, ::Type{R}) where {R <: AbstractFloat}
+    return max(_scalar_primal_abs(real(x), R), _scalar_primal_abs(imag(x), R))
+end
+
+@inline function _stage_scale(k::AbstractVector{T}, ::Type{R}) where {T, R <: AbstractFloat}
+    s = zero(R)
+    if T === R
+        @inbounds for x in k
+            ax = abs(x)
+            isfinite(ax) || return R(Inf)
+            ax > s && (s = ax)
+        end
+    elseif T === Complex{R}
+        @inbounds for x in k
+            ax = max(abs(real(x)), abs(imag(x)))
+            isfinite(ax) || return R(Inf)
+            ax > s && (s = ax)
+        end
+    else
+        @inbounds for x in k
+            ax = _scalar_primal_abs(x, R)
+            isfinite(ax) || return R(Inf)
+            ax > s && (s = ax)
+        end
+    end
+    scaled = s * sqrt(R(length(k)))
+    return isfinite(scaled) ? scaled : floatmax(R)
+end
+
+function _stepper_options(
+        stepper::AbstractFlowMapStepper, ::Type{R}, k_scale::R = one(R)) where {R}
     abstol_R = R(stepper.abstol)
     isfinite(abstol_R) || throw(ArgumentError(
         "stepper abstol $(_stepper_abstol_summary(stepper.abstol)) overflows working precision $R"))
     tol_eff = max(abstol_R, R(16) * eps(R))
+    f_abs = isfinite(k_scale) ? max(abstol_R, (R(16) * eps(R)) * k_scale) : tol_eff
     return Options(R;
-        f_abstol = tol_eff,
+        f_abstol = f_abs,
         f_reltol = tol_eff,
-        x_abstol = tol_eff,
+        x_abstol = zero(R),
+        x_reltol = zero(R),
         max_iterations = stepper.maxiter)
 end
 
@@ -538,9 +578,10 @@ function _build_flow_map_residual(stepper::S, stage_residual!::SR, fθ::FT,
                     for step in 1:nsub
                         _init_stage_guess!(
                             stepper, k_primal, f_tmp_primal, fθ, x_cur_primal, a_primal, nd)
+                        step_opts = _stepper_options(stepper, R, _stage_scale(k_primal, R))
                         k_sol, status = solve!(
                             nl_solver, k_primal, (a_primal, x_cur_primal);
-                            refactorize = true)
+                            refactorize = true, options = step_opts)
                         if status.code !== SUCCESS
                             return _fill_nan_range!(r, m, T)
                         end
@@ -577,8 +618,9 @@ function _build_flow_map_residual(stepper::S, stage_residual!::SR, fθ::FT,
                     end
                     for step in 1:nsub
                         _init_stage_guess!(stepper, k_init, f_tmp, fθ, x_cur, a, nd)
+                        step_opts = _stepper_options(stepper, R, _stage_scale(k_init, R))
                         k_sol, status = solve(
-                            nl_prob, k_init, nl_method, (a, x_cur); options = nl_options)
+                            nl_prob, k_init, nl_method, (a, x_cur); options = step_opts)
                         if status.code !== SUCCESS
                             return _fill_nan_range!(r, m, ET)
                         end
