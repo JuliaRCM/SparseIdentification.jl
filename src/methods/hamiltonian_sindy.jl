@@ -240,7 +240,8 @@ end
 
 GeometricBase.name(::HamiltonianSINDy) = "HamiltonianSINDy"
 function GeometricBase.description(::HamiltonianSINDy)
-    "Sparse identification of a Hamiltonian, preserving the symplectic structure by construction"
+    "Sparse identification of a Hamiltonian or Poisson system, preserving its canonical " *
+    "symplectic or noncanonical/Poisson structure by construction"
 end
 function GeometricBase.reference(::HamiltonianSINDy)
     "N. B. Khan, Sparse Identification of Symplectic Hamiltonian Dynamics for Predictive " *

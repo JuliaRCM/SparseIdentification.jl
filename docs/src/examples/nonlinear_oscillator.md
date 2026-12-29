@@ -79,7 +79,7 @@ using GeometricIntegrators: Gauss, ImplicitMidpoint, RK4, integrate
 using Random
 using SparseIdentification
 
-include(joinpath(pkgdir(SparseIdentification), "docs", "src", "plot_helpers.jl"))
+include(joinpath(pkgdir(SparseIdentification), "docs", "plot_helpers.jl"))
 
 H_true(q, p) = 0.5 * (p[1]^2 + p[2]^2) + cos(q[1]) + cos(q[2])
 H_nl(t, q, p, params) = H_true(q, p)

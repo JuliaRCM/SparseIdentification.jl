@@ -55,7 +55,6 @@ degreesoffreedom
 
 ## Vector Fields and Symbolic Representation
 
-`VectorField <: Function` is the abstract supertype of compiled identified vector fields.
 Symbolic governing expressions are extracted from [`SINDyResult`](@ref),
 [`SINDyVectorField`](@ref), [`HamiltonianSINDyResult`](@ref), and
 [`HamiltonianSINDyVectorField`](@ref) via `GeometricBase.equations` (re-exported by
@@ -70,6 +69,7 @@ Symbolic governing expressions are extracted from [`SINDyResult`](@ref),
 `equations(HamiltonianSINDyVectorField(result))` throw an `ArgumentError`.
 
 ```@docs
+VectorField
 SINDyVectorField
 HamiltonianSINDyVectorField
 symbolic_chain
