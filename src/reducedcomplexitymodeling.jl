@@ -91,8 +91,10 @@ Non-`StateData` kinds (such as `VectorFieldData`), multi-member `3D` arrays (`d�
 `M ≠ 1`), and arrays of any other rank raise an `ArgumentError`.
 
 Like [`TrajectoryData`](@ref), `WeakData` does not preserve the `TrainingData` space or system
-tags: [`SINDy`](@ref) accepts any `StateData`, whereas [`HamiltonianSINDy`](@ref) treats the
-extracted states as canonical `(q, p)`, `q` first.
+tags: [`SINDy`](@ref) accepts any `StateData`, whereas [`HamiltonianSINDy`](@ref) interprets the
+extracted states according to `method.structure` — canonical `(q, p)` (`q` first) for
+[`CanonicalSymplectic`](@ref), or the coordinates of a [`ConstantStructure`](@ref) or
+[`PoissonStructure`](@ref).
 """
 function WeakData(problem::RCM.TrainingData{<:Any, StateData})
     data = problem.data

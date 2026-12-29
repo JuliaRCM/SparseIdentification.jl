@@ -116,7 +116,7 @@ using GeometricIntegrators: Gauss, RK4, integrate
 using Random
 using SparseIdentification
 
-include(joinpath(pkgdir(SparseIdentification), "docs", "src", "plot_helpers.jl"))
+include(joinpath(pkgdir(SparseIdentification), "docs", "plot_helpers.jl"))
 
 B0, B1, E0 = 1.2, 0.35, 0.20
 B_field(q1) = B0 + B1 * q1

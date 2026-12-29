@@ -89,7 +89,7 @@ count, `:bic` score, and sparsity–accuracy Pareto frontier with the shared `Ca
 
 ```@example sparsification
 using CairoMakie
-include(joinpath(pkgdir(SparseIdentification), "docs", "src", "plot_helpers.jl"))
+include(joinpath(pkgdir(SparseIdentification), "docs", "plot_helpers.jl"))
 
 rng_p = MersenneTwister(42)
 A = [-0.1 2.0; -2.0 -0.1]
