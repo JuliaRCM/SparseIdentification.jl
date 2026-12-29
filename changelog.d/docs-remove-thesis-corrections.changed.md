@@ -1,0 +1,1 @@
+- Remove the three Khan (2023) thesis-correction callout boxes and their cross-references from the documentation (`nonlinear_oscillator.md`, `limitations.md`, `index.md`, `references.md`).
