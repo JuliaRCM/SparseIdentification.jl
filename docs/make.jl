@@ -43,7 +43,8 @@ makedocs(;
             "Linear 2D Oscillator" => "examples/linear_oscillator.md",
             "Lorenz Attractor" => "examples/lorenz.md",
             "Nonlinear Oscillator" => "examples/nonlinear_oscillator.md",
-            "Toda Lattice" => "examples/toda_lattice.md"
+            "Toda Lattice" => "examples/toda_lattice.md",
+            "Charged Particle" => "examples/charged_particle.md"
         ],
         "References" => "references.md",
         "Release Notes" => "releasenotes.md"
