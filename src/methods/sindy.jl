@@ -717,7 +717,10 @@ end
 function _sindy_equations(b::Union{AbstractBasis, Chain}, coefficients::AbstractArray)
     Base.require_one_based_indexing(coefficients)
     T_coeff = _element_type(coefficients)
-    ET_sym = (T_coeff !== Union{} && T_coeff <: Complex) ? Complex{Num} : Num
+    ET_sym = (eltype(coefficients) <: Complex ||
+              (T_coeff !== Union{} && T_coeff <: Complex) ||
+              (!isconcretetype(eltype(coefficients)) &&
+               any(x -> x isa Complex, coefficients))) ? Complex{Num} : Num
     if b isa Chain && parameterlength(b) > 0
         coefficients isa AbstractVector || throw(ArgumentError(
             "equations for a parametric Chain requires a coefficient vector, " *
@@ -896,35 +899,31 @@ SINDyVectorField(result::SINDyResult) = SINDyVectorField(basis(result), result.c
 
 GeometricBase.equations(vf::SINDyVectorField) = _sindy_equations(vf.basis, vf.coefficients)
 
-@inline _unwrap_state(x) = x
-@inline _unwrap_state(x::GeometricBase.StateVariable) = _unwrap_state(parent(x))
-
-@inline function _root_parent(x)
+@inline _unwrap_state(x) = (x, Val(:same))
+@inline _unwrap_state(x::Array) = (x, Val(:same))
+@inline _mark_unwrapped(r::Tuple{Any, Val{:same}}) = (first(r), Val(:exact))
+@inline _mark_unwrapped(r::Tuple{Any, Union{Val{:exact}, Val{:coarse}}}) = r
+@inline _unwrap_state(x::GeometricBase.StateVariable) = _mark_unwrapped(_unwrap_state(parent(x)))
+@inline _unwrap_subarray(x::SubArray, ::Tuple{Any, Val{:same}}) = (x, Val(:same))
+@inline function _unwrap_subarray(x::SubArray, r::Tuple{Any, Val{:exact}})
+    return (view(first(r), parentindices(x)...), Val(:exact))
+end
+@inline _unwrap_subarray(::SubArray, r::Tuple{Any, Val{:coarse}}) = r
+@inline _unwrap_state(x::SubArray) = _unwrap_subarray(x, _unwrap_state(parent(x)))
+@inline function _unwrap_wrapper(x, ::Tuple{Any, Val{:same}})
+    return Base.mightalias(x, parent(x)) ? (x, Val(:same)) : (parent(x), Val(:coarse))
+end
+@inline function _unwrap_wrapper(_, r::Tuple{Any, Union{Val{:exact}, Val{:coarse}}})
+    return (first(r), Val(:coarse))
+end
+@inline function _unwrap_state(x::AbstractArray)
     p = parent(x)
-    return p === x ? x : _root_parent(p)
+    p === x && return (x, Val(:same))
+    return _unwrap_wrapper(x, _unwrap_state(p))
 end
-
-@inline _any_disjoint(::Tuple{}, ::Tuple{}) = false
-@inline function _any_disjoint(a::Tuple, b::Tuple)
-    isdisjoint(first(a), first(b)) || _any_disjoint(Base.tail(a), Base.tail(b))
-end
-
-@inline function _disjoint_subarrays(a::SubArray, b::SubArray)
-    _unwrap_state(parent(a)) === _unwrap_state(parent(b)) || return false
-    ia = parentindices(a)
-    ib = parentindices(b)
-    length(ia) == length(ib) || return false
-    return _any_disjoint(ia, ib)
-end
-@inline _disjoint_subarrays(_, _) = false
 
 @inline function _arrays_might_alias(a, b)
-    a === b && return true
-    ua = _unwrap_state(a)
-    ub = _unwrap_state(b)
-    ua === ub && return true
-    _root_parent(ua) === _root_parent(ub) || return false
-    return !_disjoint_subarrays(ua, ub)
+    return Base.mightalias(first(_unwrap_state(a)), first(_unwrap_state(b)))
 end
 
 function (vf::SINDyVectorField)(dy, y)

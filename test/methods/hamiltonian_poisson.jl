@@ -9,6 +9,7 @@ using SparseIdentification
 using Symbolics: Symbolics, Differential, Num, expand_derivatives, substitute
 using Test
 
+include(joinpath(@__DIR__, "..", "helpers", "allocations.jl"))
 include(joinpath(@__DIR__, "..", "helpers", "hamiltonian.jl"))
 
 @testset "3D free rigid body on so(3)* (odd-dimensional Poisson)" begin
@@ -197,13 +198,23 @@ end
         @test H_drift_rb < T(1e-4)
 
         # 4-arg callback uses stored coefficients for `nothing` and `NullParameters()`,
-        # and validates non-null `params`.
+        # validates non-null `params`, and allocates 0 B on valid 2-arg and 4-arg calls.
         vf_can = HamiltonianSINDyVectorField(res_can)
         dz_2 = vf_can(zeros(T, 2), z_probe)
         dz_nothing = vf_can(zeros(T, 2), zero(T), z_probe, nothing)
         dz_null = vf_can(zeros(T, 2), zero(T), z_probe, GeometricBase.NullParameters())
         @test dz_nothing == dz_2
         @test dz_null == dz_2
+        dz_alloc = zeros(T, 2)
+        p_can = (a = a_can,)
+        @test min_allocated(vf_can, dz_alloc, z_probe) == 0
+        @test min_allocated(vf_can, dz_alloc, zero(T), z_probe, nothing) == 0
+        @test min_allocated(vf_can, dz_alloc, zero(T), z_probe, p_can) == 0
+        vf_rb = HamiltonianSINDyVectorField(res_rb)
+        dL_alloc = zeros(T, 3)
+        p_rb = (a = a_rb,)
+        @test min_allocated(vf_rb, dL_alloc, L0) == 0
+        @test min_allocated(vf_rb, dL_alloc, zero(T), L0, p_rb) == 0
         @test_throws r"^ArgumentError: parameters must provide an AbstractVector field :a" vf_can(
             zeros(T, 2), zero(T), z_probe, (b = one(T),))
         @test_throws r"^DimensionMismatch: parameters\.a has length 2, expected 5$" vf_can(
