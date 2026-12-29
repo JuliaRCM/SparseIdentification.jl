@@ -899,20 +899,27 @@ SINDyVectorField(result::SINDyResult) = SINDyVectorField(basis(result), result.c
 
 GeometricBase.equations(vf::SINDyVectorField) = _sindy_equations(vf.basis, vf.coefficients)
 
-@inline _unwrap_state(x) = (x, true)
-@inline _unwrap_state(x::Array) = (x, true)
-@inline _unwrap_state(x::GeometricBase.StateVariable) = _unwrap_state(parent(x))
-@inline function _unwrap_state(x::SubArray)
-    p = parent(x)
-    up, exact = _unwrap_state(p)
-    up === p && return (x, true)
-    return exact ? (view(up, parentindices(x)...), true) : (up, false)
+@inline _unwrap_state(x) = (x, Val(:same))
+@inline _unwrap_state(x::Array) = (x, Val(:same))
+@inline _mark_unwrapped(r::Tuple{Any, Val{:same}}) = (first(r), Val(:exact))
+@inline _mark_unwrapped(r::Tuple{Any, Union{Val{:exact}, Val{:coarse}}}) = r
+@inline _unwrap_state(x::GeometricBase.StateVariable) = _mark_unwrapped(_unwrap_state(parent(x)))
+@inline _unwrap_subarray(x::SubArray, ::Tuple{Any, Val{:same}}) = (x, Val(:same))
+@inline function _unwrap_subarray(x::SubArray, r::Tuple{Any, Val{:exact}})
+    return (view(first(r), parentindices(x)...), Val(:exact))
+end
+@inline _unwrap_subarray(::SubArray, r::Tuple{Any, Val{:coarse}}) = r
+@inline _unwrap_state(x::SubArray) = _unwrap_subarray(x, _unwrap_state(parent(x)))
+@inline function _unwrap_wrapper(x, ::Tuple{Any, Val{:same}})
+    return Base.mightalias(x, parent(x)) ? (x, Val(:same)) : (parent(x), Val(:coarse))
+end
+@inline function _unwrap_wrapper(_, r::Tuple{Any, Union{Val{:exact}, Val{:coarse}}})
+    return (first(r), Val(:coarse))
 end
 @inline function _unwrap_state(x::AbstractArray)
     p = parent(x)
-    p === x && return (x, true)
-    up, _ = _unwrap_state(p)
-    return up === p ? (x, true) : (up, false)
+    p === x && return (x, Val(:same))
+    return _unwrap_wrapper(x, _unwrap_state(p))
 end
 
 @inline function _arrays_might_alias(a, b)

@@ -940,18 +940,21 @@ end
 
         # Nested disjoint views and disjoint matrix column views allocate 0 B.
         buf_nest = T[0, 0, y[1], y[2], 0, 0]
-        dy_nv = view(view(buf_nest, 1:4), 1:2)
+        dy_nv = SubArray(view(buf_nest, 1:4), (1:2,))
         y_nv = view(buf_nest, 3:4)
+        @test parent(dy_nv) isa SubArray
         @test !SparseIdentification._arrays_might_alias(dy_nv, y_nv)
         @test min_allocated(vf, dy_nv, y_nv) == 0
         @test isapprox(dy_nv, dy; rtol = 8 * eps(T))
 
         mat_buf = reshape(T[0, 0, y[1], y[2], 0, 0], 2, 3)
-        dy_mv = vec(view(mat_buf, :, 1))
-        y_mv = vec(view(mat_buf, :, 2))
+        dy_mv = view(mat_buf, :, 1)
+        y_mv = view(mat_buf, :, 2)
         @test !SparseIdentification._arrays_might_alias(dy_mv, y_mv)
         @test min_allocated(vf, dy_mv, y_mv) == 0
         @test isapprox(dy_mv, dy; rtol = 8 * eps(T))
+        @test !SparseIdentification._arrays_might_alias(
+            vec(view(mat_buf, :, 1:1)), vec(view(mat_buf, :, 2:2)))
 
         sv_buf = StateVariable(T[0, 0, y[1], y[2]])
         sv_dy_v = view(sv_buf, 1:2)
@@ -1079,8 +1082,9 @@ end
         vf_al(view(reshape(buf_sh, 2, 3), :, 1), view(buf_sh, 1:2))
         @test isapprox(buf_sh[1:2], dy_ov_ref; rtol = 8 * eps(Float64))
 
-        # Views of index-remapping wrappers over a StateVariable are detected safely when
-        # they overlap a view of the backing buffer.
+        # Views of index-remapping wrappers (both plain and wrapped in StateVariable) are
+        # detected safely when they overlap a view of the backing buffer, even when the
+        # wrapper does not specialize Base.dataids (e.g. PermutedDimsArray, Diagonal).
         M_tr = Float64[1.0 2.0; 3.0 4.0]
         sv_M_tr = StateVariable(M_tr)
         @test SparseIdentification._arrays_might_alias(
@@ -1095,6 +1099,28 @@ end
         sv_M_perm = StateVariable(M_perm)
         vf_al(view(M_perm, :, 2), view(PermutedDimsArray(sv_M_perm, (2, 1)), :, 1))
         @test isapprox(M_perm[:, 2], dy_perm_ref; rtol = 8 * eps(Float64))
+
+        M_plain = Float64[1.0 2.0; 3.0 4.0]
+        @test SparseIdentification._arrays_might_alias(
+            view(PermutedDimsArray(M_plain, (2, 1)), :, 1), view(M_plain, :, 2))
+        vf_al(view(M_plain, :, 2), view(PermutedDimsArray(M_plain, (2, 1)), :, 1))
+        @test isapprox(M_plain[:, 2], dy_perm_ref; rtol = 8 * eps(Float64))
+
+        M_sv_perm = Float64[1.0 2.0; 3.0 4.0]
+        P_sv = PermutedDimsArray(M_sv_perm, (2, 1))
+        sv_P = StateVariable(P_sv, (P_sv, P_sv), falses(size(P_sv)))
+        @test SparseIdentification._arrays_might_alias(
+            view(sv_P, :, 1), view(M_sv_perm, :, 2))
+        vf_al(view(M_sv_perm, :, 2), view(sv_P, :, 1))
+        @test isapprox(M_sv_perm[:, 2], dy_perm_ref; rtol = 8 * eps(Float64))
+
+        v_diag = Float64[1.5, -2.3]
+        dy_diag_ref = zeros(2)
+        vf_al(dy_diag_ref, Float64[1.5, 0.0])
+        @test SparseIdentification._arrays_might_alias(
+            view(Diagonal(v_diag), 1:2, 1), view(v_diag, 1:2))
+        vf_al(view(v_diag, 1:2), view(Diagonal(v_diag), 1:2, 1))
+        @test isapprox(v_diag, dy_diag_ref; rtol = 8 * eps(Float64))
 
         c_al = NestedSymbolicChain(PolynomialLayer(2, 1), Linear(2, 2))
         vf_c_al = SINDyVectorField(c_al, [-0.3, -1.9, 1.7, -0.2])
