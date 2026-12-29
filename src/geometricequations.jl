@@ -7,9 +7,10 @@
 # In:  a `GeometricSolution` becomes training data, so the loop
 #      `problem → integrate → identify → problem` closes.
 #
-# These add methods to `GeometricEquations.ODEProblem` and `HODEProblem` rather than inventing
-# new constructor names, which is what `EulerLagrange` does for the same reason: a caller who
-# knows the ecosystem already knows these names.
+# These add methods to `GeometricEquations.ODEProblem`, `HODEProblem`, `PoissonODEProblem`, and
+# `MetriplecticODEProblem` rather than inventing new constructor names, which is what
+# `EulerLagrange` does for the same reason: a caller who knows the ecosystem already knows these
+# names.
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 
 """
