@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Parametric Hopf Bifurcation · SparseIdentification.jl</title><meta name="title" content="Parametric Hopf Bifurcation · SparseIdentification.jl"/><meta property="og:title" content="Parametric Hopf Bifurcation · SparseIdentification.jl"/><meta property="twitter:title" content="Parametric Hopf Bifurcation · SparseIdentification.jl"/><meta name="description" content="Documentation for SparseIdentification.jl."/><meta property="og:description" content="Documentation for SparseIdentification.jl."/><meta property="twitter:description" content="Documentation for SparseIdentification.jl."/><meta property="og:url" content="https://JuliaRCM.github.io/SparseIdentification.jl/examples/hopf_bifurcation/"/><meta property="twitter:url" content="https://JuliaRCM.github.io/SparseIdentification.jl/examples/hopf_bifurcation/"/><link rel="canonical" href="https://JuliaRCM.github.io/SparseIdentification.jl/examples/hopf_bifurcation/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">SparseIdentification.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Mathematical Foundations</span><ul><li><a class="tocitem" href="../../theory/hamiltonian_systems/">Hamiltonian and Poisson Systems</a></li><li><a class="tocitem" href="../../theory/sindy/">Sparse Identification</a></li><li><a class="tocitem" href="../../theory/hamiltonian_sindy/">Hamiltonian SINDy</a></li><li><a class="tocitem" href="../../theory/metriplectic_sindy/">Metriplectic SINDy</a></li><li><a class="tocitem" href="../../theory/limitations/">Failure Modes and Scope</a></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../manual/getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../manual/basis/">Basis Libraries and Layers</a></li><li><a class="tocitem" href="../../manual/sparsification/">Regularisation, Threshold Selection, and Ensembles</a></li><li><a class="tocitem" href="../../manual/ecosystem/">JuliaGNI Integration</a></li><li><a class="tocitem" href="../../manual/library/">API Reference</a></li></ul></li><li><span class="tocitem">Examples</span><ul><li><input class="collapse-toggle" id="menuitem-4-1" type="checkbox" checked/><label class="tocitem" for="menuitem-4-1"><span class="docs-label">Classical SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../linear_oscillator/">Linear 2D Oscillator</a></li><li><a class="tocitem" href="../lorenz/">Lorenz Attractor</a></li><li><a class="tocitem" href="../cylinder_wake/">Cylinder Wake</a></li><li><a class="tocitem" href="../hyperbolic_system/">Hyperbolic Slow-Manifold System</a></li><li><a class="tocitem" href="../damped_cubic_oscillator/">Damped Cubic Oscillator</a></li><li><a class="tocitem" href="../van_der_pol/">Van der Pol Oscillator</a></li><li class="is-active"><a class="tocitem" href>Parametric Hopf Bifurcation</a><ul class="internal"><li><a class="tocitem" href="#Problem-Statement"><span>Problem Statement</span></a></li><li><a class="tocitem" href="#Mathematical-Formulation"><span>Mathematical Formulation</span></a></li><li><a class="tocitem" href="#Identification-Setup"><span>Identification Setup</span></a></li><li><a class="tocitem" href="#Quantitative-Results"><span>Quantitative Results</span></a></li><li><a class="tocitem" href="#Discussion"><span>Discussion</span></a></li></ul></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-2" type="checkbox"/><label class="tocitem" for="menuitem-4-2"><span class="docs-label">Hamiltonian and Poisson SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../ideal_mass_spring/">Ideal Mass–Spring</a></li><li><a class="tocitem" href="../ideal_pendulum/">Ideal Pendulum</a></li><li><a class="tocitem" href="../nonlinear_oscillator/">Nonlinear Oscillator</a></li><li><a class="tocitem" href="../duffing_oscillator/">Duffing Oscillator</a></li><li><a class="tocitem" href="../toda_lattice/">Toda Lattice</a></li><li><a class="tocitem" href="../point_vortices/">Planar Point Vortices</a></li><li><a class="tocitem" href="../kepler_problem/">Gravitational Kepler Problem</a></li><li><a class="tocitem" href="../charged_particle/">Charged Particle</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-3" type="checkbox"/><label class="tocitem" for="menuitem-4-3"><span class="docs-label">Metriplectic SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../damped_nonlinear_oscillator/">Damped Nonlinear Oscillator</a></li></ul></li></ul></li><li><a class="tocitem" href="../../references/">References</a></li><li><a class="tocitem" href="../../releasenotes/">Release Notes</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Examples</a></li><li><a class="is-disabled">Classical SINDy</a></li><li class="is-active"><a href>Parametric Hopf Bifurcation</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Parametric Hopf Bifurcation</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/JuliaRCM/SparseIdentification.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/JuliaRCM/SparseIdentification.jl/blob/main/docs/src/examples/hopf_bifurcation.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Parametric-Hopf-Bifurcation"><a class="docs-heading-anchor" href="#Parametric-Hopf-Bifurcation">Parametric Hopf Bifurcation</a><a id="Parametric-Hopf-Bifurcation-1"></a><a class="docs-heading-anchor-permalink" href="#Parametric-Hopf-Bifurcation" title="Permalink"></a></h1><h2 id="Problem-Statement"><a class="docs-heading-anchor" href="#Problem-Statement">Problem Statement</a><a id="Problem-Statement-1"></a><a class="docs-heading-anchor-permalink" href="#Problem-Statement" title="Permalink"></a></h2><p>The augmented parametric supercritical Hopf normal form is benchmark L4 of <a href="../../references/#LeeTraskStinis2021">LeeTraskStinis2021</a> and <a href="../../references/#BruntonProctorKutz2016">BruntonProctorKutz2016</a>. Treating the bifurcation parameter <span>$\mu$</span> as a third conserved state variable (<span>$\dot{\mu} = 0$</span>) turns parameter-dependent model discovery into a single autonomous <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> problem on <span>$\mathbb{R}^3$</span>. When trained on trajectories spanning both subcritical (<span>$\mu &lt; 0$</span>) and supercritical (<span>$\mu &gt; 0$</span>) regimes from <code>GeometricProblems.HopfNormalForm</code>, <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> recovers the exact parametric governing equations and predicts the full bifurcation branch <span>$r^*(\mu) = \sqrt{\max(0, \mu / A)}$</span> across unseen parameter values.</p><h2 id="Mathematical-Formulation"><a class="docs-heading-anchor" href="#Mathematical-Formulation">Mathematical Formulation</a><a id="Mathematical-Formulation-1"></a><a class="docs-heading-anchor-permalink" href="#Mathematical-Formulation" title="Permalink"></a></h2><p>On the augmented state <span>$z = (x, y, \mu)^\top \in \mathbb{R}^3$</span>, <code>GeometricProblems.HopfNormalForm</code> defines</p><p class="math-container">\[\begin{aligned}
+\dot{x} &amp;= \mu x - \omega y - A x \bigl(x^2 + y^2\bigr) , \\
+\dot{y} &amp;= \omega x + \mu y - A y \bigl(x^2 + y^2\bigr) , \\
+\dot{\mu} &amp;= 0 ,
+\end{aligned}\]</p><p>with default parameters <span>$\omega = -1.0$</span> and <span>$A = 1.0$</span>. In polar coordinates <span>$(r, \theta)$</span> with <span>$x = r \cos\theta$</span>, <span>$y = r \sin\theta$</span>, the system decouples into</p><p class="math-container">\[\dot{r} = r \bigl(\mu - A r^2\bigr) , \qquad \dot{\theta} = \omega .\]</p><p>For <span>$A &gt; 0$</span>:</p><ul><li><strong>Subcritical regime (<span>$\mu \le 0$</span>):</strong> the origin <span>$r = 0$</span> is globally asymptotically stable (a stable spiral for <span>$\mu &lt; 0$</span>).</li><li><strong>Supercritical regime (<span>$\mu &gt; 0$</span>):</strong> the origin loses stability via a supercritical Hopf bifurcation at <span>$\mu = 0$</span>, giving birth to a unique stable limit cycle of radius <span>$r^*(\mu) = \sqrt{\mu / A}$</span>.</li></ul><p>The augmented vector field has <span>$8$</span> nonzero terms (<span>$4$</span> in <span>$\dot{x}$</span>, <span>$4$</span> in <span>$\dot{y}$</span>, and <span>$0$</span> in <span>$\dot{\mu}$</span>) inside the <span>$20$</span>-term degree-3 polynomial library in three variables (<span>$60$</span> candidate parameters in total).</p><h2 id="Identification-Setup"><a class="docs-heading-anchor" href="#Identification-Setup">Identification Setup</a><a id="Identification-Setup-1"></a><a class="docs-heading-anchor-permalink" href="#Identification-Setup" title="Permalink"></a></h2><p>Training snapshots are assembled across four bifurcation parameter values <span>$\mu \in \{-0.5, 0.25, 0.5, 1.0\}$</span> using <code>GeometricProblems.HopfNormalForm.odeproblem</code> with <code>RK4()</code> over <span>$t \in [0, 12]$</span> at <span>$\Delta t = 0.02$</span>. For each <span>$\mu$</span>, two trajectories are sampled — two decaying spirals for <span>$\mu = -0.5$</span>, and one interior plus one exterior initial condition bracketing the attracting circle <span>$r^* = \sqrt{\mu}$</span> for each <span>$\mu &gt; 0$</span> — yielding <span>$4808$</span> state–derivative pairs in total.</p><p><a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a><code>(CompoundBasis(polyorder = 3); λ = 0.1)</code> is evaluated on both clean exact derivatives and derivatives corrupted by additive Gaussian noise <span>$\eta = 0.02$</span> (seeded RNG).</p><h2 id="Quantitative-Results"><a class="docs-heading-anchor" href="#Quantitative-Results">Quantitative Results</a><a id="Quantitative-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Quantitative-Results" title="Permalink"></a></h2><h3 id="Augmented-Parametric-Identification"><a class="docs-heading-anchor" href="#Augmented-Parametric-Identification">Augmented Parametric Identification</a><a id="Augmented-Parametric-Identification-1"></a><a class="docs-heading-anchor-permalink" href="#Augmented-Parametric-Identification" title="Permalink"></a></h3><pre><code class="language-julia hljs">using CairoMakie
+using GeometricEquations: ODEProblem
+using GeometricIntegrators: RK4, integrate
+using GeometricProblems: HopfNormalForm
+using LinearAlgebra: norm
+using Random
+using SparseIdentification
+
+include(joinpath(pkgdir(SparseIdentification), &quot;docs&quot;, &quot;plot_helpers.jl&quot;))
+
+params_hnf = HopfNormalForm.default_parameters()
+mus_train = [-0.5, 0.25, 0.5, 1.0]
+
+X_cols = Vector{Vector{Float64}}()
+dX_cols = Vector{Vector{Float64}}()
+for μ in mus_train
+    ics = μ &lt; 0 ? ([1.2, 0.0, μ], [0.6, -0.8, μ]) : ([0.15, 0.0, μ], [1.4, 0.0, μ])
+    for ic in ics
+        prob_i = HopfNormalForm.odeproblem(ic;
+            timespan = (0.0, 12.0), timestep = 0.02, parameters = params_hnf)
+        sol_i = integrate(prob_i, RK4())
+        sd_i = SINDyData(sol_i)
+        for j in 1:nsamples(sd_i)
+            push!(X_cols, sd_i.x[j])
+            push!(dX_cols, sd_i.ẋ[j])
+        end
+    end
+end
+X_train = reduce(hcat, X_cols)
+dX_train = reduce(hcat, dX_cols)
+dX_noisy = dX_train .+ 0.02 .* randn(MersenneTwister(701), size(dX_train))
+
+basis = CompoundBasis(polyorder = 3)
+method = SINDy(basis; λ = 0.1)
+
+res_clean = identify(SINDyData(X_train, dX_train), method)
+res_noisy = identify(SINDyData(X_train, dX_noisy), method)
+
+(
+    nsamples = size(X_train, 2),
+    library_size = nterms(basis, 3),
+    clean = (nterms = nterms(res_clean), eqs = equations(res_clean)),
+    noisy = (nterms = nterms(res_noisy), eqs = equations(res_noisy))
+)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(nsamples = 4808, library_size = 20, clean = (nterms = 8, eqs = Symbolics.Num[<span class="sgr34">1.0000000000000002</span>z₂ + <span class="sgr34">0.9999999999999999</span>z₁*z₃ - <span class="sgr34">0.9999999999999999</span>(z₁^<span class="sgr34">3</span>) - z₁*(z₂^<span class="sgr34">2</span>), -z₁ + <span class="sgr34">0.9999999999999999</span>z₂*z₃ - <span class="sgr34">0.9999999999999997</span>(z₁^<span class="sgr34">2</span>)*z₂ - <span class="sgr34">0.9999999999999998</span>(z₂^<span class="sgr34">3</span>), 0]), noisy = (nterms = 8, eqs = Symbolics.Num[<span class="sgr34">1.0002639799982347</span>z₂ + <span class="sgr34">1.000599711755908</span>z₁*z₃ - <span class="sgr34">1.0001004086471765</span>(z₁^<span class="sgr34">3</span>) - <span class="sgr34">1.0015727071793212</span>z₁*(z₂^<span class="sgr34">2</span>), -<span class="sgr34">1.0002127488513017</span>z₁ + <span class="sgr34">1.0017100379053323</span>z₂*z₃ - <span class="sgr34">0.9990636532561689</span>(z₁^<span class="sgr34">2</span>)*z₂ - <span class="sgr34">1.001080666730707</span>(z₂^<span class="sgr34">3</span>), 0]))</code></pre><p>Both clean and noisy runs recover the exact <span>$8$</span>-term augmented normal form — including exact zero dynamics <span>$\dot{\mu} = 0$</span> for the conserved bifurcation parameter — and eliminate all <span>$52$</span> distractor monomials (including constant, quadratic <span>$x^2, y^2, \mu^2$</span>, and cubic <span>$\mu^3, \mu^2 x$</span> terms). Under <span>$\eta = 0.02$</span> derivative noise, every active coefficient lies within <span>$2 \times 10^{-3}$</span> of its analytical value.</p><h3 id="Subcritical/Supercritical-Phase-Portraits-and-Bifurcation-Diagram"><a class="docs-heading-anchor" href="#Subcritical/Supercritical-Phase-Portraits-and-Bifurcation-Diagram">Subcritical/Supercritical Phase Portraits and Bifurcation Diagram</a><a id="Subcritical/Supercritical-Phase-Portraits-and-Bifurcation-Diagram-1"></a><a class="docs-heading-anchor-permalink" href="#Subcritical/Supercritical-Phase-Portraits-and-Bifurcation-Diagram" title="Permalink"></a></h3><pre><code class="language-julia hljs"># Sweep μ across unseen parameter values to construct the identified bifurcation diagram r*(μ)
+mu_sweep = range(-0.6, 1.2; length = 25)
+r_id_sweep = Float64[]
+for μ in mu_sweep
+    # Probe stability of the origin over two oscillation periods (T ≈ 2π) to separate the
+    # stationary branch (including slow algebraic decay at μ = 0) from the limit-cycle branch
+    sol_p = integrate(ODEProblem(res_noisy, (0.0, 12.6), 0.02, [1e-3, 0.0, μ]), RK4())
+    idx_p = collect(eachindex(sol_p.q))
+    mid_p = length(idx_p) ÷ 2
+    r_p1 = sum(hypot(sol_p.q[n][1], sol_p.q[n][2]) for n in idx_p[1:mid_p]) / mid_p
+    r_p2 = sum(hypot(sol_p.q[n][1], sol_p.q[n][2]) for n in idx_p[(mid_p + 1):end]) /
+           (length(idx_p) - mid_p)
+    if r_p2 &lt;= r_p1
+        push!(r_id_sweep, 0.0)
+        continue
+    end
+    # Extend rollout in segments until consecutive period-averaged tail windows converge
+    state = [0.6, 0.0, μ]
+    r_est = 0.6
+    win = 314  # one oscillation period (≈ 2π / 0.02)
+    for _ in 1:5
+        sol_s = integrate(ODEProblem(res_noisy, (0.0, 40.0), 0.02, state), RK4())
+        idx_s = collect(eachindex(sol_s.q))
+        r_prev = sum(hypot(sol_s.q[n][1], sol_s.q[n][2])
+            for n in idx_s[(end - 2 * win + 1):(end - win)]) / win
+        r_curr = sum(hypot(sol_s.q[n][1], sol_s.q[n][2])
+            for n in idx_s[(end - win + 1):end]) / win
+        r_est = r_curr
+        state = collect(sol_s.q[end])
+        abs(r_curr - r_prev) &lt; 1e-4 &amp;&amp; break
+    end
+    push!(r_id_sweep, r_est)
+end
+
+# Phase portraits in subcritical (μ = -0.35) and supercritical (μ = 0.75, unseen!) regimes
+tspan_p = (0.0, 20.0)
+dt_p = 0.02
+
+sol_sub_ref = integrate(HopfNormalForm.odeproblem([1.0, 0.0, -0.35];
+    timespan = tspan_p, timestep = dt_p, parameters = params_hnf), RK4())
+sol_sub_id = integrate(ODEProblem(res_noisy, tspan_p, dt_p, [1.0, 0.0, -0.35]), RK4())
+
+sol_sup_in_ref = integrate(HopfNormalForm.odeproblem([0.15, 0.0, 0.75];
+    timespan = tspan_p, timestep = dt_p, parameters = params_hnf), RK4())
+sol_sup_in_id = integrate(ODEProblem(res_noisy, tspan_p, dt_p, [0.15, 0.0, 0.75]), RK4())
+
+sol_sup_out_ref = integrate(HopfNormalForm.odeproblem([1.3, 0.0, 0.75];
+    timespan = tspan_p, timestep = dt_p, parameters = params_hnf), RK4())
+sol_sup_out_id = integrate(ODEProblem(res_noisy, tspan_p, dt_p, [1.3, 0.0, 0.75]), RK4())
+
+idx_p = collect(eachindex(sol_sub_ref.q))
+
+apply_monograph_theme!()
+fig = Figure(size = (960, 400))
+
+# Panel (a): Subcritical (μ = -0.35) and supercritical (μ = 0.75) phase portraits
+ax_ph = Axis(fig[1, 1];
+    xlabel = L&quot;$x$&quot;,
+    ylabel = L&quot;$y$&quot;,
+    aspect = DataAspect(),
+    title = &quot;(a) Unseen regimes: μ = −0.35 and μ = 0.75&quot;)
+lines!(ax_ph, [sol_sub_ref.q[n][1] for n in idx_p], [sol_sub_ref.q[n][2] for n in idx_p];
+    color = MONOGRAPH_PALETTE.grey, linewidth = 2.0, label = &quot;Ref (μ = −0.35)&quot;)
+lines!(ax_ph, [sol_sub_id.q[n][1] for n in idx_p], [sol_sub_id.q[n][2] for n in idx_p];
+    color = MONOGRAPH_PALETTE.orange, linestyle = :dash, linewidth = 1.6, label = &quot;SINDy (μ = −0.35)&quot;)
+lines!(ax_ph, [sol_sup_in_ref.q[n][1] for n in idx_p], [sol_sup_in_ref.q[n][2] for n in idx_p];
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.0, label = &quot;Ref (μ = 0.75)&quot;)
+lines!(ax_ph, [sol_sup_out_ref.q[n][1] for n in idx_p], [sol_sup_out_ref.q[n][2] for n in idx_p];
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.0)
+lines!(ax_ph, [sol_sup_in_id.q[n][1] for n in idx_p], [sol_sup_in_id.q[n][2] for n in idx_p];
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.6, label = &quot;SINDy (μ = 0.75)&quot;)
+lines!(ax_ph, [sol_sup_out_id.q[n][1] for n in idx_p], [sol_sup_out_id.q[n][2] for n in idx_p];
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.6)
+Legend(fig[2, 1], ax_ph; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+# Panel (b): Bifurcation diagram r*(μ)
+mu_dense = range(-0.6, 1.2; length = 250)
+r_exact = [μ &gt; 0 ? sqrt(μ / params_hnf.A) : 0.0 for μ in mu_dense]
+
+ax_b = Axis(fig[1, 2];
+    xlabel = L&quot;Bifurcation parameter $\mu$&quot;,
+    ylabel = L&quot;Asymptotic radius $r^*(\mu)$&quot;,
+    title = &quot;(b) Supercritical Hopf bifurcation diagram&quot;)
+lines!(ax_b, collect(mu_dense), r_exact;
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.2,
+    label = L&quot;Exact $r^*(\mu) = \sqrt{\max(0, \mu)}$&quot;)
+scatter!(ax_b, collect(mu_sweep), r_id_sweep;
+    color = MONOGRAPH_PALETTE.blue, markersize = 7, label = &quot;Identified SINDy rollout&quot;)
+vlines!(ax_b, [0.0];
+    color = MONOGRAPH_PALETTE.vermilion, linestyle = :dot, linewidth = 1.5,
+    label = L&quot;Critical point $\mu_c = 0$&quot;)
+scatter!(ax_b, mus_train, [μ &gt; 0 ? sqrt(μ) : 0.0 for μ in mus_train];
+    color = MONOGRAPH_PALETTE.bluish_green, marker = :diamond, markersize = 9,
+    label = &quot;Training μ values&quot;)
+Legend(fig[2, 2], ax_b; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+save_figure(&quot;hopf_bifurcation.png&quot;, fig)</code></pre><p><img src="../hopf_bifurcation.png" alt="Phase portraits across subcritical and supercritical regimes and identified Hopf bifurcation diagram"/></p><h2 id="Discussion"><a class="docs-heading-anchor" href="#Discussion">Discussion</a><a id="Discussion-1"></a><a class="docs-heading-anchor-permalink" href="#Discussion" title="Permalink"></a></h2><ol><li><strong>Parameter augmentation requires multi-parameter excitation.</strong> If training trajectories are collected at only a single value of <span>$\mu$</span>, the column <span>$\mu x$</span> is an exact scalar multiple of <span>$x$</span> and the linear and bilinear terms cannot be separated. Pooling trajectories across both <span>$\mu &lt; 0$</span> and <span>$\mu &gt; 0$</span> breaks this collinearity and enables exact recovery of the parametric coupling <span>$(\mu x, \mu y)$</span> together with <span>$\dot{\mu} = 0$</span>.</li><li><strong>Bracketing the limit cycle exposes cubic saturation.</strong> For <span>$\mu &gt; 0$</span>, trajectories launched from both inside (<span>$r_0 &lt; r^*$</span>) and outside (<span>$r_0 &gt; r^*$</span>) the attracting circle traverse a broad radial range where <span>$\mu r$</span> and <span>$A r^3$</span> have opposite relative magnitudes, sharply conditioning the cubic terms <span>$-A x(x^2 + y^2)$</span> and <span>$-A y(x^2 + y^2)$</span>.</li><li><strong>Interpolation and extrapolation of the bifurcation curve.</strong> Because the symbolic normal form is identified globally over <span>$(x, y, \mu)$</span>, rollouts at unseen parameter values — both subcritical (<span>$\mu = -0.35$</span>) and supercritical (<span>$\mu = 0.75$</span>, plus extrapolation to <span>$\mu = 1.2$</span>) — reproduce the square-root branch <span>$r^*(\mu) = \sqrt{\mu}$</span> and the transition threshold <span>$\mu_c = 0$</span> accurately.</li></ol></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../van_der_pol/">« Van der Pol Oscillator</a><a class="docs-footer-nextpage" href="../ideal_mass_spring/">Ideal Mass–Spring »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Tuesday 29 December 2026 21:34">Tuesday 29 December 2026</span>. Using Julia version 1.13.6.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

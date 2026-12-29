@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Gravitational Kepler Problem · SparseIdentification.jl</title><meta name="title" content="Gravitational Kepler Problem · SparseIdentification.jl"/><meta property="og:title" content="Gravitational Kepler Problem · SparseIdentification.jl"/><meta property="twitter:title" content="Gravitational Kepler Problem · SparseIdentification.jl"/><meta name="description" content="Documentation for SparseIdentification.jl."/><meta property="og:description" content="Documentation for SparseIdentification.jl."/><meta property="twitter:description" content="Documentation for SparseIdentification.jl."/><meta property="og:url" content="https://JuliaRCM.github.io/SparseIdentification.jl/examples/kepler_problem/"/><meta property="twitter:url" content="https://JuliaRCM.github.io/SparseIdentification.jl/examples/kepler_problem/"/><link rel="canonical" href="https://JuliaRCM.github.io/SparseIdentification.jl/examples/kepler_problem/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">SparseIdentification.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Mathematical Foundations</span><ul><li><a class="tocitem" href="../../theory/hamiltonian_systems/">Hamiltonian and Poisson Systems</a></li><li><a class="tocitem" href="../../theory/sindy/">Sparse Identification</a></li><li><a class="tocitem" href="../../theory/hamiltonian_sindy/">Hamiltonian SINDy</a></li><li><a class="tocitem" href="../../theory/metriplectic_sindy/">Metriplectic SINDy</a></li><li><a class="tocitem" href="../../theory/limitations/">Failure Modes and Scope</a></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../manual/getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../manual/basis/">Basis Libraries and Layers</a></li><li><a class="tocitem" href="../../manual/sparsification/">Regularisation, Threshold Selection, and Ensembles</a></li><li><a class="tocitem" href="../../manual/ecosystem/">JuliaGNI Integration</a></li><li><a class="tocitem" href="../../manual/library/">API Reference</a></li></ul></li><li><span class="tocitem">Examples</span><ul><li><input class="collapse-toggle" id="menuitem-4-1" type="checkbox"/><label class="tocitem" for="menuitem-4-1"><span class="docs-label">Classical SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../linear_oscillator/">Linear 2D Oscillator</a></li><li><a class="tocitem" href="../lorenz/">Lorenz Attractor</a></li><li><a class="tocitem" href="../cylinder_wake/">Cylinder Wake</a></li><li><a class="tocitem" href="../hyperbolic_system/">Hyperbolic Slow-Manifold System</a></li><li><a class="tocitem" href="../damped_cubic_oscillator/">Damped Cubic Oscillator</a></li><li><a class="tocitem" href="../van_der_pol/">Van der Pol Oscillator</a></li><li><a class="tocitem" href="../hopf_bifurcation/">Parametric Hopf Bifurcation</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-2" type="checkbox" checked/><label class="tocitem" for="menuitem-4-2"><span class="docs-label">Hamiltonian and Poisson SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../ideal_mass_spring/">Ideal Mass–Spring</a></li><li><a class="tocitem" href="../ideal_pendulum/">Ideal Pendulum</a></li><li><a class="tocitem" href="../nonlinear_oscillator/">Nonlinear Oscillator</a></li><li><a class="tocitem" href="../duffing_oscillator/">Duffing Oscillator</a></li><li><a class="tocitem" href="../toda_lattice/">Toda Lattice</a></li><li><a class="tocitem" href="../point_vortices/">Planar Point Vortices</a></li><li class="is-active"><a class="tocitem" href>Gravitational Kepler Problem</a><ul class="internal"><li><a class="tocitem" href="#Problem-Statement"><span>Problem Statement</span></a></li><li><a class="tocitem" href="#Mathematical-Formulation"><span>Mathematical Formulation</span></a></li><li><a class="tocitem" href="#Identification-Setup"><span>Identification Setup</span></a></li><li><a class="tocitem" href="#Quantitative-Results"><span>Quantitative Results</span></a></li><li><a class="tocitem" href="#Discussion"><span>Discussion</span></a></li></ul></li><li><a class="tocitem" href="../charged_particle/">Charged Particle</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-3" type="checkbox"/><label class="tocitem" for="menuitem-4-3"><span class="docs-label">Metriplectic SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../damped_nonlinear_oscillator/">Damped Nonlinear Oscillator</a></li></ul></li></ul></li><li><a class="tocitem" href="../../references/">References</a></li><li><a class="tocitem" href="../../releasenotes/">Release Notes</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Examples</a></li><li><a class="is-disabled">Hamiltonian and Poisson SINDy</a></li><li class="is-active"><a href>Gravitational Kepler Problem</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Gravitational Kepler Problem</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/JuliaRCM/SparseIdentification.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/JuliaRCM/SparseIdentification.jl/blob/main/docs/src/examples/kepler_problem.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Gravitational-Kepler-Problem"><a class="docs-heading-anchor" href="#Gravitational-Kepler-Problem">Gravitational Kepler Problem</a><a id="Gravitational-Kepler-Problem-1"></a><a class="docs-heading-anchor-permalink" href="#Gravitational-Kepler-Problem" title="Permalink"></a></h1><h2 id="Problem-Statement"><a class="docs-heading-anchor" href="#Problem-Statement">Problem Statement</a><a id="Problem-Statement-1"></a><a class="docs-heading-anchor-permalink" href="#Problem-Statement" title="Permalink"></a></h2><p>The planar gravitational two-body (Kepler) problem is benchmark K7 of <a href="../../references/#Khan2023">Khan2023</a>. Its singular central potential <span>$V(r) = -\mu / r$</span> produces eccentric closed ellipses that conserve energy, orbital angular momentum, and the Laplace–Runge–Lenz vector. Because the gravitational potential is non-polynomial in Cartesian coordinates <span>$(q_1, q_2)$</span>, identifying it requires a custom radial feature library with strong scale separation across inverse powers <span>$r^{-1}$</span>, <span>$r^{-2}$</span>, and <span>$r^{-3}$</span> near perihelion. This benchmark constructs a parameterless <code>AbstractNeuralNetworks.Chain</code> combining quadratic monomials with radial inverse powers, demonstrates column-normalised <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> (<code>normalize_columns = true</code>), and compares orbit fidelity, potential recovery, energy conservation, and angular momentum conservation against classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> using <code>GeometricProblems.KeplerProblem</code>.</p><h2 id="Mathematical-Formulation"><a class="docs-heading-anchor" href="#Mathematical-Formulation">Mathematical Formulation</a><a id="Mathematical-Formulation-1"></a><a class="docs-heading-anchor-permalink" href="#Mathematical-Formulation" title="Permalink"></a></h2><p>On canonical phase space <span>$z = (q_1, q_2, p_1, p_2)^\top \in \mathbb{R}^4$</span> with radial distance <span>$r = \|q\|_2 = \sqrt{q_1^2 + q_2^2}$</span>, <code>GeometricProblems.KeplerProblem</code> defines the Hamiltonian</p><p class="math-container">\[H(q, p) = \frac{1}{2m}\bigl(p_1^2 + p_2^2\bigr) - \frac{\mu}{\sqrt{q_1^2 + q_2^2}} ,\]</p><p>with default reduced mass <span>$m = 1$</span> and gravitational parameter <span>$\mu = 1$</span>. The canonical equations <span>$\dot{z} = J \nabla H(z)$</span> are</p><p class="math-container">\[\dot{q}_1 = \frac{p_1}{m}, \qquad \dot{q}_2 = \frac{p_2}{m}, \qquad
+\dot{p}_1 = -\mu \frac{q_1}{r^3}, \qquad \dot{p}_2 = -\mu \frac{q_2}{r^3} .\]</p><p>The default initial condition places the body at perihelion of an eccentric ellipse with eccentricity <span>$e = 0.6$</span> and semi-major axis <span>$a = 1$</span>:</p><p class="math-container">\[q_0 = (1 - e,\; 0) = (0.4,\; 0.0) , \qquad
+p_0 = \left(0,\; \sqrt{\frac{1 + e}{1 - e}}\right) = (0.0,\; 2.0) ,\]</p><p>giving total energy <span>$H_0 = -0.5$</span>, orbital angular momentum <span>$L_0 = q_1 p_2 - q_2 p_1 = 0.8$</span>, Laplace–Runge–Lenz vector <span>$A_0 = (0.6, 0)$</span>, and orbital period <span>$T = 2\pi$</span>. Along this orbit, <span>$r$</span> varies by a factor of four from perihelion <span>$r_{\min} = 0.4$</span> to aphelion <span>$r_{\max} = 1.6$</span>, causing <span>$r^{-3}$</span> to vary by a factor of <span>$64$</span> and making column normalisation essential for balanced thresholding.</p><h2 id="Identification-Setup"><a class="docs-heading-anchor" href="#Identification-Setup">Identification Setup</a><a id="Identification-Setup-1"></a><a class="docs-heading-anchor-permalink" href="#Identification-Setup" title="Permalink"></a></h2><p>Training snapshots are collected from two Kepler ellipses with distinct orientations and eccentricities — the default <span>$e = 0.6$</span> orbit from <span>$q_0 = (0.4, 0), p_0 = (0, 2)$</span> and a rotated orbit from <span>$q_0 = (0, 0.55), p_0 = (-1.7, 0)$</span> — integrated over <span>$t \in [0, 12]$</span> at <span>$\Delta t = 0.04$</span> using <code>GeometricProblems.KeplerProblem.hodeproblem</code> and <code>Gauss(2)</code> (<span>$602$</span> samples total), then corrupted by additive Gaussian derivative noise <span>$\eta = 0.20$</span>. Sampling two distinct ellipses breaks the exact conic relation <span>$1/r = (1 + e q_1 / r) / (a(1 - e^2))$</span> that would otherwise make radial and directional inverse powers collinear on a single orbit.</p><p>Two parameterless <code>AbstractNeuralNetworks.NestedSymbolicChain</code> libraries are compared under identical column-normalised thresholding (<code>normalize_columns = true</code>, <span>$\lambda = 4.0$</span>):</p><ol><li><strong><a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> scalar library (<code>17</code> terms):</strong> <code>PolynomialLayer(4, 2; include_constant = false)</code> (<span>$14$</span> linear and quadratic monomials in <span>$q, p$</span>) concatenated with the radial inverse-power subchain <span>$(r^{-1}, r^{-2}, r^{-3})$</span> computed from <span>$r^2 = q_1^2 + q_2^2$</span>.</li><li><strong>Classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> vector-field library (<code>13</code> terms per component, <code>52</code> parameters):</strong> linear coordinates <span>$(q_1, q_2, p_1, p_2)$</span>, radial powers <span>$(r^{-1}, r^{-2}, r^{-3})$</span>, and their pairwise products <span>$(q_1 r^{-k}, q_2 r^{-k})$</span> for <span>$k = 1, 2, 3$</span> formed via <code>ProductLayer</code>, so the exact inverse-square force <span>$-q_i / r^3$</span> is present in the classical library as well.</li></ol><h2 id="Quantitative-Results"><a class="docs-heading-anchor" href="#Quantitative-Results">Quantitative Results</a><a id="Quantitative-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Quantitative-Results" title="Permalink"></a></h2><h3 id="Column-Normalised-Hamiltonian-Recovery"><a class="docs-heading-anchor" href="#Column-Normalised-Hamiltonian-Recovery">Column-Normalised Hamiltonian Recovery</a><a id="Column-Normalised-Hamiltonian-Recovery-1"></a><a class="docs-heading-anchor-permalink" href="#Column-Normalised-Hamiltonian-Recovery" title="Permalink"></a></h3><pre><code class="language-julia hljs">using AbstractNeuralNetworks: Chain, ConcatLayer, DictionaryLayer, FixedLinear,
+                              NestedSymbolicChain, PolynomialLayer, ProductLayer
+using CairoMakie
+using GeometricEquations: HODEProblem, ODEProblem
+using GeometricIntegrators: Gauss, RK4, integrate
+using GeometricProblems: KeplerProblem
+using Random
+using SparseIdentification
+
+include(joinpath(pkgdir(SparseIdentification), &quot;docs&quot;, &quot;plot_helpers.jl&quot;))
+
+params_kep = KeplerProblem.default_parameters()
+ics_train = [([0.4, 0.0], [0.0, 2.0]), ([0.0, 0.55], [-1.7, 0.0])]
+
+Z_cols = Vector{Vector{Float64}}()
+dZ_cols = Vector{Vector{Float64}}()
+for (q0_i, p0_i) in ics_train
+    sol_i = integrate(KeplerProblem.hodeproblem(q0_i, p0_i;
+        timespan = (0.0, 12.0), timestep = 0.04, parameters = params_kep), Gauss(2))
+    sd_i = SINDyData(sol_i)
+    for j in 1:nsamples(sd_i)
+        push!(Z_cols, sd_i.x[j])
+        push!(dZ_cols, sd_i.ẋ[j])
+    end
+end
+Z_kep = reduce(hcat, Z_cols)
+dZ_kep = reduce(hcat, dZ_cols)
+dZ_kep_noisy = dZ_kep .+ 0.20 .* randn(MersenneTwister(710), size(dZ_kep))
+
+# Radial subchain mapping (q₁, q₂, p₁, p₂) -&gt; (r⁻¹, r⁻², r⁻³) via r² = q₁² + q₂²
+W_q = [1.0 0.0 0.0 0.0; 0.0 1.0 0.0 0.0]
+W_r2 = [1.0 1.0]
+sq_fn(x) = x^2
+inv_r1(s) = s^(-0.5)
+inv_r2(s) = inv(s)
+inv_r3(s) = s^(-1.5)
+
+r_powers = Chain(
+    FixedLinear(W_q),
+    DictionaryLayer(2, (sq_fn, sq_fn); channels = (1, 2)),
+    FixedLinear(W_r2),
+    DictionaryLayer(1, (inv_r1, inv_r2, inv_r3); channels = (1, 1, 1))
+)
+
+kep_hchain = NestedSymbolicChain(
+    ConcatLayer(PolynomialLayer(4, 2; include_constant = false), r_powers)
+)
+kep_schain = NestedSymbolicChain(
+    ConcatLayer(PolynomialLayer(4, 1; include_constant = false), r_powers),
+    ProductLayer(7; pairs = [(1, 5), (2, 5), (1, 6), (2, 6), (1, 7), (2, 7)])
+)
+
+# Clean and noisy HamiltonianSINDy vs noisy classical SINDy
+res_h_clean = identify(SINDyData(Z_kep, dZ_kep),
+    HamiltonianSINDy(kep_hchain; normalize_columns = true, λ = 0.5))
+res_h_noisy = identify(SINDyData(Z_kep, dZ_kep_noisy),
+    HamiltonianSINDy(kep_hchain; normalize_columns = true, λ = 4.0))
+res_s_noisy = identify(SINDyData(Z_kep, dZ_kep_noisy),
+    SINDy(kep_schain; normalize_columns = true, λ = 4.0))
+
+(
+    h_library = nterms(kep_hchain, 4),
+    s_library = nterms(kep_schain, 4),
+    h_clean = (nterms = nterms(res_h_clean), H = equations(res_h_clean)),
+    h_noisy = (nterms = nterms(res_h_noisy), H = equations(res_h_noisy)),
+    s_noisy_nterms = nterms(res_s_noisy)
+)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(h_library = 17, s_library = 13, h_clean = (nterms = 3, H = <span class="sgr34">-0.9999999999999998</span> / ((q₁^<span class="sgr34">2</span> + q₂^<span class="sgr34">2</span>)^<span class="sgr34">0.5</span>) + <span class="sgr34">0.5000000000000003</span>(p₁^<span class="sgr34">2</span>) + <span class="sgr34">0.5</span>(p₂^<span class="sgr34">2</span>)), h_noisy = (nterms = 3, H = <span class="sgr34">-0.991877977401211</span> / ((q₁^<span class="sgr34">2</span> + q₂^<span class="sgr34">2</span>)^<span class="sgr34">0.5</span>) + <span class="sgr34">0.4991945269662833</span>(p₁^<span class="sgr34">2</span>) + <span class="sgr34">0.511110203815464</span>(p₂^<span class="sgr34">2</span>)), s_noisy_nterms = 12)</code></pre><p>On clean data, <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> recovers <span>$\frac{1}{2}(p_1^2 + p_2^2) - r^{-1}$</span> to machine precision (<span>$\sim 10^{-15}$</span>). Under <span>$\eta = 0.20$</span> derivative noise, column-normalised <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> recovers the exact three-term Kepler Hamiltonian and eliminates both higher inverse powers <span>$r^{-2}, r^{-3}$</span> and all <span>$12$</span> extraneous linear/quadratic terms. Classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a>, even when supplied with the exact force terms <span>$q_i / r^3$</span>, retains <span>$12$</span> active terms (including spurious radial forces in <span>$\dot{q}_1$</span> and <span>$\dot{q}_2$</span>) because each component equation is fitted independently without symplectic gradient coupling.</p><h3 id="Kepler-Ellipse,-Radial-Potential,-and-Long-Time-Invariant-Conservation"><a class="docs-heading-anchor" href="#Kepler-Ellipse,-Radial-Potential,-and-Long-Time-Invariant-Conservation">Kepler Ellipse, Radial Potential, and Long-Time Invariant Conservation</a><a id="Kepler-Ellipse,-Radial-Potential,-and-Long-Time-Invariant-Conservation-1"></a><a class="docs-heading-anchor-permalink" href="#Kepler-Ellipse,-Radial-Potential,-and-Long-Time-Invariant-Conservation" title="Permalink"></a></h3><pre><code class="language-julia hljs">q0 = [0.4, 0.0]
+p0 = [0.0, 2.0]
+tspan = (0.0, 40.0)
+dt = 0.01
+
+sol_ref = integrate(KeplerProblem.hodeproblem(q0, p0;
+    timespan = tspan, timestep = dt, parameters = params_kep), Gauss(2))
+sol_h = integrate(HODEProblem(res_h_noisy, tspan, dt, q0, p0), Gauss(2))
+sol_s = integrate(ODEProblem(res_s_noisy, tspan, dt, vcat(q0, p0)), RK4())
+
+idx = collect(eachindex(sol_ref.q))
+ts = Float64[sol_ref.t[n] for n in idx]
+
+# Figure 1: Kepler ellipse (q₁, q₂) and radial gravitational potential V(r) = -μ / r
+a_h = (a = parameters(res_h_noisy),)
+H_id(q, p) = res_h_noisy.hamiltonian.H(0.0, q, p, a_h)
+
+r_grid = range(0.38, 1.75; length = 200)
+V_true = [-params_kep.μ / r for r in r_grid]
+V_id = [H_id([r, 0.0], [0.0, 0.0]) for r in r_grid]
+
+apply_monograph_theme!()
+fig_op = Figure(size = (940, 420))
+
+ax_o = Axis(fig_op[1, 1];
+    xlabel = L&quot;$q_1$&quot;,
+    ylabel = L&quot;$q_2$&quot;,
+    aspect = DataAspect(),
+    limits = ((-1.9, 0.65), (-1.05, 1.05)),
+    title = &quot;(a) Eccentric Kepler orbit (e = 0.6, t ∈ [0, 40])&quot;)
+lines!(ax_o, [sol_s.q[n][1] for n in idx], [sol_s.q[n][2] for n in idx];
+    color = MONOGRAPH_PALETTE.vermilion, linestyle = :dot, linewidth = 1.9,
+    label = &quot;Classical SINDy (escapes)&quot;)
+lines!(ax_o, [sol_ref.q[n][1] for n in idx], [sol_ref.q[n][2] for n in idx];
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.2, label = &quot;Reference ellipse&quot;)
+lines!(ax_o, [sol_h.q[n][1] for n in idx], [sol_h.q[n][2] for n in idx];
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.6,
+    label = &quot;HamiltonianSINDy (3 terms)&quot;)
+scatter!(ax_o, [0.0], [0.0];
+    color = MONOGRAPH_PALETTE.orange, marker = :star5, markersize = 12, label = &quot;Central mass&quot;)
+Legend(fig_op[2, 1], ax_o; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+ax_v = Axis(fig_op[1, 2];
+    xlabel = L&quot;Radial distance $r = \|q\|_2$&quot;,
+    ylabel = L&quot;Potential $V(r)$&quot;,
+    title = &quot;(b) Radial gravitational potential&quot;)
+lines!(ax_v, collect(r_grid), V_true;
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.2, label = L&quot;True $V(r) = -1/r$&quot;)
+lines!(ax_v, collect(r_grid), V_id;
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.8,
+    label = L&quot;Identified $V_{\mathrm{id}}(r)$ (noisy)&quot;)
+vlines!(ax_v, [0.4, 1.6];
+    color = (MONOGRAPH_PALETTE.grey, 0.6), linestyle = :dot, linewidth = 1.3,
+    label = &quot;Perihelion / aphelion&quot;)
+Legend(fig_op[2, 2], ax_v; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+save_figure(&quot;kepler_orbit_potential.png&quot;, fig_op)
+
+# Figure 2: Energy conservation |ΔH(t)| and angular momentum conservation |ΔL(t)|
+H_true(q, p) = KeplerProblem.hamiltonian(0.0, q, p, params_kep)
+L_true(q, p) = KeplerProblem.angular_momentum(0.0, q, p, params_kep)
+
+H0 = H_true(q0, p0)
+Hid0 = H_id(q0, p0)
+L0 = L_true(q0, p0)
+
+dH_ref = [max(abs(H_true(collect(sol_ref.q[n]), collect(sol_ref.p[n])) - H0), 1e-16) for n in idx]
+dH_h = [max(abs(H_true(collect(sol_h.q[n]), collect(sol_h.p[n])) - H0), 1e-16) for n in idx]
+dHid_h = [max(abs(H_id(collect(sol_h.q[n]), collect(sol_h.p[n])) - Hid0), 1e-16) for n in idx]
+dH_s = [max(abs(H_true(collect(sol_s.q[n])[1:2], collect(sol_s.q[n])[3:4]) - H0), 1e-16) for n in idx]
+
+dL_ref = [max(abs(L_true(collect(sol_ref.q[n]), collect(sol_ref.p[n])) - L0), 1e-16) for n in idx]
+dL_h = [max(abs(L_true(collect(sol_h.q[n]), collect(sol_h.p[n])) - L0), 1e-16) for n in idx]
+dL_s = [max(abs(L_true(collect(sol_s.q[n])[1:2], collect(sol_s.q[n])[3:4]) - L0), 1e-16) for n in idx]
+
+fig_inv = Figure(size = (940, 410))
+
+ax_e = Axis(fig_inv[1, 1];
+    yscale = log10,
+    xlabel = L&quot;Time $t$&quot;,
+    ylabel = L&quot;$|\Delta H(t)|$&quot;,
+    title = &quot;(a) Energy conservation (t ∈ [0, 40])&quot;)
+lines!(ax_e, ts, dH_s;
+    color = MONOGRAPH_PALETTE.vermilion, linewidth = 1.8, label = &quot;Classical SINDy (true H)&quot;)
+lines!(ax_e, ts, dH_h;
+    color = MONOGRAPH_PALETTE.blue, linewidth = 1.7, label = &quot;H-SINDy (true H)&quot;)
+lines!(ax_e, ts, dHid_h;
+    color = MONOGRAPH_PALETTE.bluish_green, linestyle = :dash, linewidth = 1.7,
+    label = &quot;H-SINDy (identified H)&quot;)
+lines!(ax_e, ts, dH_ref;
+    color = MONOGRAPH_PALETTE.black, linestyle = :dot, linewidth = 1.6,
+    label = &quot;Reference (Gauss2)&quot;)
+Legend(fig_inv[2, 1], ax_e; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+ax_l = Axis(fig_inv[1, 2];
+    yscale = log10,
+    xlabel = L&quot;Time $t$&quot;,
+    ylabel = L&quot;$|L(t) - L(0)|$&quot;,
+    title = &quot;(b) Angular momentum conservation&quot;)
+lines!(ax_l, ts, dL_s;
+    color = MONOGRAPH_PALETTE.vermilion, linewidth = 1.8, label = &quot;Classical SINDy&quot;)
+lines!(ax_l, ts, dL_h;
+    color = MONOGRAPH_PALETTE.blue, linewidth = 1.7, label = &quot;HamiltonianSINDy&quot;)
+lines!(ax_l, ts, dL_ref;
+    color = MONOGRAPH_PALETTE.black, linestyle = :dot, linewidth = 1.6,
+    label = &quot;Reference (Gauss2)&quot;)
+Legend(fig_inv[2, 2], ax_l; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+save_figure(&quot;kepler_invariants.png&quot;, fig_inv)</code></pre><p><img src="../kepler_orbit_potential.png" alt="Kepler eccentric ellipse and radial gravitational potential comparing HamiltonianSINDy and classical SINDy"/></p><p><img src="../kepler_invariants.png" alt="Long-time energy and angular momentum conservation for the gravitational Kepler problem"/></p><h2 id="Discussion"><a class="docs-heading-anchor" href="#Discussion">Discussion</a><a id="Discussion-1"></a><a class="docs-heading-anchor-permalink" href="#Discussion" title="Permalink"></a></h2><ol><li><strong>Column normalisation handles singular inverse-power scaling.</strong> At perihelion <span>$r = 0.4$</span>, the gradient of <span>$r^{-3}$</span> has magnitude <span>$\|\nabla(r^{-3})\| = 3 r^{-4} \approx 117.2$</span> — a factor of <span>$18.75$</span> larger than the gradient of <span>$r^{-1}$</span> (<span>$\|\nabla(r^{-1})\| = r^{-2} = 6.25$</span>) and much larger than the linear momentum gradients. Enabling <code>normalize_columns = true</code> equalises all <span>$17$</span> columns of the Hamiltonian design matrix before thresholding, allowing <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> to isolate the exact <span>$r^{-1}$</span> potential cleanly from <span>$r^{-2}$</span> and <span>$r^{-3}$</span> distractors.</li><li><strong>Symplectic structure keeps the orbit bound.</strong> Under <span>$\eta = 0.20$</span> derivative noise, classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> admits spurious radial perturbations into the kinematic equations <span>$\dot{q}_1, \dot{q}_2$</span>; the trajectory breaks energy conservation within a single revolution and escapes the gravitational well entirely (with <span>$|\Delta L|$</span> exceeding <span>$10^2$</span>). <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> restricts the search space to canonical flows, so the identified body remains tightly bound on a closed orbit with <code>Gauss(2)</code> preserving <span>$H_{\mathrm{id}}$</span> to <span>$\sim 10^{-8}$</span> across more than six revolutions.</li><li><strong>Kinetic isotropy and angular momentum.</strong> Because the identified potential <span>$V_{\mathrm{id}}(r) = -\hat{\mu}/r$</span> is strictly central, any residual oscillation in the angular momentum <span>$L(t) = q_1 p_2 - q_2 p_1$</span> arises solely from the small noise-induced anisotropy <span>$\hat{a}_{p_1^2} \neq \hat{a}_{p_2^2}$</span> between the two kinetic coefficients, staying strictly bounded at <span>$\sim 10^{-2}$</span> with zero secular drift (and eliminable identically with a single <a href="../../manual/library/#SparseIdentification.LinearConstraints"><code>LinearConstraints</code></a> equality <span>$a_{p_1^2} = a_{p_2^2}$</span> if isotropy is known a priori).</li></ol></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../point_vortices/">« Planar Point Vortices</a><a class="docs-footer-nextpage" href="../charged_particle/">Charged Particle »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Tuesday 29 December 2026 21:34">Tuesday 29 December 2026</span>. Using Julia version 1.13.6.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
