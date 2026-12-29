@@ -179,6 +179,26 @@ end
         @test a_sd_def[3] ≈ 0.5f0 atol = 1.0f-5
         @test a_sd_def[5] ≈ 0.5f0 atol = 1.0f-5
         @test nterms(res_sd_def) == 2
+
+        # Extreme Float64 timesteps outside Float32's normal finite range promote to Float64
+        # rather than overflowing to Inf32 or underflowing to 0.0f0 on both trajectory paths.
+        hx32_eq = [Float32[1, 0], Float32[0, 1], Float32[-1, 0], Float32[0, -1],
+            Float32[0.5, 0.5]]
+        ch_nl = NestedSymbolicChain(
+            Linear(2, 1), PolynomialLayer(1, 2; include_constant = false), Linear(2, 1))
+        for dt_ext in (1e40, 1e-50, 1e-45)
+            res_ext = identify(TrajectoryData(hx32_eq, hx32_eq, dt_ext),
+                HamiltonianSINDy(polyorder = 2; integrator_timestep = dt_ext, nloops = 0))
+            @test eltype(parameters(res_ext)) === Float64
+            @test all(isfinite, parameters(res_ext))
+            @test isapprox(parameters(res_ext), zeros(Float64, 5); atol = 8 * eps(Float64))
+
+            res_nl_ext = identify(TrajectoryData(hx32_eq, hx32_eq, dt_ext),
+                HamiltonianSINDy(ch_nl; integrator_timestep = dt_ext, nloops = 0);
+                initial_params = Float64[1.0, 0.0, 0.0, 0.0])
+            @test eltype(parameters(res_nl_ext)) === Float64
+            @test all(isfinite, parameters(res_nl_ext))
+        end
     end
 end
 

@@ -334,6 +334,15 @@ function _linear_hamiltonian_ridge(
     return γ_raw
 end
 
+function _promote_trajectory_timestep_type(::Type{T}, dt) where {T}
+    R = real(T)
+    dt_R = R(dt)
+    if isfinite(dt_R) && dt_R >= floatmin(R)
+        return T
+    end
+    return float(promote_type(T, typeof(dt)))
+end
+
 function _validate_hamiltonian_constraints(constraints, nparam::Int)
     constraints === nothing && return nothing
     constraints isa LinearConstraints || throw(ArgumentError(
@@ -889,6 +898,7 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
     T_base = iszero(γ_eff) ? T_data : float(promote_type(T_data, typeof(γ_eff)))
     T = constraints isa LinearConstraints ?
         float(promote_type(T_base, eltype(constraints.C))) : T_base
+    T = _promote_trajectory_timestep_type(T, method.integrator_timestep)
     return _sparsify_hamiltonian_trajectory(
         method, hfuns, xs, ys, solver, Bool(verbose), constraints, γ_eff, T)
 end
@@ -931,6 +941,7 @@ function _identify_parametric_hamiltonian_trajectory(
         method.structure)
     γ_eff = _linear_hamiltonian_ridge(method, T_data, nothing)
     T = iszero(γ_eff) ? T_data : float(promote_type(T_data, typeof(γ_eff)))
+    T = _promote_trajectory_timestep_type(T, method.integrator_timestep)
     xs_T = [Vector{T}(x) for x in xs]
     ys_T = [Vector{T}(y) for y in ys]
     (all(x -> all(isfinite, x), xs_T) && all(y -> all(isfinite, y), ys_T)) ||

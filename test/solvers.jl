@@ -8,6 +8,8 @@ using Random
 using SparseIdentification
 using Test
 
+include(joinpath(@__DIR__, "helpers", "allocations.jl"))
+
 Random.seed!(1234)
 
 @testset "The solvers are the ecosystem's AbstractSolvers" begin
@@ -1560,9 +1562,10 @@ end
     @test size(Z_span) == (2, 0)
     @test a_span == Float64[2.0 ^ 600, 2.0 ^ -600]
 
-    # Generic non-BLAS nullspace parameterisation (`BigFloat`, `Complex{BigFloat}`, `Float16`):
-    # full-rank underdetermined, square, rank-deficient redundant, and inconsistent systems.
-    for T in (BigFloat, Complex{BigFloat}, Float16)
+    # Generic non-BLAS nullspace parameterisation (`BigFloat`, `Complex{BigFloat}`, `Float16`,
+    # `Complex{Float16}`): full-rank underdetermined, square, rank-deficient redundant, and
+    # inconsistent systems.
+    for T in (BigFloat, Complex{BigFloat}, Float16, Complex{Float16})
         R = real(T)
         rtol = 128 * eps(R)
 
@@ -1610,7 +1613,7 @@ end
             T[1 0 0; 1 0 0], T[1, 2])
         @test_throws r"^ArgumentError: .*inconsistent" SparseIdentification._nullspace_parametrization(
             vcat(C_u, T(2) .* C_u[1:1, :]),
-            vcat(d_u, T(2) .* d_u[1:1] .+ T[T(5)]))
+            vcat(d_u, T(2) .* d_u[1:1] .+ T[T(50)]))
     end
 
     # End-to-end constrained BigFloat SINDy through `_nullspace_parametrization`.
@@ -1759,6 +1762,76 @@ end
         @test isapprox(X_multi[:, 1], T[s_hi, s_hi]; rtol = 64 * eps(R))
         @test all(iszero, X_multi[:, 2])
         @test isapprox(X_multi[:, 3], T[s_lo, s_lo]; rtol = 64 * eps(R))
+    end
+
+    # Multi-scale systems whose matrix or RHS spans beyond half the exponent range must not
+    # underflow smaller nonzero entries to zero during equilibration.
+    let
+        Θ_ms = Float64[1e300 0.0; 0.0 1e-100]
+        b_ms = Float64[1e300, 1e-100]
+        @test isapprox(solve(Θ_ms, b_ms, JuliaLeastSquare()), Float64[1.0, 1.0];
+            rtol = 8 * eps(Float64))
+        @test isapprox(
+            solve(Diagonal(Float64[1e300, 1e-100]), b_ms, JuliaLeastSquare()),
+            Float64[1.0, 1.0]; rtol = 8 * eps(Float64))
+
+        Θ_rhs = Float64[1.0 0.0; 0.0 1e-100]
+        @test isapprox(solve(Θ_rhs, b_ms, JuliaLeastSquare()), Float64[1e300, 1.0];
+            rtol = 8 * eps(Float64))
+        B_ms = Float64[1e300 1.0; 1e-100 1e-100]
+        @test isapprox(solve(Θ_rhs, B_ms, JuliaLeastSquare()),
+            Float64[1e300 1.0; 1.0 1.0]; rtol = 8 * eps(Float64))
+
+        # Already-subnormal entries remain intact rather than being erased by downward shifts.
+        Θ_sub = Float64[1e300 0.0; 0.0 1e-320]
+        b_sub = Float64[1e300, 1e-320]
+        @test isapprox(solve(Θ_sub, b_sub, JuliaLeastSquare()), Float64[1.0, 1.0];
+            rtol = 8 * eps(Float64))
+        @test isapprox(solve(Float64[1.0 0.0; 0.0 1e-320], b_sub, JuliaLeastSquare()),
+            Float64[1e300, 1.0]; rtol = 8 * eps(Float64))
+
+        # Complex entry with wide real/imag span preserves the smaller component.
+        Θ_cms = ComplexF64[1e300 + 1e-100im 0.0; 0.0 1e-100]
+        b_cms = ComplexF64[1e300 + 1e-100im, 1e-100]
+        @test isapprox(solve(Θ_cms, b_cms, JuliaLeastSquare()), ComplexF64[1.0, 1.0];
+            rtol = 8 * eps(Float64))
+    end
+
+    # Structured matrices (`Diagonal`, `Bidiagonal`, `Tridiagonal`, `SymTridiagonal`, and
+    # adjoint/transpose wrappers) preserve structure and O(n) behaviour without densifying.
+    let
+        n_struct = 500
+        d_diag = ones(Float64, n_struct)
+        b_struct = ones(Float64, n_struct)
+        D_big = Diagonal(d_diag)
+        @test solve(D_big, b_struct, JuliaLeastSquare()) == b_struct
+        @test solve(adjoint(D_big), b_struct, JuliaLeastSquare()) == b_struct
+        @test all(isnan, solve(Diagonal(Float64[Inf, 1.0]), Float64[1.0, 1.0],
+            JuliaLeastSquare()))
+
+        B_hi = Bidiagonal(fill(1e308, n_struct), fill(1e308, n_struct - 1), :U)
+        b_hi = fill(1e308, n_struct)
+        x_bhi = solve(B_hi, b_hi, JuliaLeastSquare())
+        @test all(isfinite, x_bhi)
+        @test isapprox(x_bhi[end], 1.0; rtol = 8 * eps(Float64))
+
+        T_hi = Tridiagonal(
+            fill(1e307, n_struct - 1), fill(4e307, n_struct), fill(1e307, n_struct - 1))
+        x_thi = solve(T_hi, T_hi * b_struct, JuliaLeastSquare())
+        @test all(isfinite, x_thi)
+        @test isapprox(x_thi, b_struct; rtol = 64 * eps(Float64))
+
+        S_hi = SymTridiagonal(fill(4e307, n_struct), fill(1e307, n_struct - 1))
+        x_shi = solve(S_hi, S_hi * b_struct, JuliaLeastSquare())
+        @test all(isfinite, x_shi)
+        @test isapprox(x_shi, b_struct; rtol = 64 * eps(Float64))
+
+        # Extreme-scale structured solves stay well below dense O(n^2) (~2 MB) allocation
+        # (skipped where a run forces `--check-bounds=yes`).
+        if Base.JLOptions().check_bounds == 0
+            @test min_allocated(solve, D_big, b_struct, JuliaLeastSquare()) < 64_000
+            @test min_allocated(solve, B_hi, b_hi, JuliaLeastSquare()) < 256_000
+        end
     end
 
     # Consistent NaN propagation on non-finite design matrices across square (general and
