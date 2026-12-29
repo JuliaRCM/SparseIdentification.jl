@@ -277,8 +277,9 @@ save_figure("duffing_damped.png", fig_d)
    linear damping term removes energy at moderate velocities, the classical SINDy trajectory loses
    energy monotonically and falls across the homoclinic barrier ``H = 0`` into a single potential
    well (visible in panel (a) of the conservative figure), whereas [`HamiltonianSINDy`](@ref)
-   preserves the closed cross-well orbit identically with `ImplicitMidpoint()` keeping
-   ``|\Delta H_{\mathrm{id}}(t)| \sim 10^{-4}`` across ``t \in [0, 60]``.
+   closely preserves the closed cross-well orbit without secular energy drift, with
+   `ImplicitMidpoint()` keeping ``|\Delta H_{\mathrm{id}}(t)| \lesssim 10^{-4}`` across
+   ``t \in [0, 60]``.
 2. **Damped autonomous recovery with `WeakData`.** When physical dissipation (``\delta = 0.2``)
    is present, [`SINDy`](@ref) with [`WeakData`](@ref) recovers all four autonomous terms
    ``(\dot{q} = p,\; \dot{p} = q - q^3 - 0.2 p)`` accurately from noisy observations, capturing

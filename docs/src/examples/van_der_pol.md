@@ -26,11 +26,15 @@ defines
 \end{aligned}
 ```
 
-with default nonlinear damping strength ``\mu = 2.0``. For ``\mu > 0`` the origin is an unstable
-focus and the flow admits a unique stable limit cycle characterised by alternating slow
-drift segments (near the cubic nullcline ``y \approx x / (\mu(1 - x^2))``) and rapid relaxation
-jumps across ``|x| \approx 1``. The exact governing equations contain ``4`` nonzero terms inside
-the ``10``-term degree-3 polynomial library per state component.
+with default nonlinear damping strength ``\mu = 2.0``. The origin is an unstable equilibrium for
+all ``\mu > 0`` (an unstable focus for ``0 < \mu < 2``, a degenerate unstable node with repeated
+positive real eigenvalue ``\lambda = 1`` at ``\mu = 2``, and an unstable node with two distinct
+positive real eigenvalues for ``\mu > 2``), and the flow admits a unique stable limit cycle
+characterised by alternating slow drift segments (near the ``\dot{y} = 0`` nullcline
+``y = x / (\mu(1 - x^2))``) and rapid relaxation jumps across ``|x| \approx 1``. The exact
+governing equations contain ``4`` nonzero terms in total across both equations (``1`` in
+``\dot{x}`` and ``3`` in ``\dot{y}``) inside the ``10``-term degree-3 polynomial library per state
+component (``20`` candidate parameters in total).
 
 ## Identification Setup
 
@@ -182,8 +186,10 @@ nothing # hide
    the jump timescale so the polynomial test weights integrate the nonlinear product ``x^2 y``
    faithfully. Choosing `points_per_subdomain = 25` (window width ``0.24`` at ``\Delta t = 0.01``)
    balances noise smoothing against temporal resolution.
-2. **Generalisation off the attracting cycle.** Although the training trajectory begins on the
-   limit cycle at ``(2, 0)``, the identified model generalises accurately to the held-out interior
+2. **Generalisation off the attracting cycle.** Although the training trajectory begins near,
+   rather than on, the limit cycle at ``(2, 0)`` (approaching the periodic orbit whose positive
+   turning point lies at ``x \approx 2.020`` for ``\mu = 2``), the identified model generalises
+   accurately to the held-out interior
    initial condition ``(0.4, 0.2)`` near the unstable origin, matching both the outward spiralling
    transient and the exact limit-cycle amplitude and period.
 3. **Coefficient balance determines oscillation period.** For the Van der Pol oscillator, the

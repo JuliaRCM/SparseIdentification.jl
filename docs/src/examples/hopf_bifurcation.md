@@ -123,12 +123,34 @@ within ``2 \times 10^{-3}`` of its analytical value.
 mu_sweep = range(-0.6, 1.2; length = 25)
 r_id_sweep = Float64[]
 for μ in mu_sweep
-    ic_s = [0.6, 0.0, μ]
-    sol_s = integrate(ODEProblem(res_noisy, (0.0, 40.0), 0.02, ic_s), RK4())
-    # Take final asymptotic radius averaged over the last 200 steps
-    idx_s = collect(eachindex(sol_s.q))
-    tail_r = [hypot(sol_s.q[n][1], sol_s.q[n][2]) for n in idx_s[(end - 200):end]]
-    push!(r_id_sweep, sum(tail_r) / length(tail_r))
+    # Probe stability of the origin over two oscillation periods (T ≈ 2π) to separate the
+    # stationary branch (including slow algebraic decay at μ = 0) from the limit-cycle branch
+    sol_p = integrate(ODEProblem(res_noisy, (0.0, 12.6), 0.02, [1e-3, 0.0, μ]), RK4())
+    idx_p = collect(eachindex(sol_p.q))
+    mid_p = length(idx_p) ÷ 2
+    r_p1 = sum(hypot(sol_p.q[n][1], sol_p.q[n][2]) for n in idx_p[1:mid_p]) / mid_p
+    r_p2 = sum(hypot(sol_p.q[n][1], sol_p.q[n][2]) for n in idx_p[(mid_p + 1):end]) /
+           (length(idx_p) - mid_p)
+    if r_p2 <= r_p1
+        push!(r_id_sweep, 0.0)
+        continue
+    end
+    # Extend rollout in segments until consecutive period-averaged tail windows converge
+    state = [0.6, 0.0, μ]
+    r_est = 0.6
+    win = 314  # one oscillation period (≈ 2π / 0.02)
+    for _ in 1:5
+        sol_s = integrate(ODEProblem(res_noisy, (0.0, 40.0), 0.02, state), RK4())
+        idx_s = collect(eachindex(sol_s.q))
+        r_prev = sum(hypot(sol_s.q[n][1], sol_s.q[n][2])
+            for n in idx_s[(end - 2 * win + 1):(end - win)]) / win
+        r_curr = sum(hypot(sol_s.q[n][1], sol_s.q[n][2])
+            for n in idx_s[(end - win + 1):end]) / win
+        r_est = r_curr
+        state = collect(sol_s.q[end])
+        abs(r_curr - r_prev) < 1e-4 && break
+    end
+    push!(r_id_sweep, r_est)
 end
 
 # Phase portraits in subcritical (μ = -0.35) and supercritical (μ = 0.75, unseen!) regimes

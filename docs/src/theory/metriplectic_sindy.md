@@ -208,16 +208,18 @@ parts on ``I_m`` using ``\chi_m(\partial I_m) = 0`` yields ``(b_M)_{m, :} = (G_M
 | **Galerkin weak form** | [`WeakData`](@ref) | Coupled linear STLSQ / STRidge | [`JuliaLeastSquare`](@ref) | Noisy trajectories on uniform or non-uniform grids |
 | **Flow-map matching** | [`TrajectoryData`](@ref) | Nonlinear `LeastSquaresProblem` | [`NonlinearLeastSquaresSolver`](@ref) | Short discrete state pairs ``(z_j, z_{j+1})`` at fixed ``\Delta t`` |
 
-!!! note "Remark 4.1 (Result views and problem conversion)"
+!!! note "Remark 4.1 (Result properties and problem conversion)"
     [`identify`](@ref) returns a [`MetriplecticSINDyResult`](@ref) storing the flat parameter
     vector `coefficients = vcat(H_coefficients, S_coefficients)` together with the compiled
-    [`MetriplecticFunctions`](@ref). The properties `H_coefficients`, `S_coefficients`, `H_expr`,
-    and `S_expr` expose the two potential blocks without copying, and `equations(result)` returns
-    the named tuple `(H = ..., S = ...)` (with `H = nothing` in purely dissipative mode).
-    Identified models convert directly into [`GeometricEquations.MetriplecticODEProblem`](@ref) or
-    [`GeometricEquations.ODEProblem`](@ref), mirroring
-    [`GeometricEquations.PoissonODEProblem`](@ref) for [`HamiltonianSINDyResult`](@ref); see
-    [JuliaGNI Integration](@ref).
+    [`MetriplecticFunctions`](@ref). The properties `H_coefficients` and `S_coefficients` return
+    views into `coefficients` without copying, whereas `H_expr` and `S_expr` substitute the
+    current coefficients on each access and return newly constructed symbolic expressions (or
+    `nothing`), so a previously retrieved expression does not update if `coefficients` is mutated.
+    `equations(result)` returns the named tuple `(H = ..., S = ...)` (with `H = nothing` in purely
+    dissipative mode). Identified models convert directly into
+    [`GeometricEquations.MetriplecticODEProblem`](@ref) or [`GeometricEquations.ODEProblem`](@ref),
+    mirroring [`GeometricEquations.PoissonODEProblem`](@ref) for [`HamiltonianSINDyResult`](@ref);
+    see [JuliaGNI Integration](@ref).
 
 ## Active-Support QR–SVD Degeneracy Enforcement
 
@@ -242,9 +244,11 @@ as linear equality constraints evaluated across the training snapshots ``\{z_j\}
        - If an active block has full column rank (``r = k_{\mathrm{nz}}``), every constrained
          active coefficient must vanish, so exact unit rows are emitted with no cross-scale mixing.
        - If ``0 < r < k_{\mathrm{nz}}``, the scaled right nullspace ``V_0`` is triangularised in
-         ascending column-exponent order, mapped back to physical coordinates via ``D^{-1} V_0``,
-         and orthogonalised by QR to obtain an orthonormal row basis ``C_{\mathrm{deg},\mathcal{A}}``
-         for the active degeneracy constraints.
+         ascending column-exponent order, mapped back to physical coordinates via ``D^{-1} V_0``
+         (with per-column power-of-two normalisation), and orthogonalised by QR; the orthogonal
+         complement of that mapped nullspace (the remaining ``r`` columns of the full QR factor,
+         transposed) forms the orthonormal row basis ``C_{\mathrm{deg},\mathcal{A}}`` for the
+         active degeneracy constraints.
     3. **Joint feasible solve and feasibility-preserving pruning:** The active block-diagonal
        degeneracy matrix ``C_{\mathrm{deg},\mathcal{A}} = \operatorname{diag}(C_{H,\mathcal{A}_H}, C_{S,\mathcal{A}_S})``
        is stacked with any user-supplied [`LinearConstraints`](@ref) ``(C_{\mathrm{user}}, d_{\mathrm{user}})``

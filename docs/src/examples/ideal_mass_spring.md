@@ -102,7 +102,9 @@ res_fm = identify(TrajectoryData(xs_fm, ys_fm, Δt_fm),
 
 All three formulations recover the exact two-term quadratic support ``(q^2, p^2)`` and discard all
 linear, cross, and cubic distractors. Differentiating noisy states with central finite differences
-amplifies the observation noise by ``1 / (2\Delta t)`` and introduces errors-in-variables
+amplifies the observation noise standard deviation by
+``\sqrt{2} / (2\Delta t) = (\sqrt{2}\,\Delta t)^{-1} \approx 35.4`` (to ``\approx 2.83`` for
+``\eta_{\mathrm{obs}} = 0.08``) and introduces errors-in-variables
 attenuation bias in the linear regression (maximum coefficient error ``\approx 7.9 \times 10^{-3}``).
 Both [`WeakData`](@ref) (maximum coefficient error ``\approx 3.0 \times 10^{-3}``) and
 [`TrajectoryData`](@ref) with [`ImplicitMidpointStep`](@ref) (maximum coefficient error
@@ -223,9 +225,11 @@ nothing # hide
    across the entire ``t \in [0, 80]`` integration for every [`HamiltonianSINDy`](@ref) model,
    and all phase orbits close exactly without spiralling inward or outward.
 2. **Noise attenuation without differentiation.** Under ``\eta_{\mathrm{obs}} = 0.08`` state
-   noise on ``\Delta t = 0.02``, central finite differences amplify measurement noise by a factor
-   of ``(2\Delta t)^{-1} = 25`` and bias the quadratic coefficients downward through noisy
-   regressors. [`WeakData`](@ref) averages state noise over ``41``-point Galerkin subdomains while
+   noise on ``\Delta t = 0.02``, central finite differences combine two independent noise samples
+   and amplify the noise standard deviation by ``\sqrt{2} / (2\Delta t) \approx 35.4`` (giving
+   derivative noise standard deviation ``\approx 2.83``), biasing the quadratic coefficients
+   downward through noisy regressors. [`WeakData`](@ref) averages state noise over ``41``-point
+   Galerkin subdomains while
    remaining a single linear solve, and [`TrajectoryData`](@ref) with [`ImplicitMidpointStep`](@ref)
    matches strided flow-map pairs directly without computing derivatives, cutting the coefficient
    error by more than half.

@@ -192,7 +192,7 @@ function degeneracy_residuals(res, X)
 end
 
 deg_noisy = degeneracy_residuals(res_noisy, Z_train)
-deg_weak = degeneracy_residuals(res_weak, Z_wk)
+deg_weak = degeneracy_residuals(res_weak, Z_wk_obs)
 deg_fm = degeneracy_residuals(res_fm, Z_fm)
 
 # Convert noisy metriplectic result to MetriplecticODEProblem and ODEProblem
@@ -218,9 +218,9 @@ ode_mp_id = ODEProblem(res_noisy, tspan_test, dt_test, q0_test)
 
 All four [`MetriplecticSINDy`](@ref) workflows recover the exact four-term potential support
 ``(H = a_{p^2} p^2 + a_{\cos q}\cos q + a_S S,\; S_{\mathrm{ent}} = b_S S)``, with active-support
-QR–SVD degeneracy enforcement locking ``a_S = 2 a_{p^2}`` to machine precision so both
-``\|P \nabla S_{\mathrm{ent}}\|_\infty`` and ``\|G(z) \nabla H\|_\infty`` vanish at
-``\le 10^{-16}`` across every snapshot. On the identical noisy dataset, unconstrained classical
+QR–SVD degeneracy enforcement locking ``a_S = 2 a_{p^2}`` to machine precision so
+``\|P \nabla S_{\mathrm{ent}}\|_\infty = 0`` and ``\|G(z) \nabla H\|_\infty \le 2 \times 10^{-15}``
+across every training snapshot. On the identical noisy dataset, unconstrained classical
 [`SINDy`](@ref) retains ``10`` active terms (``6`` spurious terms across ``\dot{p}`` and
 ``\dot{S}``, including spurious entropy-dependent feedback ``0.083\sin(S) - 0.101\,S + 0.032\,S^2``).
 
@@ -353,15 +353,22 @@ nothing # hide
    algebraic coupling ``a_S = 2 a_{p^2}`` between the thermal and kinetic energy terms. Setting
    `enforce_degeneracy = true` in [`MetriplecticSINDy`](@ref) enforces this relation inside every
    thresholding pass across [`SINDyData`](@ref), [`WeakData`](@ref), and [`TrajectoryData`](@ref),
-   driving both degeneracy residuals to ``\le 10^{-16}`` and keeping the learned total energy
+   driving ``\|P \nabla S_{\mathrm{ent}}\|_\infty`` to zero and ``\|G(z) \nabla H\|_\infty`` to
+   ``\le 2 \times 10^{-15}`` across all training snapshots, and keeping the learned total energy
    conserved to ``\sim 10^{-8}`` under `Gauss(2)` (with true-energy oscillation bounded at
    ``\sim 1.1 \times 10^{-2}``).
-2. **Positive semidefiniteness of ``G(z)`` enforces the Second Law and entropy-shift invariance.**
+2. **Positive semidefiniteness of ``G(z)`` enforces the Second Law; the fitted linear entropy preserves coordinate monotonicity and shift invariance.**
    Because ``\dot{S}_{\mathrm{ent}} = \nabla S_{\mathrm{ent}}^\top G(z) \nabla S_{\mathrm{ent}}``
    with ``G(z) \succeq 0`` and ``P \nabla S_{\mathrm{ent}} = 0``, every identified metriplectic
-   model satisfies ``\dot{S}(t) \ge 0`` everywhere in phase space and depends only on the gradient
-   ``\nabla S = (0, 0, 1)^\top``, remaining invariant under shifts of the entropy origin
-   ``S \to S + S_0``. Unconstrained classical [`SINDy`](@ref), by contrast, fits ``\dot{S}`` with
+   model satisfies ``\dot{S}_{\mathrm{ent}}(t) \ge 0`` everywhere in phase space for its learned
+   entropy potential ``S_{\mathrm{ent}}``. In this example, sparsification selects the linear
+   potential ``S_{\mathrm{ent}}(z) = b_S S`` with ``b_S > 0`` (constant gradient
+   ``\nabla S_{\mathrm{ent}} = (0, 0, b_S)^\top``), so the coordinate entropy rate itself
+   satisfies ``\dot{S}(t) = b_S \nabla S^\top G(z) \nabla S \ge 0`` everywhere and the dynamics
+   remain invariant under shifts of the entropy origin ``S \to S + S_0`` (whereas a nonlinear
+   admissible potential such as ``S + S^2`` would still satisfy ``\dot{S}_{\mathrm{ent}} \ge 0``
+   without guaranteeing ``\dot{S} \ge 0`` or shift invariance). Unconstrained classical
+   [`SINDy`](@ref), by contrast, fits ``\dot{S}`` with
    spurious ``S``-dependent terms (``0.083\sin(S) - 0.101\,S + 0.032\,S^2``) that dip below
    ``\dot{S} = 0`` at turning points (violating the Second Law) and drive secular entropy and
    total-energy drift (reaching ``|\Delta H| \approx 0.24`` on ``S_0 = 1.0``).

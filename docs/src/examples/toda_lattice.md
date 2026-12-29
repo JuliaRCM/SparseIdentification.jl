@@ -314,6 +314,17 @@ a_true4[findfirst(isequal(exp(z_sym4[2] - z_sym4[3])), φ_h4)] = α4
 a_true4[findfirst(isequal(exp(z_sym4[3] - z_sym4[4])), φ_h4)] = α4
 a_true4[findfirst(isequal(exp(z_sym4[4] - z_sym4[1])), φ_h4)] = α4
 
+# Pre-fit expressiveness check: verify periodic vector field J∇H against analytical forces
+z_probe4 = [0.3, -0.7, 0.5, -0.2, 1.1, 0.4, -0.6, 0.8]
+out_probe4 = zeros(8)
+hfuns4.ż(out_probe4, z_probe4, a_true4)
+q_p4, p_p4 = z_probe4[1:4], z_probe4[5:8]
+e12 = exp(q_p4[1] - q_p4[2]); e23 = exp(q_p4[2] - q_p4[3])
+e34 = exp(q_p4[3] - q_p4[4]); e41 = exp(q_p4[4] - q_p4[1])
+exact_probe4 = [p_p4[1], p_p4[2], p_p4[3], p_p4[4],
+    α4 * (e41 - e12), α4 * (e12 - e23), α4 * (e23 - e34), α4 * (e34 - e41)]
+@assert maximum(abs, out_probe4 - exact_probe4) < 1e-14
+
 # Collect training snapshots from 12 trajectories of GeometricProblems.TodaLattice.hodeproblem(4, ...)
 rng4 = MersenneTwister(401)
 Z4_cols = Vector{Vector{Float64}}()

@@ -278,8 +278,9 @@ nothing # hide
 ## Discussion
 
 1. **Column normalisation handles singular inverse-power scaling.** At perihelion ``r = 0.4``, the
-   gradient of ``r^{-3}`` scales as ``r^{-4} \approx 39``, more than an order of magnitude larger
-   than the gradient of ``r^{-1}`` (``r^{-2} \approx 6.25``) or the linear momentum gradients.
+   gradient of ``r^{-3}`` has magnitude ``\|\nabla(r^{-3})\| = 3 r^{-4} \approx 117.2`` — a factor
+   of ``18.75`` larger than the gradient of ``r^{-1}`` (``\|\nabla(r^{-1})\| = r^{-2} = 6.25``) and
+   much larger than the linear momentum gradients.
    Enabling `normalize_columns = true` equalises all ``17`` columns of the Hamiltonian design
    matrix before thresholding, allowing [`HamiltonianSINDy`](@ref) to isolate the exact
    ``r^{-1}`` potential cleanly from ``r^{-2}`` and ``r^{-3}`` distractors.

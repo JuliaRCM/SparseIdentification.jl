@@ -35,8 +35,10 @@ degree-2 polynomial library per state component (``30`` candidate parameters in 
 
 For ``\mu > 0``, ``A < 0``, and ``\lambda > 0``, the origin is an unstable focus whose unstable
 manifold approaches the paraboloid ``z \approx x^2 + y^2`` in the fast-relaxation regime
-``\lambda \gg \mu``. All nontrivial orbits converge onto the planar limit cycle of radius
-``r^* = \sqrt{-\mu / A} = 1`` in the plane ``z^* = -\mu / A = 1``.
+``\lambda \gg \mu``. Every orbit with nonzero initial radial amplitude (``x_0^2 + y_0^2 > 0``)
+converges onto the planar limit cycle of radius ``r^* = \sqrt{-\mu / A} = 1`` in the plane
+``z^* = -\mu / A = 1`` (while initial states on the invariant ``z``-axis ``x = y = 0`` decay
+monotonically to the origin).
 
 ## Identification Setup
 
@@ -112,8 +114,9 @@ res_wk = identify(WeakData(ts, X_noisy), method; test_basis = tb)
 ```
 
 On clean data, [`SINDy`](@ref) recovers all ``9`` terms to ``\sim 10^{-14}``. Under
-``\eta = 0.03`` state noise, central finite differences amplify measurement noise by
-``(2\Delta t)^{-1} = 25`` and suffer errors-in-variables attenuation: `FD-SINDy` retains ``3``
+``\eta = 0.03`` state noise, central finite differences amplify the noise standard deviation by
+``(\sqrt{2}\,\Delta t)^{-1} = \sqrt{2}/(2\Delta t) \approx 35.4`` (to ``\approx 1.06``) and suffer
+errors-in-variables attenuation: `FD-SINDy` retains ``3``
 spurious quadratic terms in ``\dot{y}`` (``12`` active terms) and biases the fast relaxation rate
 ``\lambda = 1.0`` downward by roughly ``17\%``. [`WeakData`](@ref) eliminates differentiation
 entirely, recovering the exact ``9``-term support with maximum coefficient error below ``0.02``
@@ -143,15 +146,15 @@ err_wk = [max(norm(X_t_wk[:, j] - X_t_ref[:, j]), 1e-16) for j in axes(X_t_ref, 
 apply_monograph_theme!()
 fig = Figure(size = (920, 410))
 
-# Panel (a): Projection onto radial amplitude r = √(x² + y²) versus z showing the paraboloid z = r²
+# Panel (a): Projection onto radial amplitude r = √(x² + y²) versus z showing the fast nullcline z = r²
 r_grid = range(0.0, 1.25; length = 150)
 ax_m = Axis(fig[1, 1];
     xlabel = L"Radial amplitude $r = \sqrt{x^2 + y^2}$",
     ylabel = L"Mean-field mode $z$",
-    title = "(a) Attraction to slow manifold z = r²")
+    title = "(a) Attraction near fast nullcline z = r²")
 lines!(ax_m, collect(r_grid), collect(r_grid) .^ 2;
     color = (MONOGRAPH_PALETTE.grey, 0.7), linestyle = :dot, linewidth = 1.6,
-    label = L"Slow manifold $z = r^2$")
+    label = L"Fast nullcline $z = r^2$")
 lines!(ax_m, r_ref, vec(X_t_ref[3, :]);
     color = MONOGRAPH_PALETTE.black, linewidth = 2.2, label = "Reference")
 lines!(ax_m, r_wk, vec(X_t_wk[3, :]);
@@ -187,9 +190,10 @@ nothing # hide
 ## Discussion
 
 1. **Off-manifold excitation breaks slow-manifold collinearity.** Once a cylinder-wake trajectory
-   settles onto the invariant paraboloid ``z \approx x^2 + y^2`` and the limit cycle ``r^* = 1``,
-   the quadratic monomials ``x^2 + y^2`` and the linear state ``z`` become strongly correlated,
-   and the cubic saturation product ``x z`` becomes nearly collinear with ``x``. Initialising the
+   relaxes onto the slow manifold approximated by the fast ``\dot{z} = 0`` nullcline
+   ``z = x^2 + y^2`` and settles onto the limit cycle ``r^* = 1``, the quadratic monomials
+   ``x^2 + y^2`` and the linear state ``z`` become strongly correlated, and the quadratic
+   saturation product ``x z`` becomes nearly collinear with ``x``. Initialising the
    training trajectory off the paraboloid (``z_0 = 1.5 \neq x_0^2 + y_0^2``) excites the fast
    relaxation ``\dot{z} = -\lambda(z - x^2 - y^2)`` directly, making all ``9`` governing terms
    well-conditioned.
