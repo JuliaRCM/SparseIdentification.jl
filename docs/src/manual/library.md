@@ -64,7 +64,10 @@ Symbolic governing expressions are extracted from [`SINDyResult`](@ref),
 [`HamiltonianSINDyResult`](@ref). For a numeric-only [`PoissonStructure`](@ref) whose callable
 `B(z)` does not admit symbolic `Num` evaluation (or a complex-valued [`ConstantStructure`](@ref)),
 `equations(HamiltonianSINDyVectorField(result))` throws an `ArgumentError`, whereas
-`equations(result)` still returns the scalar Hamiltonian.
+`equations(result)` still returns the scalar Hamiltonian when constructed via
+[`hamiltonian_functions`](@ref). For a result backed by manually constructed
+[`HamiltonianFunctions`](@ref) whose symbolic fields are `nothing`, both `equations(result)` and
+`equations(HamiltonianSINDyVectorField(result))` throw an `ArgumentError`.
 
 ```@docs
 SINDyVectorField
