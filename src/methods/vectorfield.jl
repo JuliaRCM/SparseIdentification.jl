@@ -10,7 +10,8 @@ Subtypes are callable in-place both as `vf(dz, z)` and in the `GeometricEquation
 signature `vf(dz, t, z, params)`, so they can be passed directly to
 `GeometricEquations.ODEProblem`.
 
-Concrete subtypes are [`SINDyVectorField`](@ref) and [`HamiltonianSINDyVectorField`](@ref).
+Concrete subtypes are [`SINDyVectorField`](@ref), [`HamiltonianSINDyVectorField`](@ref),
+and [`MetriplecticSINDyVectorField`](@ref).
 """
 abstract type VectorField <: Function end
 

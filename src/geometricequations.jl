@@ -7,9 +7,10 @@
 # In:  a `GeometricSolution` becomes training data, so the loop
 #      `problem → integrate → identify → problem` closes.
 #
-# These add methods to `GeometricEquations.ODEProblem` and `HODEProblem` rather than inventing
-# new constructor names, which is what `EulerLagrange` does for the same reason: a caller who
-# knows the ecosystem already knows these names.
+# These add methods to `GeometricEquations.ODEProblem`, `HODEProblem`, `PoissonODEProblem`, and
+# `MetriplecticODEProblem` rather than inventing new constructor names, which is what
+# `EulerLagrange` does for the same reason: a caller who knows the ecosystem already knows these
+# names.
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 
 """
@@ -81,6 +82,256 @@ function GeometricEquations.ODEProblem(result::HamiltonianSINDyResult, timespan,
     else
         HamiltonianSINDyVectorField(
             coeffs, hf.ż, statedimension(result), nothing, nothing)
+    end
+    GeometricEquations.ODEProblem(
+        vf, timespan, timestep, ics...;
+        parameters = parameters, invariants = invariants, kwargs...)
+end
+
+function _canonical_symplectic_matrix(d::Int)
+    J = zeros(Int, 2 * d, 2 * d)
+    @inbounds for i in 1:d
+        J[i, d + i] = 1
+        J[d + i, i] = -1
+    end
+    return J
+end
+
+function _poisson_bracket_arg(s::CanonicalSymplectic, nd::Int)
+    return _canonical_symplectic_matrix(nd ÷ 2)
+end
+
+function _poisson_bracket_arg(s::ConstantStructure, ::Int)
+    return s.B
+end
+
+function _poisson_bracket_arg(s::PoissonStructure, nd::Int)
+    B_fn = s.B
+    return function (out, t, q, g, params)
+        Base.require_one_based_indexing(out, q, g)
+        length(q) == nd || throw(DimensionMismatch(
+            "Poisson bracket expects state length $nd, got $(length(q))"))
+        length(g) == nd || throw(DimensionMismatch(
+            "Poisson bracket expects gradient length $nd, got $(length(g))"))
+        length(out) == nd || throw(DimensionMismatch(
+            "Poisson bracket expects output length $nd, got $(length(out))"))
+        Bz = _check_poisson_matrix_shape(B_fn(q), nd)
+        if _arrays_might_alias(out, g)
+            LinearAlgebra.mul!(out, Bz, collect(g))
+        else
+            LinearAlgebra.mul!(out, Bz, g)
+        end
+        return out
+    end
+end
+
+function _metric_bracket_arg(m::ConstantMetric, ::Int)
+    return m.G
+end
+
+function _metric_bracket_arg(m::MetricStructure, nd::Int)
+    G_fn = m.G
+    return function (out, t, q, g, params)
+        Base.require_one_based_indexing(out, q, g)
+        length(q) == nd || throw(DimensionMismatch(
+            "metric bracket expects state length $nd, got $(length(q))"))
+        length(g) == nd || throw(DimensionMismatch(
+            "metric bracket expects gradient length $nd, got $(length(g))"))
+        length(out) == nd || throw(DimensionMismatch(
+            "metric bracket expects output length $nd, got $(length(out))"))
+        Gz = _check_metric_matrix_shape(G_fn(q), nd)
+        if _arrays_might_alias(out, g)
+            LinearAlgebra.mul!(out, Gz, collect(g))
+        else
+            LinearAlgebra.mul!(out, Gz, g)
+        end
+        return out
+    end
+end
+
+function _hamiltonian_gradient(funs::HamiltonianFunctions)
+    nd = statedimension(funs)
+    nparam = funs.nparam
+    if funs.structure isa CanonicalSymplectic
+        d = funs.d
+        v_fn = funs.v
+        f_fn = funs.f
+        return function (g, t, z, params)
+            Base.require_one_based_indexing(g, z)
+            length(z) == nd || throw(DimensionMismatch(
+                "canonical Hamiltonian gradient expects state length $nd, got $(length(z))"))
+            length(g) == nd || throw(DimensionMismatch(
+                "canonical Hamiltonian gradient expects output length $nd, got $(length(g))"))
+            _extract_hamiltonian_coefficients(params, nparam)
+            z_in = _arrays_might_alias(g, z) ? collect(z) : z
+            q = view(z_in, 1:d)
+            p = view(z_in, (d + 1):nd)
+            gq = view(g, 1:d)
+            gp = view(g, (d + 1):nd)
+            f_fn(gq, t, q, p, params)
+            @inbounds for i in 1:d
+                gq[i] = -gq[i]
+            end
+            v_fn(gp, t, q, p, params)
+            return g
+        end
+    end
+    (funs.H_expr === nothing || funs.a_vars === nothing) && return nothing
+    z_sym = _symbolic_state(nd)
+    Dz = Differential.(z_sym)
+    ∇H_expr = Num[expand_derivatives(dz(funs.H_expr)) for dz in Dz]
+    ∇H_raw = @RuntimeGeneratedFunction(build_function(∇H_expr, z_sym, funs.a_vars)[2])
+    return function (g, t, z, params)
+        Base.require_one_based_indexing(g, z)
+        length(z) == nd || throw(DimensionMismatch(
+            "Hamiltonian gradient expects state length $nd, got $(length(z))"))
+        length(g) == nd || throw(DimensionMismatch(
+            "Hamiltonian gradient expects output length $nd, got $(length(g))"))
+        a = _extract_hamiltonian_coefficients(params, nparam)
+        if _arrays_might_alias(g, z)
+            ∇H_raw(g, collect(z), a)
+        else
+            ∇H_raw(g, z, a)
+        end
+        return g
+    end
+end
+
+"""
+    PoissonODEProblem(result::HamiltonianSINDyResult, timespan, timestep, ics...;
+                      parameters = (a = result.coefficients,), invariants = ..., kwargs...)
+
+The identified Hamiltonian or Poisson system as a `GeometricEquations.PoissonODEProblem`.
+
+Supports [`CanonicalSymplectic`](@ref), [`ConstantStructure`](@ref), and
+[`PoissonStructure`](@ref) results. Constant brackets pass their constant matrix directly
+so `GeometricEquations.isconstantbracket(prob)` is `true`; state-dependent brackets pass a
+matrix-free action with `isconstantbracket(prob) == false`. Attaches the identified
+Hamiltonian `H`, its gradient `∇H` (when available), and the compiled
+[`HamiltonianSINDyVectorField`](@ref) as `v`.
+"""
+function GeometricEquations.PoissonODEProblem(result::HamiltonianSINDyResult, timespan,
+        timestep, ics...; parameters = (a = result.coefficients,),
+        invariants = (H = _hamiltonian_invariant(result.hamiltonian),),
+        kwargs...)
+    hf = result.hamiltonian
+    nd = statedimension(hf)
+    coeffs = _extract_hamiltonian_coefficients(parameters, hf.nparam)
+    vf = if hf.ż_expr !== nothing && hf.a_vars !== nothing
+        HamiltonianSINDyVectorField(coeffs, hf.ż, nd, hf.ż_expr, hf.a_vars)
+    else
+        HamiltonianSINDyVectorField(coeffs, hf.ż, nd, nothing, nothing)
+    end
+    poisson_arg = _poisson_bracket_arg(hf.structure, nd)
+    H_cb = _hamiltonian_invariant(hf)
+    ∇H_cb = _hamiltonian_gradient(hf)
+    GeometricEquations.PoissonODEProblem(
+        poisson_arg, H_cb, timespan, timestep, ics...;
+        ∇H = ∇H_cb, v = vf, parameters = parameters, invariants = invariants, kwargs...)
+end
+
+function _metriplectic_H_callback(mf::MetriplecticFunctions)
+    nd = statedimension(mf)
+    nparam = mf.nparam
+    H_fn = mf.H
+    return function (t, z, params)
+        Base.require_one_based_indexing(z)
+        length(z) == nd || throw(DimensionMismatch(
+            "Metriplectic Hamiltonian expects state length $nd, got $(length(z))"))
+        _extract_metriplectic_coefficients(params, nparam)
+        return H_fn(t, z, params)
+    end
+end
+
+function _metriplectic_S_callback(mf::MetriplecticFunctions)
+    nd = statedimension(mf)
+    nparam = mf.nparam
+    S_fn = mf.S
+    return function (t, z, params)
+        Base.require_one_based_indexing(z)
+        length(z) == nd || throw(DimensionMismatch(
+            "Metriplectic entropy expects state length $nd, got $(length(z))"))
+        _extract_metriplectic_coefficients(params, nparam)
+        return S_fn(t, z, params)
+    end
+end
+
+function _metriplectic_grad_callback(grad_fn::GF, nd::Int, nparam::Int,
+        label::AbstractString) where {GF}
+    return function (g, t, z, params)
+        Base.require_one_based_indexing(g, z)
+        length(z) == nd || throw(DimensionMismatch(
+            "$label expects state length $nd, got $(length(z))"))
+        length(g) == nd || throw(DimensionMismatch(
+            "$label expects output length $nd, got $(length(g))"))
+        _extract_metriplectic_coefficients(params, nparam)
+        grad_fn(g, t, z, params)
+        return g
+    end
+end
+
+"""
+    MetriplecticODEProblem(result::MetriplecticSINDyResult, timespan, timestep, ics...;
+                           parameters = (a = result.coefficients,),
+                           invariants = GeometricEquations.NullInvariants(), kwargs...)
+
+The identified metriplectic or purely dissipative gradient-flow system as a
+`GeometricEquations.MetriplecticODEProblem`.
+
+Passes constant `P` / `G` matrices directly so `GeometricEquations.isconstantbracket` and
+`GeometricEquations.isconstantmetric` report `true`, and passes matrix-free actions for
+state-dependent structures. Attaches `H` and `∇H` (or `nothing` in purely dissipative mode),
+`S`, `∇S`, and the compiled [`MetriplecticSINDyVectorField`](@ref) as `v`. Defaults
+`invariants` to `GeometricEquations.NullInvariants()` because global energy conservation is
+not guaranteed by construction; callers may supply `invariants` explicitly.
+"""
+function GeometricEquations.MetriplecticODEProblem(result::MetriplecticSINDyResult,
+        timespan, timestep, ics...;
+        parameters = (a = result.coefficients,),
+        invariants = GeometricEquations.NullInvariants(),
+        kwargs...)
+    mf = result.metriplectic
+    nd = statedimension(mf)
+    coeffs = _extract_metriplectic_coefficients(parameters, mf.nparam)
+    vf = if mf.ż_expr !== nothing && mf.a_vars !== nothing
+        MetriplecticSINDyVectorField(coeffs, mf.ż, nd, mf.ż_expr, mf.a_vars)
+    else
+        MetriplecticSINDyVectorField(coeffs, mf.ż, nd, nothing, nothing)
+    end
+    poisson_arg = mf.poisson === nothing ? nothing : _poisson_bracket_arg(mf.poisson, nd)
+    metric_arg = _metric_bracket_arg(mf.metric, nd)
+    H_cb = mf.H === nothing ? nothing : _metriplectic_H_callback(mf)
+    S_cb = _metriplectic_S_callback(mf)
+    ∇H_cb = mf.∇H === nothing ? nothing :
+            _metriplectic_grad_callback(mf.∇H, nd, mf.nparam, "Metriplectic ∇H")
+    ∇S_cb = _metriplectic_grad_callback(mf.∇S, nd, mf.nparam, "Metriplectic ∇S")
+    GeometricEquations.MetriplecticODEProblem(
+        poisson_arg, metric_arg, H_cb, S_cb, timespan, timestep, ics...;
+        ∇H = ∇H_cb, ∇S = ∇S_cb, v = vf,
+        parameters = parameters, invariants = invariants, kwargs...)
+end
+
+"""
+    ODEProblem(result::MetriplecticSINDyResult, timespan, timestep, ics...;
+               parameters = (a = result.coefficients,),
+               invariants = GeometricEquations.NullInvariants(), kwargs...)
+
+The identified metriplectic or purely dissipative gradient-flow system as a
+`GeometricEquations.ODEProblem`, using [`MetriplecticSINDyVectorField`](@ref). Defaults
+`invariants` to `GeometricEquations.NullInvariants()` because global energy conservation is
+not guaranteed by construction; callers may supply `invariants` explicitly.
+"""
+function GeometricEquations.ODEProblem(result::MetriplecticSINDyResult, timespan, timestep,
+        ics...; parameters = (a = result.coefficients,),
+        invariants = GeometricEquations.NullInvariants(),
+        kwargs...)
+    mf = result.metriplectic
+    nd = statedimension(mf)
+    coeffs = _extract_metriplectic_coefficients(parameters, mf.nparam)
+    vf = if mf.ż_expr !== nothing && mf.a_vars !== nothing
+        MetriplecticSINDyVectorField(coeffs, mf.ż, nd, mf.ż_expr, mf.a_vars)
+    else
+        MetriplecticSINDyVectorField(coeffs, mf.ż, nd, nothing, nothing)
     end
     GeometricEquations.ODEProblem(
         vf, timespan, timestep, ics...;

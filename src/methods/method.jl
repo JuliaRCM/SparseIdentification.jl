@@ -85,6 +85,9 @@ different data:
 | [`TrajectoryData`](@ref) | [`HamiltonianSINDy`](@ref) | a Hamiltonian, against the flow map |
 | [`WeakData`](@ref) | [`SINDy`](@ref) | a vector field, via Galerkin weak integration |
 | [`WeakData`](@ref) | [`HamiltonianSINDy`](@ref) | a Hamiltonian, via Galerkin weak integration |
+| [`SINDyData`](@ref) | [`MetriplecticSINDy`](@ref) | Hamiltonian and entropy potentials, linearly against measured derivatives |
+| [`WeakData`](@ref) | [`MetriplecticSINDy`](@ref) | Hamiltonian and entropy potentials, via Galerkin weak integration |
+| [`TrajectoryData`](@ref) | [`MetriplecticSINDy`](@ref) | Hamiltonian and entropy potentials, against the flow map |
 | `ReducedComplexityModeling.TrainingData` | [`HamiltonianSINDy`](@ref) | a Hamiltonian against the flow map, on `(q, p)` states tagged `IntrinsicSpace` |
 
 Applying a method to a problem it does not accept raises an `ArgumentError` naming both, rather

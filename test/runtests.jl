@@ -16,6 +16,7 @@ if "core" in GROUPS
     @safetestset "Hamiltonian SINDy (Noncanonical Charged Particle)" include("methods/hamiltonian_noncanonical.jl")
     @safetestset "Hamiltonian SINDy (Poisson and Equations)" include("methods/hamiltonian_poisson.jl")
     @safetestset "Hamiltonian SINDy (Flow-Map Steppers)" include("methods/hamiltonian_flowmap.jl")
+    @safetestset "Metriplectic SINDy" include("methods/metriplectic.jl")
     @safetestset "Weak SINDy" include("methods/weak.jl")
     @safetestset "Ensemble and Pareto Selection" include("methods/ensemble.jl")
     @safetestset "Reduced Complexity Modeling" include("reducedcomplexitymodeling.jl")

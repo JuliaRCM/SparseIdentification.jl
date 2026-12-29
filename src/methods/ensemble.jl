@@ -222,6 +222,9 @@ _consensus_result(res::SINDyResult, coeffs) = SINDyResult(res.method, coeffs)
 function _consensus_result(res::HamiltonianSINDyResult, coeffs)
     return HamiltonianSINDyResult(res.method, coeffs, res.hamiltonian)
 end
+function _consensus_result(res::MetriplecticSINDyResult, coeffs)
+    return MetriplecticSINDyResult(res.method, coeffs, res.metriplectic)
+end
 
 # ── EnsembleResult and ensemble_identify ─────────────────────────────────────────────────────
 
@@ -233,9 +236,9 @@ The aggregated outcome of [`ensemble_identify`](@ref).
 Holds the consensus `coefficients` (entries of `median_coefficients` whose
 `inclusion_probabilities` meet or exceed `inclusion_threshold`, zero elsewhere), the element-wise
 `median_coefficients`, `mean_coefficients`, `std_coefficients`, and `inclusion_probabilities`,
-the individual ensemble fits in `samples`, and the consensus `result` (`SINDyResult` or
-`HamiltonianSINDyResult`). Reach the consensus coefficients with `parameters`, the element type
-with `datatype`, and the active term count with `nterms`.
+the individual ensemble fits in `samples`, and the consensus `result` (`SINDyResult`,
+`HamiltonianSINDyResult`, or `MetriplecticSINDyResult`). Reach the consensus coefficients with
+`parameters`, the element type with `datatype`, and the active term count with `nterms`.
 """
 struct EnsembleResult{
     DT,
@@ -288,10 +291,12 @@ samples without replacement in sorted timestamp order (requiring `k ≥ 4`).
 
 The consensus `coefficients` equal `median_coefficients` where
 `inclusion_probabilities ≥ inclusion_threshold` and `zero(T)` elsewhere, preserving the working
-precision `T` of the fitted parameters. Any `constraints` passed via `kwargs` are enforced on each
-individual draw; component-wise median aggregation and inclusion thresholding preserve
-zero-exclusion constraints but need not preserve general coupled affine constraints `C * a = d` on
-the consensus `coefficients`.
+precision `T` of the fitted parameters. Any `constraints` passed via `kwargs` and
+`MetriplecticSINDy(; enforce_degeneracy = true)` are enforced on each individual draw;
+component-wise median aggregation and inclusion thresholding preserve zero-exclusion constraints
+but need not preserve coupled linear or affine constraints (`C * a = d` or sampled degeneracy
+relations) on the consensus `coefficients`. Refit on the consensus support when coupled
+constraints must hold on the final consensus model.
 
 # Examples
 

@@ -8,10 +8,15 @@ using Test
 const METHODS = [
     SINDy(CompoundBasis(polyorder = 2); λ = 0.05),
     HamiltonianSINDy(λ = 0.05, polyorder = 2),
-    HamiltonianSINDy(CompoundBasis(polyorder = 2); λ = 0.05, integrator_timestep = 0.01)
+    HamiltonianSINDy(CompoundBasis(polyorder = 2); λ = 0.05, integrator_timestep = 0.01),
+    MetriplecticSINDy(hamiltonian_basis(polyorder = 2), hamiltonian_basis(polyorder = 2);
+        poisson = CanonicalSymplectic(), metric = ConstantMetric([1.0 0.0; 0.0 1.0]),
+        λ = 0.05),
+    MetriplecticSINDy(hamiltonian_basis(polyorder = 2);
+        metric = ConstantMetric([1.0 0.0; 0.0 1.0]), λ = 0.05)
 ]
 
-for T in (SINDy, HamiltonianSINDy)
+for T in (SINDy, HamiltonianSINDy, MetriplecticSINDy)
     hasmethod(T, Tuple{}) && push!(METHODS, T())
 end
 
