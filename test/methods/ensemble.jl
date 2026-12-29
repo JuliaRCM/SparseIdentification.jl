@@ -1672,7 +1672,7 @@ end
     # 1) SINDyData held-out validation (linear basis and parametric Chain).
     val_sindy_bad = SINDyData([6.0 0.0; 0.0 1.0], [0.0 1.0; -6.0 0.0])
     m_lin = HamiltonianSINDy(polyorder = 2, structure = ps_cond, λ = 0.0)
-    @test_throws r"must be skew-symmetric" pareto_sweep(
+    @test_throws r"^ArgumentError: PoissonStructure B\(z\) at snapshot 1 must be skew-symmetric" pareto_sweep(
         SINDyData(Z_tr, dZ_tr), m_lin, [0.0];
         criterion = :bic, validation = val_sindy_bad)
 
@@ -1682,7 +1682,7 @@ end
             NestedSymbolicChain(FixedLinear([1 0]), Linear(1, 1), DictionaryLayer(1, (cos,)))),
         Linear(2, 1))
     m_ch = HamiltonianSINDy(ch_val; structure = ps_cond, λ = 0.0, nloops = 2)
-    @test_throws r"must be skew-symmetric" pareto_sweep(
+    @test_throws r"^ArgumentError: PoissonStructure B\(z\) at snapshot 1 must be skew-symmetric" pareto_sweep(
         SINDyData(Z_tr, dZ_tr), m_ch, [0.0];
         criterion = :bic, validation = val_sindy_bad, initial_params = [1.0, 0.5, 0.0])
 
@@ -1691,10 +1691,10 @@ end
     Z_w_bad = copy(Z_tr)
     Z_w_bad[1, 3] = 6.0
     val_weak_bad = WeakData(t_tr, Z_w_bad)
-    @test_throws r"must be skew-symmetric" pareto_sweep(
+    @test_throws r"^ArgumentError: PoissonStructure B\(z\) at snapshot 3 must be skew-symmetric" pareto_sweep(
         WeakData(t_tr, Z_tr), m_lin, [0.0];
         criterion = :bic, test_basis = tb_val, validation = val_weak_bad)
-    @test_throws r"must be skew-symmetric" pareto_sweep(
+    @test_throws r"^ArgumentError: PoissonStructure B\(z\) at snapshot 3 must be skew-symmetric" pareto_sweep(
         WeakData(t_tr, Z_tr), m_ch, [0.0];
         criterion = :bic, test_basis = tb_val, validation = val_weak_bad,
         initial_params = [1.0, 0.5, 0.0])
@@ -1705,8 +1705,8 @@ end
         integrator_timestep = dt_tr, λ = 0.0, nloops = 2)
     val_tr_bad_x = TrajectoryData([6.0 0.5; 0.0 0.5], [0.5 0.5; 0.0 0.5], dt_tr)
     val_tr_bad_y = TrajectoryData([0.5 0.5; 0.0 0.5], [0.5 6.0; 0.0 0.5], dt_tr)
-    @test_throws r"must be skew-symmetric" pareto_sweep(tr_ok, m_tr, [0.0];
-        criterion = :bic, validation = val_tr_bad_x)
-    @test_throws r"must be skew-symmetric" pareto_sweep(tr_ok, m_tr, [0.0];
-        criterion = :bic, validation = val_tr_bad_y)
+    @test_throws r"^ArgumentError: PoissonStructure B\(z\) at snapshot 1 must be skew-symmetric" pareto_sweep(
+        tr_ok, m_tr, [0.0]; criterion = :bic, validation = val_tr_bad_x)
+    @test_throws r"^ArgumentError: PoissonStructure B\(z\) at snapshot 2 must be skew-symmetric" pareto_sweep(
+        tr_ok, m_tr, [0.0]; criterion = :bic, validation = val_tr_bad_y)
 end
