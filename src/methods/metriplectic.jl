@@ -123,9 +123,9 @@ Constant symmetric positive semidefinite metric matrix `G` (`Gᵀ = G`, `G ≽ 0
 `n × n` with `n ≥ 1`.
 
 Validates 1-based indexing, square shape, dimension `n ≥ 1`, finite real numeric entries,
-symmetry `‖G - Gᵀ‖ ≤ 64 eps(R) max(1, ‖G‖)`, and positive semidefiniteness
-`λ_min(G) ≥ -64 eps(R) max(1, ‖G‖₂)` with `R = float(eltype(G))`, and stores a defensive
-copy of `G`.
+symmetry `‖G - Gᵀ‖ ≤ 64 eps(R) max(1, ‖G‖)`, and scale-invariant positive semidefiniteness
+`λ_min(G / s) ≥ -64 eps(R) max(1, ‖G / s‖₂)` (where `s = 2^e` scales `max |G_ij|` to
+`[1, 2)`) with `R = float(eltype(G))`, and stores a defensive copy of `G`.
 """
 struct ConstantMetric{T <: Real} <: AbstractMetricStructure
     G::Matrix{T}
@@ -280,7 +280,7 @@ function (f::_NumericMetriplecticField{Nothing})(out, z, a)
     return out
 end
 
-function (f::_NumericMetriplecticField)(out, z, a)
+function (f::_NumericMetriplecticField{<:AbstractSymplecticStructure})(out, z, a)
     g = similar(out)
     tmp = similar(out)
     f.∇H(g, z, a)

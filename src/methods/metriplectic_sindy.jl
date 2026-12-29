@@ -161,7 +161,7 @@ isimplicit(::MetriplecticSINDy) = true
 The outcome of [`identify`](@ref) with [`MetriplecticSINDy`](@ref).
 
 Stores the flat coefficient vector `coefficients = vcat(H_coefficients, S_coefficients)`,
-separate `H_coefficients` and `S_coefficients` views/vectors, the compiled
+separate `H_coefficients` and `S_coefficients` vectors, the compiled
 [`MetriplecticFunctions`](@ref) in `metriplectic`, and the substituted symbolic potentials
 `H_expr` and `S_expr`.
 
@@ -469,6 +469,10 @@ end
 # `G(z_j) ∇H(z_j; a_H) = 0` and `P(z_j) ∇S(z_j; a_S) = 0` over snapshots `xs`.
 function _build_degeneracy_factors(
         mfuns::MetriplecticFunctions, xs, ::Type{T}) where {T}
+    poisson = mfuns.poisson
+    ∇H = mfuns.∇H
+    (poisson === nothing || ∇H === nothing) && throw(ArgumentError(
+        "degeneracy constraints require a coupled metriplectic system with a Poisson structure"))
     nd = statedimension(mfuns)
     N = length(xs)
     nH = mfuns.nparam_H
@@ -487,7 +491,7 @@ function _build_degeneracy_factors(
         e_vec[k] = one(T)
         offset = 0
         for x in xs
-            mfuns.∇H(g_buf, t0, x, params)
+            ∇H(g_buf, t0, x, params)
             _mul_metric!(v_buf, mfuns.metric, g_buf, x, nd)
             @inbounds for i in 1:nd
                 M_H[offset + i, k] = v_buf[i]
@@ -504,7 +508,7 @@ function _build_degeneracy_factors(
         offset = 0
         for x in xs
             mfuns.∇S(g_buf, t0, x, params)
-            _mul_poisson!(v_buf, mfuns.poisson, g_buf, x, nd)
+            _mul_poisson!(v_buf, poisson, g_buf, x, nd)
             @inbounds for i in 1:nd
                 M_S[offset + i, l] = v_buf[i]
             end
@@ -636,6 +640,31 @@ function _prune_degeneracy_support(
     return (new_active, true)
 end
 
+function _solve_linear_degeneracy_pass(
+        act::BitVector, Θ_work::Matrix{T_eff}, b_work::Vector{T_eff},
+        deg_eff::_DegeneracyFactors{T_eff, R},
+        user_C::Union{Nothing, Matrix{T_eff}}, user_d::Union{Nothing, Vector{T_eff}},
+        s_eff::Union{Nothing, Vector{R}}, γ::Real, solver,
+        ::Type{T_eff}) where {T_eff, R}
+    n_cols = size(Θ_work, 2)
+    n_act = count(act)
+    n_act == 0 && return zeros(T_eff, n_cols)
+    C_sub, d_sub = _active_constraints_pair(deg_eff, user_C, user_d, act)
+    s_sub = s_eff === nothing ? nothing : view(s_eff, act)
+    cp = _constrained_parametrization(C_sub, d_sub, s_sub)
+    a_sol = zeros(T_eff, n_cols)
+    if size(cp.Z_rot, 2) == 0
+        a_sol[act] .= cp.a_p
+    else
+        Θ_sub = Θ_work[:, act]
+        A_red = Θ_sub * cp.Q_B
+        b_red = b_work .- Θ_sub * cp.ã_p_perp
+        y_sol = _ridge_solve(A_red, b_red, γ, solver)
+        a_sol[act] .= _map_constrained_to_phys(y_sol, cp, R)
+    end
+    return a_sol
+end
+
 function _linear_metriplectic_sparsify_degeneracy(
         Θ::Matrix{T}, b::Vector{T}, method::MetriplecticSINDy,
         deg::_DegeneracyFactors{T}, user_constraints, γ::Real, solver) where {T}
@@ -676,33 +705,16 @@ function _linear_metriplectic_sparsify_degeneracy(
 
     active = _initial_degeneracy_active(col_norms, deg_eff, user_C, n_cols)
 
-    function solve_pass(act::BitVector)
-        n_act = count(act)
-        n_act == 0 && return zeros(T_eff, n_cols)
-        C_sub, d_sub = _active_constraints_pair(deg_eff, user_C, user_d, act)
-        s_sub = s_eff === nothing ? nothing : view(s_eff, act)
-        cp = _constrained_parametrization(C_sub, d_sub, s_sub)
-        a = zeros(T_eff, n_cols)
-        if size(cp.Z_rot, 2) == 0
-            a[act] .= cp.a_p
-        else
-            Θ_sub = Θ_work[:, act]
-            A_red = Θ_sub * cp.Q_B
-            b_red = b_work .- Θ_sub * cp.ã_p_perp
-            y_sol = _ridge_solve(A_red, b_red, γ, solver)
-            a[act] .= _map_constrained_to_phys(y_sol, cp, R)
-        end
-        return a
-    end
-
-    a = solve_pass(active)
+    a = _solve_linear_degeneracy_pass(
+        active, Θ_work, b_work, deg_eff, user_C, user_d, s_eff, γ, solver, T_eff)
     λ = sparsity_threshold(method)
     for _ in 1:nloops(method)
         ã = s_eff !== nothing ? (s_eff .* a) : a
         active, needs_refit = _prune_degeneracy_support(
             active, ã, deg_eff, user_C, user_d, λ)
         needs_refit || break
-        a = solve_pass(active)
+        a = _solve_linear_degeneracy_pass(
+            active, Θ_work, b_work, deg_eff, user_C, user_d, s_eff, γ, solver, T_eff)
     end
     return a
 end
