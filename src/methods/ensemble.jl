@@ -444,39 +444,6 @@ function _rms_norm(arr::AbstractArray, ::Type{R}) where {R <: AbstractFloat}
     return max_a * sqrt(acc / R(n))
 end
 
-function _eval_weak_hamiltonian_system(
-        problem::WeakData, hfuns::HamiltonianFunctions, test_basis::WeakTestBasis,
-        ::Type{T}) where {T}
-    R = real(T)
-    X_mat = _as_typed_matrix(problem.x, T)
-    all(isfinite, X_mat) ||
-        throw(ArgumentError("WeakData state data x contains non-finite values"))
-    starts, K, w_ψ, w_dψ = _weak_quadrature(test_basis, problem.t, R)
-    Θ_H = _hamiltonian_design_matrix(hfuns, eachcol(X_mat), T)
-    all(isfinite, Θ_H) || throw(ArgumentError(
-        "symplectic-gradient design matrix Θ_H contains non-finite values"))
-
-    nd = statedimension(hfuns)
-    M = length(starts)
-    nparam = hfuns.nparam
-    G_H = Matrix{T}(undef, M * nd, nparam)
-    @inbounds for k in 1:nparam
-        for m in 1:M
-            i1 = starts[m]
-            row_offset = (m - 1) * nd
-            for i in 1:nd
-                acc = zero(T)
-                for l in 1:K
-                    acc += w_ψ[l, m] * Θ_H[(i1 + l - 2) * nd + i, k]
-                end
-                G_H[row_offset + i, k] = acc
-            end
-        end
-    end
-    b_H = vec(_weak_integrate_rhs(X_mat, starts, K, w_dψ))
-    return (G_H, b_H)
-end
-
 # Precompute evaluation design matrix / target once per sweep for :aicc / :bic.
 function _prepare_residual_eval(
         eval_problem::SINDyData, first_res::SINDyResult, ::Type{T}, kwargs) where {T}
@@ -524,6 +491,8 @@ function _prepare_residual_eval(
     dX_mat = _as_typed_matrix(eval_problem.ẋ, T)
     (all(isfinite, X_mat) && all(isfinite, dX_mat)) ||
         throw(ArgumentError("evaluation SINDyData contains non-finite values"))
+    _validate_structure_on_states(
+        first_res.hamiltonian.structure, eachcol(X_mat), size(X_mat, 1))
     if _is_parametric_chain(first_res.method.basis)
         fθ = first_res.hamiltonian.ż
         nd, N = size(X_mat)
@@ -618,9 +587,10 @@ function _prepare_residual_eval(
         X_mat = _as_typed_matrix(eval_problem.x, T)
         all(isfinite, X_mat) ||
             throw(ArgumentError("WeakData state data x contains non-finite values"))
+        nd, N = size(X_mat)
+        _validate_structure_on_states(first_res.hamiltonian.structure, eachcol(X_mat), nd)
         starts, K, w_ψ, w_dψ = _weak_quadrature(test_basis, eval_problem.t, R)
         B_rhs = _weak_integrate_rhs(X_mat, starts, K, w_dψ)
-        nd, N = size(X_mat)
         M = length(starts)
         n_obs = length(B_rhs)
         target_rms = _rms_norm(B_rhs, R)
@@ -649,7 +619,7 @@ function _prepare_residual_eval(
             return (_rms_norm(r, R), n_obs, target_rms)
         end
     end
-    G_H, b_H = _eval_weak_hamiltonian_system(
+    G_H, b_H = _weak_hamiltonian_system(
         eval_problem, first_res.hamiltonian, test_basis, T)
     n_obs = length(b_H)
     target_rms = _rms_norm(b_H, R)
@@ -670,6 +640,8 @@ function _prepare_residual_eval(
     nd, N = size(X_mat)
     xs_T = [Vector{T}(view(X_mat, :, j)) for j in 1:N]
     ys_T = [Vector{T}(view(Y_mat, :, j)) for j in 1:N]
+    _validate_structure_on_states(first_res.hamiltonian.structure, xs_T, nd)
+    _validate_structure_on_states(first_res.hamiltonian.structure, ys_T, nd)
     Δt = T(timestep(eval_problem))
     n_obs = nd * N
     diffs = Y_mat .- X_mat

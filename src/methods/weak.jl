@@ -239,6 +239,53 @@ function _weak_integrate_basis(Θ::AbstractMatrix, starts::Vector{Int}, K::Int,
     return G
 end
 
+# Integrate `∫ ψ_m(t) Θ(z(t)) dt / L_m` for a stacked vector-valued design matrix
+# `Θ ∈ T^{(N * nd) × n_cols}` into `G ∈ T^{(M * nd) × n_cols}`.
+function _weak_integrate_vector_design(
+        Θ::Matrix{T}, starts::Vector{Int}, K::Int, w_ψ::Matrix{R}, nd::Int) where {
+        T, R <: AbstractFloat}
+    M = length(starts)
+    n_cols = size(Θ, 2)
+    G = Matrix{T}(undef, M * nd, n_cols)
+    @inbounds for k in 1:n_cols
+        for m in 1:M
+            i1 = starts[m]
+            row_offset = (m - 1) * nd
+            for i in 1:nd
+                acc = zero(T)
+                for l in 1:K
+                    acc += w_ψ[l, m] * Θ[(i1 + l - 2) * nd + i, k]
+                end
+                G[row_offset + i, k] = acc
+            end
+        end
+    end
+    return G
+end
+
+# Assemble the weak-form linear Hamiltonian system `(G_H, b_H)` for `problem` and `hfuns`.
+function _weak_hamiltonian_system(
+        problem::WeakData, hfuns::HamiltonianFunctions, test_basis::WeakTestBasis,
+        ::Type{T}) where {T}
+    R = real(T)
+    nd = statedimension(hfuns)
+    X_mat = _as_typed_matrix(problem.x, T)
+    all(isfinite, X_mat) ||
+        throw(ArgumentError("WeakData state data x contains non-finite values"))
+    _validate_structure_on_states(hfuns.structure, eachcol(X_mat), nd)
+
+    starts, K, w_ψ, w_dψ = _weak_quadrature(test_basis, problem.t, R)
+    Θ_H = _hamiltonian_design_matrix(hfuns, eachcol(X_mat), T)
+    all(isfinite, Θ_H) || throw(ArgumentError(
+        "symplectic-gradient design matrix Θ_H contains non-finite values"))
+
+    G_H = _weak_integrate_vector_design(Θ_H, starts, K, w_ψ, nd)
+    b_H = vec(_weak_integrate_rhs(X_mat, starts, K, w_dψ))
+    (all(isfinite, G_H) && all(isfinite, b_H)) ||
+        throw(ArgumentError("weak Hamiltonian quadrature produced non-finite values"))
+    return (G_H, b_H)
+end
+
 # Function barrier so weak quadrature and sparse regression run with concrete `Θ` and `T_eff`.
 function _weak_sindy_solve(
         Θ::AbstractMatrix, X_mat::Matrix{T}, starts::Vector{Int}, K::Int,
@@ -306,20 +353,7 @@ function _identify_parametric_weak_sindy(
         Θ_snap = _sindy_parametric_design_matrix(chain, layout, X_mat, n_p)
         all(isfinite, Θ_snap) || throw(ArgumentError(
             "parametric Chain design matrix contains non-finite values"))
-        G_lin = Matrix{T}(undef, M * d, n_p)
-        @inbounds for k in 1:n_p
-            for m_idx in 1:M
-                i1 = starts[m_idx]
-                row_offset = (m_idx - 1) * d
-                for i in 1:d
-                    acc = zero(T)
-                    for l in 1:K
-                        acc += w_ψ[l, m_idx] * Θ_snap[(i1 + l - 2) * d + i, k]
-                    end
-                    G_lin[row_offset + i, k] = acc
-                end
-            end
-        end
+        G_lin = _weak_integrate_vector_design(Θ_snap, starts, K, w_ψ, d)
         all(isfinite, G_lin) ||
             throw(ArgumentError("weak quadrature produced non-finite values"))
         b_lin = vec(B_rhs)
@@ -423,21 +457,7 @@ function _identify_parametric_weak_hamiltonian(
         Θ_H = _hamiltonian_design_matrix(hfuns, eachcol(X_mat), T)
         all(isfinite, Θ_H) || throw(ArgumentError(
             "symplectic-gradient design matrix Θ_H contains non-finite values"))
-        nparam = hfuns.nparam
-        G_H = Matrix{T}(undef, M * nd, nparam)
-        @inbounds for k in 1:nparam
-            for m_idx in 1:M
-                i1 = starts[m_idx]
-                row_offset = (m_idx - 1) * nd
-                for i in 1:nd
-                    acc = zero(T)
-                    for l in 1:K
-                        acc += w_ψ[l, m_idx] * Θ_H[(i1 + l - 2) * nd + i, k]
-                    end
-                    G_H[row_offset + i, k] = acc
-                end
-            end
-        end
+        G_H = _weak_integrate_vector_design(Θ_H, starts, K, w_ψ, nd)
         all(isfinite, G_H) || throw(ArgumentError(
             "weak Hamiltonian quadrature produced non-finite values"))
         b_H = vec(B_rhs)
@@ -504,37 +524,7 @@ function identify(problem::WeakData, method::HamiltonianSINDy;
     _validate_hamiltonian_constraints(constraints, hfuns.nparam)
 
     T = _structure_work_type(_weak_work_type(problem), hfuns.structure)
-    R = real(T)
-    X_mat = _as_typed_matrix(problem.x, T)
-    all(isfinite, X_mat) ||
-        throw(ArgumentError("WeakData state data x contains non-finite values"))
-    _validate_structure_on_states(hfuns.structure, eachcol(X_mat), nd)
-
-    starts, K, w_ψ, w_dψ = _weak_quadrature(test_basis, problem.t, R)
-    Θ_H = _hamiltonian_design_matrix(hfuns, eachcol(X_mat), T)
-    all(isfinite, Θ_H) || throw(ArgumentError(
-        "symplectic-gradient design matrix Θ_H contains non-finite values"))
-
-    M = length(starts)
-    nparam = hfuns.nparam
-    G_H = Matrix{T}(undef, M * nd, nparam)
-    @inbounds for k in 1:nparam
-        for m in 1:M
-            i1 = starts[m]
-            row_offset = (m - 1) * nd
-            for i in 1:nd
-                acc = zero(T)
-                for l in 1:K
-                    acc += w_ψ[l, m] * Θ_H[(i1 + l - 2) * nd + i, k]
-                end
-                G_H[row_offset + i, k] = acc
-            end
-        end
-    end
-
-    b_H = vec(_weak_integrate_rhs(X_mat, starts, K, w_dψ))
-    (all(isfinite, G_H) && all(isfinite, b_H)) ||
-        throw(ArgumentError("weak Hamiltonian quadrature produced non-finite values"))
+    G_H, b_H = _weak_hamiltonian_system(problem, hfuns, test_basis, T)
 
     γ_eff = _linear_hamiltonian_ridge(method, T, constraints)
     coeffs = vec(_linear_sparsify(
