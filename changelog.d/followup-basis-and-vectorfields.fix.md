@@ -1,0 +1,3 @@
+- **Alias detection in `SINDyVectorField` now delegates to `Base.mightalias` after unwrapping `GeometricBase.StateVariable`.** Disjoint `SubArray` views of arrays and `StateVariable`s (including nested and mixed `StateVariable`/backing-array views) evaluate with `0 B` allocation, while overlapping reshaped or wrapped views (including `PermutedDimsArray` and `Diagonal`) are detected conservatively to avoid in-place corruption.
+
+- **`equations(::SINDyResult)` handles complex values in abstract-eltype containers cleanly.** Empty abstract `Complex` containers and heterogeneous abstract-eltype arrays holding complex entries select `Complex{Num}` consistently without throwing `InexactError`.

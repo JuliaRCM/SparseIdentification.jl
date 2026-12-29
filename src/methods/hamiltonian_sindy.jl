@@ -335,6 +335,15 @@ function _linear_hamiltonian_ridge(
     return γ_raw
 end
 
+function _promote_trajectory_timestep_type(::Type{T}, dt) where {T}
+    R = real(T)
+    dt_R = R(dt)
+    if isfinite(dt_R) && dt_R >= floatmin(R)
+        return T
+    end
+    return float(promote_type(T, typeof(dt)))
+end
+
 function _validate_hamiltonian_constraints(constraints, nparam::Int)
     constraints === nothing && return nothing
     constraints isa LinearConstraints || throw(ArgumentError(
@@ -342,15 +351,6 @@ function _validate_hamiltonian_constraints(constraints, nparam::Int)
     size(constraints.C, 2) == nparam || throw(DimensionMismatch(
         "LinearConstraints has $(size(constraints.C, 2)) columns, expected $nparam"))
     return constraints
-end
-
-function _concrete_numeric_float_type(T_raw)
-    T_raw === Union{} && return Float64
-    if isconcretetype(T_raw) && T_raw <: Number
-        return float(T_raw)
-    end
-    throw(ArgumentError(
-        "cannot determine a concrete numeric element type from $T_raw"))
 end
 
 function _hamiltonian_functions_for_dim(method::HamiltonianSINDy, nd::Int)
@@ -454,15 +454,55 @@ end
     return r
 end
 
-function _stepper_options(stepper::AbstractFlowMapStepper, ::Type{R}) where {R}
+@inline function _scalar_primal_abs(x::Real, ::Type{R}) where {R <: AbstractFloat}
+    isfinite(x) || return R(Inf)
+    ax = abs(x)
+    ax > floatmin(R) || return zero(R)
+    e = min(exponent(ax), exponent(floatmax(R)) - 1)
+    return ldexp(R(2), e)
+end
+
+@inline function _scalar_primal_abs(x::Complex, ::Type{R}) where {R <: AbstractFloat}
+    return max(_scalar_primal_abs(real(x), R), _scalar_primal_abs(imag(x), R))
+end
+
+@inline function _stage_scale(k::AbstractVector{T}, ::Type{R}) where {T, R <: AbstractFloat}
+    s = zero(R)
+    if T === R
+        @inbounds for x in k
+            ax = abs(x)
+            isfinite(ax) || return R(Inf)
+            ax > s && (s = ax)
+        end
+    elseif T === Complex{R}
+        @inbounds for x in k
+            ax = max(abs(real(x)), abs(imag(x)))
+            isfinite(ax) || return R(Inf)
+            ax > s && (s = ax)
+        end
+    else
+        @inbounds for x in k
+            ax = _scalar_primal_abs(x, R)
+            isfinite(ax) || return R(Inf)
+            ax > s && (s = ax)
+        end
+    end
+    scaled = s * sqrt(R(length(k)))
+    return isfinite(scaled) ? scaled : floatmax(R)
+end
+
+function _stepper_options(
+        stepper::AbstractFlowMapStepper, ::Type{R}, k_scale::R = one(R)) where {R}
     abstol_R = R(stepper.abstol)
     isfinite(abstol_R) || throw(ArgumentError(
         "stepper abstol $(_stepper_abstol_summary(stepper.abstol)) overflows working precision $R"))
     tol_eff = max(abstol_R, R(16) * eps(R))
+    f_abs = isfinite(k_scale) ? max(abstol_R, (R(16) * eps(R)) * k_scale) : tol_eff
     return Options(R;
-        f_abstol = tol_eff,
+        f_abstol = f_abs,
         f_reltol = tol_eff,
-        x_abstol = tol_eff,
+        x_abstol = zero(R),
+        x_reltol = zero(R),
         max_iterations = stepper.maxiter)
 end
 
@@ -539,9 +579,10 @@ function _build_flow_map_residual(stepper::S, stage_residual!::SR, fθ::FT,
                     for step in 1:nsub
                         _init_stage_guess!(
                             stepper, k_primal, f_tmp_primal, fθ, x_cur_primal, a_primal, nd)
+                        step_opts = _stepper_options(stepper, R, _stage_scale(k_primal, R))
                         k_sol, status = solve!(
                             nl_solver, k_primal, (a_primal, x_cur_primal);
-                            refactorize = true)
+                            refactorize = true, options = step_opts)
                         if status.code !== SUCCESS
                             return _fill_nan_range!(r, m, T)
                         end
@@ -578,8 +619,9 @@ function _build_flow_map_residual(stepper::S, stage_residual!::SR, fθ::FT,
                     end
                     for step in 1:nsub
                         _init_stage_guess!(stepper, k_init, f_tmp, fθ, x_cur, a, nd)
+                        step_opts = _stepper_options(stepper, R, _stage_scale(k_init, R))
                         k_sol, status = solve(
-                            nl_prob, k_init, nl_method, (a, x_cur); options = nl_options)
+                            nl_prob, k_init, nl_method, (a, x_cur); options = step_opts)
                         if status.code !== SUCCESS
                             return _fill_nan_range!(r, m, ET)
                         end
@@ -788,31 +830,12 @@ function _scaled_col_norm!(
     return smax * (inv_sqrt_N * LinearAlgebra.norm(col_buf))
 end
 
-"""
-    sparsify(method::HamiltonianSINDy, hfuns, problem::TrajectoryData, solver;
-             verbose = false, constraints = nothing)
-
-Sequentially thresholded regression of the Hamiltonian coefficients against the flow map, with
-optional column normalisation, STRidge ℓ² regularisation, and structural linear constraints.
-"""
-function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
-        problem::TrajectoryData, solver; verbose = false, constraints = nothing)
-    # The coefficient count comes from the compiled basis itself, so the solver searches
-    # exactly the coefficients the vector field reads. A second, independent count of the same
-    # quantity is what lets the two disagree.
-    nd = statedimension(problem)
-    _check_hfuns_dimension(hfuns, nd, "TrajectoryData")
+function _sparsify_hamiltonian_trajectory(
+        method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
+        xs, ys, solver, verbose::Bool, constraints, γ_eff, ::Type{T}) where {T}
+    nd = statedimension(hfuns)
     nparam = hfuns.nparam
-    _validate_hamiltonian_constraints(constraints, nparam)
-
     fθ = hfuns.ż
-    xs, ys = _as_vector_of_states(problem.x), _as_vector_of_states(problem.y)
-    T_base = _structure_work_type(
-        float(promote_type(_states_eltype(xs), _states_eltype(ys),
-            typeof(method.integrator_timestep), typeof(method.λ), typeof(method.γ))),
-        hfuns.structure)
-    T = constraints isa LinearConstraints ?
-        float(promote_type(T_base, eltype(constraints.C))) : T_base
     R = real(T)
     xs_T = [Vector{T}(x) for x in xs]
     ys_T = [Vector{T}(y) for y in ys]
@@ -822,7 +845,7 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
     m = length(xs_T) * nd
     inv_sqrt_N = inv(sqrt(R(length(xs_T))))
     use_norm = normalize_columns(method)
-    γ_T = R(ridge_penalty(method))
+    γ_T = R(γ_eff)
 
     col_norms, s_eff = if use_norm
         cn = Vector{R}(undef, nparam)
@@ -893,6 +916,36 @@ function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
     return s_eff !== nothing ? (coeffs ./ s_eff) : coeffs
 end
 
+"""
+    sparsify(method::HamiltonianSINDy, hfuns, problem::TrajectoryData, solver;
+             verbose = false, constraints = nothing)
+
+Sequentially thresholded regression of the Hamiltonian coefficients against the flow map, with
+optional column normalisation, STRidge ℓ² regularisation, and structural linear constraints.
+"""
+function sparsify(method::HamiltonianSINDy, hfuns::HamiltonianFunctions,
+        problem::TrajectoryData, solver; verbose = false, constraints = nothing)
+    # The coefficient count comes from the compiled basis itself, so the solver searches
+    # exactly the coefficients the vector field reads. A second, independent count of the same
+    # quantity is what lets the two disagree.
+    nd = statedimension(problem)
+    _check_hfuns_dimension(hfuns, nd, "TrajectoryData")
+    nparam = hfuns.nparam
+    _validate_hamiltonian_constraints(constraints, nparam)
+
+    xs, ys = _as_vector_of_states(problem.x), _as_vector_of_states(problem.y)
+    T_data = _structure_work_type(
+        _concrete_numeric_float_type(promote_type(_states_eltype(xs), _states_eltype(ys))),
+        hfuns.structure)
+    γ_eff = _linear_hamiltonian_ridge(method, T_data, constraints)
+    T_base = iszero(γ_eff) ? T_data : float(promote_type(T_data, typeof(γ_eff)))
+    T = constraints isa LinearConstraints ?
+        float(promote_type(T_base, eltype(constraints.C))) : T_base
+    T = _promote_trajectory_timestep_type(T, method.integrator_timestep)
+    return _sparsify_hamiltonian_trajectory(
+        method, hfuns, xs, ys, solver, Bool(verbose), constraints, γ_eff, T)
+end
+
 function _validate_parametric_hamiltonian_chain(chain::Chain, nd::Int, s)
     input_dimension(chain) == nd || throw(DimensionMismatch(
         "parametric Chain expects input dimension $(input_dimension(chain)), got $nd"))
@@ -905,6 +958,16 @@ function _validate_parametric_hamiltonian_chain(chain::Chain, nd::Int, s)
     return nothing
 end
 
+function _check_trajectory_timestep(problem::TrajectoryData, method::HamiltonianSINDy)
+    Δt = timestep(problem)
+    isapprox(Δt, method.integrator_timestep; rtol = √eps(float(typeof(Δt)))) ||
+        throw(ArgumentError(
+            "the step of the data is $Δt::$(typeof(Δt)), but HamiltonianSINDy integrates at " *
+            "`integrator_timestep = $(method.integrator_timestep)::$(typeof(method.integrator_timestep))` " *
+            "and never reads the step of the data"))
+    return nothing
+end
+
 function _identify_parametric_hamiltonian_trajectory(
         problem::TrajectoryData, method::HamiltonianSINDy, solver, constraints,
         initial_params, rng)
@@ -912,19 +975,16 @@ function _identify_parametric_hamiltonian_trajectory(
     nd = statedimension(problem)
     _validate_parametric_hamiltonian_chain(chain, nd, method.structure)
 
-    Δt_prob = timestep(problem)
-    isapprox(Δt_prob, method.integrator_timestep; rtol = √eps(float(typeof(Δt_prob)))) ||
-        throw(ArgumentError("the step of the data is $Δt_prob, but HamiltonianSINDy integrates at " *
-                            "`integrator_timestep = $(method.integrator_timestep)` and never " *
-                            "reads the step of the data"))
+    _check_trajectory_timestep(problem, method)
 
     xs = _as_vector_of_states(problem.x)
     ys = _as_vector_of_states(problem.y)
-    T = _structure_work_type(
-        _concrete_numeric_float_type(
-            promote_type(_states_eltype(xs), _states_eltype(ys),
-            typeof(method.integrator_timestep), typeof(method.λ), typeof(method.γ))),
+    T_data = _structure_work_type(
+        _concrete_numeric_float_type(promote_type(_states_eltype(xs), _states_eltype(ys))),
         method.structure)
+    γ_eff = _linear_hamiltonian_ridge(method, T_data, nothing)
+    T = iszero(γ_eff) ? T_data : float(promote_type(T_data, typeof(γ_eff)))
+    T = _promote_trajectory_timestep_type(T, method.integrator_timestep)
     xs_T = [Vector{T}(x) for x in xs]
     ys_T = [Vector{T}(y) for y in ys]
     (all(x -> all(isfinite, x), xs_T) && all(y -> all(isfinite, y), ys_T)) ||
@@ -953,7 +1013,7 @@ function _identify_parametric_hamiltonian_trajectory(
     # On TrajectoryData, the implicit symplectic flow map is nonlinear in all parameters,
     # so solve via LeastSquaresProblem + sequential thresholding of `part.linear`.
     coeffs = _solve_parametric_nonlinear(flow_residual!, m, θ_init, part,
-        sparsity_threshold(method), nloops(method), ridge_penalty(method), eff_solver;
+        sparsity_threshold(method), nloops(method), γ_eff, eff_solver;
         use_vp = false, data_scale = maximum(LinearAlgebra.norm, ys_T))
     return HamiltonianSINDyResult(method, coeffs, hfuns)
 end
@@ -977,11 +1037,7 @@ function identify(problem::TrajectoryData, method::HamiltonianSINDy;
     end
 
     # `sparsify` integrates at the method's step and never reads the data's.
-    Δt = timestep(problem)
-    isapprox(Δt, method.integrator_timestep; rtol = √eps(float(typeof(Δt)))) ||
-        throw(ArgumentError("the step of the data is $Δt, but HamiltonianSINDy integrates at " *
-                            "`integrator_timestep = $(method.integrator_timestep)` and never " *
-                            "reads the step of the data"))
+    _check_trajectory_timestep(problem, method)
 
     hfuns = _hamiltonian_functions_for_dim(method, nd)
     coeffs = sparsify(method, hfuns, problem, eff_solver; verbose, constraints)

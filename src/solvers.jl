@@ -21,26 +21,291 @@ end
 
 _concretize(x, fallback) = x
 
-function solve(Θ::AbstractMatrix, ẋ, ::JuliaLeastSquare)
-    isconcretetype(eltype(Θ)) &&
-        (!(ẋ isa AbstractArray) || isconcretetype(eltype(ẋ))) &&
-        return Θ \ ẋ
-    T_fb = promote_type(
-        _element_type(Θ), ẋ isa AbstractArray ? _element_type(ẋ) : eltype(ẋ))
-    fallback = isconcretetype(T_fb) ? float(T_fb) : (T_fb === Union{} ? Float64 : T_fb)
-    Θc = _concretize(Θ, fallback)
-    ẋc = _concretize(ẋ, fallback)
-    return Θc \ ẋc
-end
-
-function _promoted_solve_float_type(Θ::AbstractMatrix, ẋ::AbstractVecOrMat)
-    T_fb = promote_type(_element_type(Θ), _element_type(ẋ))
-    T_fb === Union{} && return Float64
-    if isconcretetype(T_fb) && T_fb <: Number
-        return float(T_fb)
+function _concrete_numeric_float_type(T_raw)
+    T_raw === Union{} && return Float64
+    if isconcretetype(T_raw) && T_raw <: Number
+        return float(T_raw)
     end
     throw(ArgumentError(
-        "cannot determine a concrete numeric element type from $(eltype(Θ)) and $(eltype(ẋ))"))
+        "cannot determine a concrete numeric element type from $T_raw"))
+end
+
+@inline function _max_finite_abs_iter(iter, ::Type{T}) where {T}
+    R = real(T)
+    max_val = zero(R)
+    for x in iter
+        ax = _abs_max(T(x))
+        isfinite(ax) || return (false, max_val)
+        ax > max_val && (max_val = ax)
+    end
+    return (true, max_val)
+end
+
+_max_finite_abs(A::AbstractArray, ::Type{T}) where {T} = _max_finite_abs_iter(A, T)
+function _max_finite_abs(A::LinearAlgebra.Diagonal, ::Type{T}) where {T}
+    return _max_finite_abs_iter(A.diag, T)
+end
+function _max_finite_abs(A::LinearAlgebra.Bidiagonal, ::Type{T}) where {T}
+    ok1, m1 = _max_finite_abs_iter(A.dv, T)
+    ok1 || return (false, m1)
+    ok2, m2 = _max_finite_abs_iter(A.ev, T)
+    return (ok2, max(m1, m2))
+end
+function _max_finite_abs(A::LinearAlgebra.Tridiagonal, ::Type{T}) where {T}
+    ok1, m1 = _max_finite_abs_iter(A.d, T)
+    ok1 || return (false, m1)
+    ok2, m2 = _max_finite_abs_iter(A.dl, T)
+    ok2 || return (false, max(m1, m2))
+    ok3, m3 = _max_finite_abs_iter(A.du, T)
+    return (ok3, max(m1, m2, m3))
+end
+function _max_finite_abs(A::LinearAlgebra.SymTridiagonal, ::Type{T}) where {T}
+    ok1, m1 = _max_finite_abs_iter(A.dv, T)
+    ok1 || return (false, m1)
+    ok2, m2 = _max_finite_abs_iter(A.ev, T)
+    return (ok2, max(m1, m2))
+end
+function _max_finite_abs(A::LinearAlgebra.Adjoint, ::Type{T}) where {T}
+    return _max_finite_abs(parent(A), T)
+end
+function _max_finite_abs(A::LinearAlgebra.Transpose, ::Type{T}) where {T}
+    return _max_finite_abs(parent(A), T)
+end
+
+@inline function _min_nonzero_exp_iter(iter, ::Type{T}, min_exp::Int) where {T}
+    for x in iter
+        tx = T(x)
+        if tx isa Complex
+            re = abs(real(tx))
+            im_ = abs(imag(tx))
+            if !iszero(re)
+                er = exponent(re)
+                er < min_exp && (min_exp = er)
+            end
+            if !iszero(im_)
+                ei = exponent(im_)
+                ei < min_exp && (min_exp = ei)
+            end
+        else
+            ax = abs(tx)
+            if !iszero(ax)
+                ex = exponent(ax)
+                ex < min_exp && (min_exp = ex)
+            end
+        end
+    end
+    return min_exp
+end
+
+function _min_nonzero_exp(A::AbstractArray, ::Type{T}) where {T}
+    return _min_nonzero_exp_iter(A, T, typemax(Int))
+end
+function _min_nonzero_exp(A::LinearAlgebra.Diagonal, ::Type{T}) where {T}
+    return _min_nonzero_exp_iter(A.diag, T, typemax(Int))
+end
+function _min_nonzero_exp(A::LinearAlgebra.Bidiagonal, ::Type{T}) where {T}
+    e = _min_nonzero_exp_iter(A.dv, T, typemax(Int))
+    return _min_nonzero_exp_iter(A.ev, T, e)
+end
+function _min_nonzero_exp(A::LinearAlgebra.Tridiagonal, ::Type{T}) where {T}
+    e = _min_nonzero_exp_iter(A.d, T, typemax(Int))
+    e = _min_nonzero_exp_iter(A.dl, T, e)
+    return _min_nonzero_exp_iter(A.du, T, e)
+end
+function _min_nonzero_exp(A::LinearAlgebra.SymTridiagonal, ::Type{T}) where {T}
+    e = _min_nonzero_exp_iter(A.dv, T, typemax(Int))
+    return _min_nonzero_exp_iter(A.ev, T, e)
+end
+function _min_nonzero_exp(A::LinearAlgebra.Adjoint, ::Type{T}) where {T}
+    return _min_nonzero_exp(parent(A), T)
+end
+function _min_nonzero_exp(A::LinearAlgebra.Transpose, ::Type{T}) where {T}
+    return _min_nonzero_exp(parent(A), T)
+end
+
+_is_diagonal_matrix(_) = false
+_is_diagonal_matrix(::LinearAlgebra.Diagonal) = true
+_is_diagonal_matrix(A::LinearAlgebra.Adjoint) = _is_diagonal_matrix(parent(A))
+_is_diagonal_matrix(A::LinearAlgebra.Transpose) = _is_diagonal_matrix(parent(A))
+
+# Return a power-of-two exponent `e` for scaling `A` by `2^(-e)` without underflowing any
+# nonzero component into subnormals or zero (so no mantissa bits are lost). Returns `0` when
+# `max_val` is already within `[-safe_exp, safe_exp]` or no lossless downward shift exists.
+function _lossless_scale_exponent(A, ::Type{T}, max_val, safe_exp::Int) where {T}
+    iszero(max_val) && return 0
+    max_exp = exponent(max_val)
+    abs(max_exp) <= safe_exp && return 0
+    max_exp < 0 && return max_exp
+    emin = exponent(floatmin(real(T)))
+    min_exp = _min_nonzero_exp(A, T)
+    if min_exp >= max_exp + emin
+        return max_exp
+    elseif min_exp > emin
+        return min_exp - emin
+    else
+        return 0
+    end
+end
+
+function _scale_vector(v::AbstractVector, ::Type{T}, e::Int) where {T}
+    e == 0 && return v
+    v_s = Vector{T}(undef, length(v))
+    @inbounds for (i, x) in enumerate(v)
+        v_s[i] = _ldexp(T(x), -e)
+    end
+    return v_s
+end
+
+function _scale_matrix(A::AbstractMatrix, ::Type{T}, e::Int) where {T}
+    e == 0 && return A
+    m, n = size(A)
+    A_s = Matrix{T}(undef, m, n)
+    for (j, col) in enumerate(eachcol(A))
+        @inbounds for (i, x) in enumerate(col)
+            A_s[i, j] = _ldexp(T(x), -e)
+        end
+    end
+    return A_s
+end
+function _scale_matrix(A::LinearAlgebra.Bidiagonal, ::Type{T}, e::Int) where {T}
+    e == 0 && return A
+    return LinearAlgebra.Bidiagonal(
+        _scale_vector(A.dv, T, e), _scale_vector(A.ev, T, e), A.uplo)
+end
+function _scale_matrix(A::LinearAlgebra.Tridiagonal, ::Type{T}, e::Int) where {T}
+    e == 0 && return A
+    return LinearAlgebra.Tridiagonal(
+        _scale_vector(A.dl, T, e), _scale_vector(A.d, T, e), _scale_vector(A.du, T, e))
+end
+function _scale_matrix(A::LinearAlgebra.SymTridiagonal, ::Type{T}, e::Int) where {T}
+    e == 0 && return A
+    return LinearAlgebra.SymTridiagonal(
+        _scale_vector(A.dv, T, e), _scale_vector(A.ev, T, e))
+end
+function _scale_matrix(
+        A::LinearAlgebra.Adjoint{<:Any, <:AbstractMatrix}, ::Type{T}, e::Int) where {T}
+    e == 0 && return A
+    return adjoint(_scale_matrix(parent(A), T, e))
+end
+function _scale_matrix(
+        A::LinearAlgebra.Transpose{<:Any, <:AbstractMatrix}, ::Type{T}, e::Int) where {T}
+    e == 0 && return A
+    return transpose(_scale_matrix(parent(A), T, e))
+end
+
+function _julia_least_square_solve(Θ::AbstractMatrix, ẋ::AbstractVecOrMat)
+    T = float(promote_type(eltype(Θ), eltype(ẋ)))
+    R = real(T)
+    m, n = size(Θ)
+    if ẋ isa AbstractVector
+        length(ẋ) == m || throw(DimensionMismatch(
+            "Θ has $m rows, but right-hand side has $(length(ẋ)) entries"))
+    else
+        size(ẋ, 1) == m || throw(DimensionMismatch(
+            "Θ has $m rows, but right-hand side has $(size(ẋ, 1)) rows"))
+    end
+    (isempty(Θ) || isempty(ẋ)) && return Θ \ ẋ
+
+    A_finite, max_A = _max_finite_abs(Θ, T)
+    if !A_finite
+        nan_T = zero(T) / zero(T)
+        return ẋ isa AbstractVector ? fill(nan_T, n) : fill(nan_T, n, size(ẋ, 2))
+    end
+    # Diagonal solves divide elementwise without intermediate squaring and stay O(n).
+    _is_diagonal_matrix(Θ) && return Θ \ ẋ
+
+    safe_exp = exponent(floatmax(R)) ÷ 2
+    eA_raw = iszero(max_A) ? 0 : exponent(max_A)
+    need_scale = abs(eA_raw) > safe_exp
+    if !need_scale
+        for x in ẋ
+            ax = _abs_max(T(x))
+            if isfinite(ax) && !iszero(ax) && abs(exponent(ax)) > safe_exp
+                need_scale = true
+                break
+            end
+        end
+    end
+    need_scale || return Θ \ ẋ
+
+    # Power-of-two equilibration of `Θ` and each RHS column avoids intermediate overflow or
+    # underflow in `\` without introducing mantissa rounding error, underflowing small
+    # nonzero entries, or altering minimum-norm solutions.
+    eA = _lossless_scale_exponent(Θ, T, max_A, safe_exp)
+    if ẋ isa AbstractVector
+        b_finite, max_b = _max_finite_abs_iter(ẋ, T)
+        eb = b_finite ? _lossless_scale_exponent(ẋ, T, max_b, safe_exp) : 0
+        (eA == 0 && eb == 0) && return Θ \ ẋ
+        Θ_s = _scale_matrix(Θ, T, eA)
+        b_s = _scale_vector(ẋ, T, eb)
+        z = Θ_s \ b_s
+        shift = eb - eA
+        if shift != 0
+            @inbounds for i in eachindex(z)
+                z[i] = _ldexp(z[i], shift)
+            end
+        end
+        return z
+    else
+        k = size(ẋ, 2)
+        ebs = Vector{Int}(undef, k)
+        any_eb = false
+        for (j, col) in enumerate(eachcol(ẋ))
+            b_finite, max_b = _max_finite_abs_iter(col, T)
+            eb = b_finite ? _lossless_scale_exponent(col, T, max_b, safe_exp) : 0
+            ebs[j] = eb
+            eb != 0 && (any_eb = true)
+        end
+        (eA == 0 && !any_eb) && return Θ \ ẋ
+        Θ_s = _scale_matrix(Θ, T, eA)
+        B_s = if !any_eb
+            ẋ
+        else
+            M_s = Matrix{T}(undef, m, k)
+            for (j, col) in enumerate(eachcol(ẋ))
+                eb = ebs[j]
+                if eb == 0
+                    @inbounds for (i, x) in enumerate(col)
+                        M_s[i, j] = T(x)
+                    end
+                else
+                    @inbounds for (i, x) in enumerate(col)
+                        M_s[i, j] = _ldexp(T(x), -eb)
+                    end
+                end
+            end
+            M_s
+        end
+        Z = Θ_s \ B_s
+        @inbounds for j in 1:k
+            shift = ebs[j] - eA
+            if shift != 0
+                for i in 1:n
+                    Z[i, j] = _ldexp(Z[i, j], shift)
+                end
+            end
+        end
+        return Z
+    end
+end
+
+function solve(Θ::AbstractMatrix, ẋ, ::JuliaLeastSquare)
+    Θc, ẋc = if isconcretetype(eltype(Θ)) &&
+                (!(ẋ isa AbstractArray) || isconcretetype(eltype(ẋ)))
+        (Θ, ẋ)
+    else
+        T_fb = promote_type(
+            _element_type(Θ), ẋ isa AbstractArray ? _element_type(ẋ) : eltype(ẋ))
+        fallback = isconcretetype(T_fb) ? float(T_fb) : (T_fb === Union{} ? Float64 : T_fb)
+        (_concretize(Θ, fallback), _concretize(ẋ, fallback))
+    end
+    if ẋc isa AbstractVecOrMat && isconcretetype(eltype(Θc)) && isconcretetype(eltype(ẋc))
+        T_p = promote_type(eltype(Θc), eltype(ẋc))
+        if isconcretetype(T_p) && (T_p <: AbstractFloat || T_p <: Complex{<:AbstractFloat})
+            return _julia_least_square_solve(Θc, ẋc)
+        end
+    end
+    return Θc \ ẋc
 end
 
 function _is_valid_lls_method(::Union{QRFactorization{TF}, SVDFactorization{TF}}) where {TF}
@@ -73,7 +338,7 @@ function solve(Θ::AbstractMatrix, ẋ::AbstractVector, solver::LinearLeastSquar
     m, n = size(Θ)
     length(ẋ) == m || throw(DimensionMismatch(
         "Θ has $m rows, but right-hand side has $(length(ẋ)) entries"))
-    T = _promoted_solve_float_type(Θ, ẋ)
+    T = _concrete_numeric_float_type(promote_type(_element_type(Θ), _element_type(ẋ)))
     (m == 0 || n == 0) && return zeros(T, n)
     A = Θ isa Matrix{T} ? Θ : Matrix{T}(Θ)
     b = ẋ isa Vector{T} ? ẋ : Vector{T}(ẋ)
@@ -88,7 +353,7 @@ function solve(Θ::AbstractMatrix, ẋ::AbstractMatrix, solver::LinearLeastSquar
     m_rhs, k = size(ẋ)
     m == m_rhs || throw(DimensionMismatch(
         "Θ has $m rows, but right-hand side has $m_rhs rows"))
-    T = _promoted_solve_float_type(Θ, ẋ)
+    T = _concrete_numeric_float_type(promote_type(_element_type(Θ), _element_type(ẋ)))
     (m == 0 || n == 0 || k == 0) && return zeros(T, n, k)
     A = Θ isa Matrix{T} ? Θ : Matrix{T}(Θ)
     ls = init(LinearProblem(A), solver.linsolve)
@@ -234,7 +499,7 @@ function solve(Θ::AbstractMatrix, ẋ::AbstractVector, solver::NonlinearLeastSq
     m, n = size(Θ)
     length(ẋ) == m || throw(DimensionMismatch(
         "Θ has $m rows, but right-hand side has $(length(ẋ)) entries"))
-    T = _promoted_solve_float_type(Θ, ẋ)
+    T = _concrete_numeric_float_type(promote_type(_element_type(Θ), _element_type(ẋ)))
     m < n && throw(DimensionMismatch(
         "NonlinearLeastSquaresSolver requires m >= n (overdetermined or square), " *
         "got m = $m < n = $n"))
@@ -260,7 +525,7 @@ function solve(Θ::AbstractMatrix, ẋ::AbstractMatrix, solver::NonlinearLeastSq
     m_rhs, k = size(ẋ)
     m == m_rhs || throw(DimensionMismatch(
         "Θ has $m rows, but right-hand side has $m_rhs rows"))
-    T = _promoted_solve_float_type(Θ, ẋ)
+    T = _concrete_numeric_float_type(promote_type(_element_type(Θ), _element_type(ẋ)))
     m < n && throw(DimensionMismatch(
         "NonlinearLeastSquaresSolver requires m >= n (overdetermined or square), " *
         "got m = $m < n = $n"))
@@ -458,6 +723,56 @@ exclude(n::Integer, inds::AbstractVector{<:Integer}) = _exclude(n, inds)
     return y
 end
 
+const _SVDBlasFloat = Union{Float32, Float64, ComplexF32, ComplexF64}
+
+function _factor_eq_component(C_eq::Matrix{T}) where {T <: _SVDBlasFloat}
+    R = real(T)
+    rc, nc = size(C_eq)
+    F = LinearAlgebra.svd(C_eq; full = true)
+    σmax = F.S[1]
+    rank_tol = max(rc, nc) * eps(R) * σmax
+    k = count(>(rank_tol), F.S)
+    U_k = F.U[:, 1:k]
+    V_k = F.V[:, 1:k]
+    S_k = F.S[1:k]
+    solve_step = r_s -> V_k * ((U_k' * r_s) ./ S_k)
+    Z_comp = F.V[:, (k + 1):nc]
+    return (k, σmax, solve_step, Z_comp)
+end
+
+# Rank-revealing pivoted QR of `C_eq'` for non-BLAS floating-point types (`BigFloat`,
+# `Complex{BigFloat}`, `Float16`, ...). With `C_eq' * P = Q * R`, the trailing `nc - k`
+# columns of `Q` form an orthonormal nullspace basis and `Q[:, 1:k] * (R[1:k, :]' \ r[p])`
+# gives the exact minimum-norm least-squares solution.
+function _factor_eq_component(C_eq::Matrix{T}) where {T}
+    R = real(T)
+    rc, nc = size(C_eq)
+    F1 = LinearAlgebra.qr(Matrix(adjoint(C_eq)), LinearAlgebra.ColumnNorm())
+    R1 = F1.R
+    p1 = F1.p
+    m_diag = min(rc, nc)
+    dmax = m_diag == 0 ? zero(R) : abs(R1[1, 1])
+    rank_tol = max(rc, nc) * eps(R) * dmax
+    k = 0
+    while k < m_diag && abs(R1[k + 1, k + 1]) > rank_tol
+        k += 1
+    end
+    σmax = LinearAlgebra.norm(C_eq)
+    Qfull = LinearAlgebra.lmul!(F1.Q, Matrix{T}(LinearAlgebra.I, nc, nc))
+    Q1 = Qfull[:, 1:k]
+    Z_comp = Qfull[:, (k + 1):nc]
+    solve_step = if k == 0
+        _ -> zeros(T, nc)
+    elseif k == rc
+        L = LinearAlgebra.LowerTriangular(Matrix(adjoint(R1[1:k, :])))
+        r_s -> Q1 * (L \ r_s[p1])
+    else
+        F2 = LinearAlgebra.qr(Matrix(adjoint(R1[1:k, :])))
+        r_s -> Q1 * (F2 \ r_s[p1])
+    end
+    return (k, σmax, solve_step, Z_comp)
+end
+
 # Compute the minimum-norm particular solution `a_p = C⁺ d` and an orthonormal nullspace basis
 # `Z` (`C * Z == 0`, `Z' * Z == I`, `Z' * a_p == 0`) for `C * a = d`. Exponent-scaled row
 # equilibration handles rows spanning many orders of magnitude without overflow or underflow.
@@ -574,10 +889,7 @@ function _nullspace_parametrization(
             return nothing
         end
 
-        F = LinearAlgebra.svd(C_eq; full = true)
-        σmax = F.S[1]
-        rank_tol = max(rc, nc) * eps(R) * σmax
-        k = count(>(rank_tol), F.S)
+        k, σmax, solve_step, Z_comp = _factor_eq_component(C_eq)
 
         # Solve with exponent-scaled RHS plus up to two steps of exponent-scaled iterative
         # refinement so coupled constraints spanning wide RHS scales stay accurate.
@@ -588,8 +900,7 @@ function _nullspace_parametrization(
             (iszero(r_max) || !isfinite(r_max)) && break
             er = exponent(r_max)
             r_s = er == 0 ? res_vec : _ldexp.(res_vec, -er)
-            u_r = F.U[:, 1:k]' * r_s
-            da_s = F.V[:, 1:k] * (u_r ./ F.S[1:k])
+            da_s = solve_step(r_s)
             da = er == 0 ? da_s : _ldexp.(da_s, er)
             if iter == 1
                 a_c = da
@@ -684,7 +995,7 @@ function _nullspace_parametrization(
         for j in 1:(nc - k)
             z_col = zeros(T, n)
             @inbounds for (c_idx, cj) in enumerate(comp_cols)
-                z_col[nonzero_cols[cj]] = F.V[c_idx, k + j]
+                z_col[nonzero_cols[cj]] = Z_comp[c_idx, j]
             end
             push!(null_cols, z_col)
         end
@@ -953,9 +1264,14 @@ function _map_constrained_to_phys(y::AbstractVector, cp, ::Type{R}) where {R <:
         else
             k = -cp.col_exps[j]
             wj = w[j]
-            if k > 0 && abs(wj) < one(R)
+            if k > 0 && nj > one(R) && abs(wj) < nj * floatmin(R)
                 k1 = min(k, step_max)
-                u_phys[j] = _scale_pow2(_scale_pow2(wj, R, k1) / nj, R, k - k1)
+                wj_up = _scale_pow2(wj, R, k1)
+                if iszero(wj_up - wj_up)
+                    u_phys[j] = _scale_pow2(wj_up / nj, R, k - k1)
+                else
+                    u_phys[j] = _scale_pow2(wj / nj, R, k)
+                end
             else
                 u_phys[j] = _scale_pow2(wj / nj, R, k)
             end

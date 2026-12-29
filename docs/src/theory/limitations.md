@@ -31,13 +31,6 @@ G m_earth m_sun    = 7.928e+44   (order 10^+45)
 ratio              = 9.469e+69   (70 orders of magnitude)
 ```
 
-!!! note "Remark 4.1 (Correction to printed magnitudes in Khan 2023)"
-    [Khan2023](@ref) quotes these magnitudes as "order ``10^{-24}``" and "order ``10^{37}``".
-    Direct evaluation gives ``8.372 \times 10^{-26}`` and ``7.928 \times 10^{44}`` — a ratio of
-    ``9.469 \times 10^{69}`` rather than ``10^{61}``. The qualitative conclusion is even sharper:
-    no single unnormalised threshold ``\lambda`` can retain the kinetic terms while denoising the
-    potential terms.
-
 In `SparseIdentification.jl`, enabling `normalize_columns = true` equilibrates the design columns
 so that thresholding compares signal contributions ``\|\Theta_{:, k}\|_2 |a_k|`` rather than raw
 coefficient magnitudes ``|a_k|``. When kinetic and potential forces are of comparable magnitude in
@@ -94,28 +87,6 @@ noncanonical ([`ConstantStructure`](@ref)), and state-dependent ([`PoissonStruct
 brackets, provided the skew-symmetric matrix ``B(z)`` is known and supplied by the caller.
 Simultaneously discovering an unknown state-dependent Poisson tensor ``B(z)`` together with
 ``H(z)`` is outside the scope of the package.
-
-!!! warning "Correction to the point-vortex example in Khan (2023)"
-    Equation (4.4) of [Khan2023](@ref) prints the point-vortex Hamiltonian as
-    ``H = -\frac{1}{4\pi}\sum_{i=1}^N \sum_{j=1}^N p_i p_j \log|q_i - q_j|``, describing ``p_i``
-    as the vortex strength and ``q_i`` as a distance. As verified in
-    `scripts/verify_thesis_examples.jl`, this expression has two errors:
-
-    1. The unrestricted double sum includes the diagonal ``i = j``, where
-       ``\log|q_i - q_i| = \log 0 = -\infty``.
-    2. Treating vortex strength as canonical momentum ``p_i`` gives
-       ``\dot{p}_i = -\partial H / \partial q_i \ne 0``, contradicting the physical fact that
-       point-vortex circulations ``\Gamma_i`` are constants of motion.
-
-    In the correct canonical formulation, the circulations ``\Gamma_i`` are fixed parameters and
-    the conjugate coordinates are the scaled planar positions
-    ``(\sqrt{\Gamma_i}\,x_i,\; \sqrt{\Gamma_i}\,y_i)`` (for positive ``\Gamma_i``), with
-    ```math
-    H = -\frac{1}{2\pi} \sum_{i < j} \Gamma_i \Gamma_j \log \|\mathbf{r}_i - \mathbf{r}_j\|_2
-      = -\frac{1}{4\pi} \sum_{i \ne j} \Gamma_i \Gamma_j \log \|\mathbf{r}_i - \mathbf{r}_j\|_2 .
-    ```
-    Point vortices are therefore canonically Hamiltonian in planar position coordinates rather
-    than noncanonical in ``(q, \Gamma)``.
 
 ## Flow-Map Truncation Bias, Cancellation Floor, and Solver Cost
 

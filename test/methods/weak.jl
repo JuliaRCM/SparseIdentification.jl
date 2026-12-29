@@ -245,12 +245,11 @@ end
 
         g_i128 = SparseIdentification._weak_time_grid(
             Int128[-1, 0, typemax(Int128) - 1, typemax(Int128)], Float64)
-        @test issorted(g_i128) && all(isfinite, g_i128)
-        @test g_i128[1] == 0.0 && g_i128[end] > 0.0
+        @test g_i128 == Float64[0.0, 1.0, ldexp(1.0, 127), ldexp(1.0, 127)]
 
         g_u128 = SparseIdentification._weak_time_grid(
             UInt128[0, 1, 2, typemax(UInt128)], Float64)
-        @test all(isfinite, g_u128) && issorted(g_u128) && g_u128[end] > 0.0
+        @test g_u128 == Float64[0.0, 1.0, 2.0, ldexp(1.0, 128)]
 
         g_bi = SparseIdentification._weak_time_grid(
             BigInt[BigInt(10)^40 + k for k in 0:3], Float64)
@@ -258,7 +257,8 @@ end
 
         g_rat = SparseIdentification._weak_time_grid(
             Rational{Int}[typemin(Int) // 1, 0 // 1, 1 // 1, typemax(Int) // 1], Float64)
-        @test all(isfinite, g_rat) && issorted(g_rat)
+        @test g_rat == Float64[Float64(typemin(Int) // 1), 0.0, 1.0,
+            Float64(typemax(Int) // 1)]
 
         g_mix_int = SparseIdentification._weak_time_grid(
             Real[Int64(2^25), UInt128(2^25 + 2), Int128(2^25 + 5), BigInt(2^25 + 9)],
@@ -279,6 +279,10 @@ end
 
         g_bool = SparseIdentification._weak_time_grid(Bool[false, true], Float32)
         @test g_bool == Float32[0, 1]
+        g_mix_bool = SparseIdentification._weak_time_grid(
+            Real[true, Int64(2^24 + 1), Int64(2^24 + 3), Int64(2^24 + 5)], Float32)
+        @test g_mix_bool == Float32[0, 2 ^ 24, 2 ^ 24 + 2, 2 ^ 24 + 4]
+        @test all(>(0.0f0), diff(g_mix_bool))
 
         # AbstractFloat shift preserves local panel widths when narrowing Float64 -> Float32.
         t_f64_off = Float64[1.0e8, 1.0e8 + 0.3, 1.0e8 + 0.7, 1.0e8 + 1.1]
@@ -668,11 +672,12 @@ end
     @test_throws r"^ArgumentError: weak quadrature produced non-finite values$" identify(
         WeakData(t_tiny, X_huge), SINDy(CompoundBasis(polyorder = 1); λ = 0.05))
 
-    # Finite G and B overflowing inside least-squares are rejected rather than returning NaN.
-    t_ov = [0.0, 0.1, 0.2, 1.0, 2.0]
-    X_ov = [isodd(j) ? 1e308 : -1e308 for i in 1:2, j in 1:5]
+    # Finite G and B whose true least-squares solution overflows Float64 are rejected rather
+    # than returning non-finite coefficients.
+    t_ov = [0.0, 1e-250, 2e-250, 3e-250, 4e-250]
+    X_ov = 1e-100 .* Float64[1 2 3 4 5; -1 0 1 2 3]
     @test_throws r"^ArgumentError: weak SINDy regression produced non-finite coefficients$" identify(
-        WeakData(t_ov, X_ov), SINDy(CompoundBasis(polyorder = 1); λ = 0.05))
+        WeakData(t_ov, X_ov), SINDy(PolynomialBasis(2); λ = 0.05))
 
     # Non-numeric Matrix{Any} returned by a custom AbstractBasis throws ArgumentError.
     @test_throws r"^ArgumentError: cannot determine a concrete numeric element type" identify(
@@ -767,15 +772,16 @@ end
     t_ho64 = collect(range(0.0, 12.0; length = 601))
     X_ho64 = reduce(hcat, [[1.3 * cos(tk) + 0.4 * sin(tk), -1.3 * sin(tk) + 0.4 * cos(tk)]
                            for tk in t_ho64])
-    t_ho_nu64 = nonuniform_grid(12.0, 601)
+    t_ho_nu64 = nonuniform_grid(12.0, 2401)
     X_ho_nu64 = reduce(hcat,
         [[1.3 * cos(tk) + 0.4 * sin(tk), -1.3 * sin(tk) + 0.4 * cos(tk)]
          for tk in t_ho_nu64])
 
     t_nl64 = collect(range(0.0, 12.0; length = 1201))
     X_nl64 = rk4_trajectory(nl_rhs, [1.2, 0.3], t_nl64; nsub = 4)
-    t_nl_nu64 = nonuniform_grid(12.0, 1201)
+    t_nl_nu64 = nonuniform_grid(12.0, 2401)
     X_nl_nu64 = rk4_trajectory(nl_rhs, [1.2, 0.3], t_nl_nu64; nsub = 4)
+    tb_nu_can = WeakTestBasis(; points_per_subdomain = 81)
 
     # 8% Gaussian noise for harmonic oscillator and 5% Gaussian noise for nonlinear oscillator.
     t_ho_n64 = collect(range(0.0, 25.0; length = 2501))
@@ -796,7 +802,7 @@ end
 
     for T in (Float32, Float64)
         atol_u = T === Float32 ? 1.0f-3 : 1e-5
-        atol_nu = T === Float32 ? 1.0f-2 : 5e-3
+        atol_nu = T === Float32 ? 1.0f-3 : 1e-5
 
         # Clean uniform harmonic oscillator across solvers, matrix and vector-of-vector inputs.
         t_ho_T = T.(t_ho64)
@@ -834,7 +840,7 @@ end
 
         # Clean non-uniform harmonic oscillator.
         res_hnu = identify(WeakData(T.(t_ho_nu64), T.(X_ho_nu64)),
-            HamiltonianSINDy(λ = T(0.05), polyorder = 2))
+            HamiltonianSINDy(λ = T(0.05), polyorder = 2); test_basis = tb_nu_can)
         a_hnu = parameters(res_hnu)
         @test eltype(a_hnu) === T
         @test nterms(res_hnu) == 2
@@ -855,7 +861,7 @@ end
         @test isapprox(a_nl, a_nl_true; atol = atol_u)
 
         res_nlnu = identify(WeakData(T.(t_nl_nu64), T.(X_nl_nu64)),
-            HamiltonianSINDy(λ = T(0.05), polyorder = 4))
+            HamiltonianSINDy(λ = T(0.05), polyorder = 4); test_basis = tb_nu_can)
         a_nlnu = parameters(res_nlnu)
         @test eltype(a_nlnu) === T
         @test nterms(res_nlnu) == 3
@@ -1037,11 +1043,29 @@ end
             [isodd(j) ? 1e300 : -1e300 for i in 1:2, j in 1:5]),
         HamiltonianSINDy(λ = 0.05, polyorder = 2))
 
-    # Finite G_H and b_H overflowing inside least-squares are rejected rather than returning NaN.
+    # Default HamiltonianSINDy (Float64 defaults for λ, γ = 0, integrator_timestep) preserves
+    # Float32 precision on Float32 WeakData.
+    let
+        wd_ho32_def = WeakData(Float32.(t_ho64), Float32.(X_ho64))
+        res_def = identify(wd_ho32_def, HamiltonianSINDy(polyorder = 2))
+        a_def = parameters(res_def)
+        @test eltype(a_def) === Float32
+        @test nterms(res_def) == 2
+        @test isapprox(a_def, Float32[0, 0, 0.5, 0, 0.5]; atol = 1.0f-3)
+
+        res_def_nc = identify(wd_ho32_def,
+            HamiltonianSINDy(polyorder = 2, normalize_columns = true);
+            constraints = exclude(5, 1))
+        @test eltype(parameters(res_def_nc)) === Float32
+        @test isapprox(parameters(res_def_nc), Float32[0, 0, 0.5, 0, 0.5]; atol = 1.0f-3)
+    end
+
+    # Finite G_H and b_H whose true least-squares solution overflows Float64 are rejected rather
+    # than returning non-finite coefficients.
     @test_throws r"^ArgumentError: weak Hamiltonian SINDy regression produced non-finite coefficients$" identify(
-        WeakData([0.0, 0.1, 0.2, 1.0, 2.0],
-            Float64[8e307 -8e307 8e307 -8e307 8e307; -8e307 8e307 -8e307 8e307 -8e307]),
-        HamiltonianSINDy(λ = 0.05, polyorder = 2, nloops = 0))
+        WeakData([0.0, 1e-250, 2e-250, 3e-250, 4e-250],
+            1e-100 .* Float64[1 2 3 4 5; -1 0 1 2 3]),
+        HamiltonianSINDy(PolynomialBasis(3); λ = 0.05, nloops = 0))
 
     # WeakData(::GeometricSolution) for both ODE and partitioned HODE solutions in Float32 and
     # Float64 (including non-uniformly perturbed times and length(idx) < 2 rejection).

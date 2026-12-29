@@ -8,6 +8,8 @@ using Random
 using SparseIdentification
 using Test
 
+include(joinpath(@__DIR__, "helpers", "allocations.jl"))
+
 Random.seed!(1234)
 
 @testset "The solvers are the ecosystem's AbstractSolvers" begin
@@ -1560,6 +1562,75 @@ end
     @test size(Z_span) == (2, 0)
     @test a_span == Float64[2.0 ^ 600, 2.0 ^ -600]
 
+    # Generic non-BLAS nullspace parameterisation (`BigFloat`, `Complex{BigFloat}`, `Float16`,
+    # `Complex{Float16}`): full-rank underdetermined, square, rank-deficient redundant, and
+    # inconsistent systems.
+    for T in (BigFloat, Complex{BigFloat}, Float16, Complex{Float16})
+        R = real(T)
+        rtol = 128 * eps(R)
+
+        # Underdetermined full row rank (2 × 4).
+        C_u = T <: Complex ? T[1+im -1 0 2im; 0 1 -1+im 1] : T[1 -1 0 2; 0 1 -1 1]
+        d_u = T <: Complex ? T[1 - 2im, 3 + im] : T[1, 3]
+        a_u, Z_u = SparseIdentification._nullspace_parametrization(C_u, d_u)
+        @test eltype(a_u) === T
+        @test eltype(Z_u) === T
+        @test size(Z_u) == (4, 2)
+        @test C_u * a_u ≈ d_u rtol=rtol
+        @test norm(C_u * Z_u) ≤ rtol * norm(C_u)
+        @test Z_u' * Z_u ≈ Matrix{T}(I, 2, 2) rtol=rtol
+        @test norm(Z_u' * a_u) ≤ rtol * (one(R) + norm(a_u))
+
+        # Square full rank (2 × 2).
+        C_sq = T <: Complex ? T[2+im -1; 1 3-im] : T[2 -1; 1 3]
+        d_sq = T <: Complex ? T[1 + im, 4 - im] : T[1, 4]
+        a_sq, Z_sq = SparseIdentification._nullspace_parametrization(C_sq, d_sq)
+        @test eltype(a_sq) === T
+        @test size(Z_sq) == (2, 0)
+        @test C_sq * a_sq ≈ d_sq rtol=rtol
+
+        # Redundant rank-deficient consistent rows (3 × 4, rank 2).
+        C_rd = vcat(C_u, T(3) .* C_u[1:1, :])
+        d_rd = vcat(d_u, T(3) .* d_u[1:1])
+        a_rd, Z_rd = SparseIdentification._nullspace_parametrization(C_rd, d_rd)
+        @test eltype(a_rd) === T
+        @test size(Z_rd) == (4, 2)
+        @test C_rd * a_rd ≈ d_rd rtol=rtol
+        @test norm(C_rd * Z_rd) ≤ rtol * norm(C_rd)
+        @test Z_rd' * Z_rd ≈ Matrix{T}(I, 2, 2) rtol=rtol
+        @test norm(Z_rd' * a_rd) ≤ rtol * (one(R) + norm(a_rd))
+
+        # Overdetermined full column rank (3 × 2, rank 2, consistent).
+        C_ov = T <: Complex ? T[1+im 0; 0 2-im; 1+im 2-im] : T[1 0; 0 2; 1 2]
+        d_ov = T <: Complex ? T[1 + im, 2 - im, 3] : T[1, 2, 3]
+        a_ov, Z_ov = SparseIdentification._nullspace_parametrization(C_ov, d_ov)
+        @test eltype(a_ov) === T
+        @test size(Z_ov) == (2, 0)
+        @test C_ov * a_ov ≈ d_ov rtol=rtol
+
+        # Inconsistent constraints throw ArgumentError.
+        @test_throws r"^ArgumentError: .*inconsistent" SparseIdentification._nullspace_parametrization(
+            T[1 0 0; 1 0 0], T[1, 2])
+        @test_throws r"^ArgumentError: .*inconsistent" SparseIdentification._nullspace_parametrization(
+            vcat(C_u, T(2) .* C_u[1:1, :]),
+            vcat(d_u, T(2) .* d_u[1:1] .+ T[T(50)]))
+    end
+
+    # End-to-end constrained BigFloat SINDy through `_nullspace_parametrization`.
+    let
+        rng_bf = MersenneTwister(6301)
+        Θ_bf = BigFloat.(randn(rng_bf, 20, 3))
+        a_bf_true = BigFloat[big"1.5", big"-2.0", big"0.0"]
+        ẋ_bf = reshape(Θ_bf * a_bf_true, 1, 20)
+        lc_bf = LinearConstraints(
+            BigFloat[1 0 0; 0 0 1], BigFloat[big"1.5", big"0.0"])
+        Ξ_bf = SparseIdentification.sparsify(
+            SINDy(CompoundBasis(polyorder = 1); λ = big"0.05", normalize_columns = true),
+            Θ_bf, ẋ_bf, JuliaLeastSquare(); constraints = lc_bf)
+        @test eltype(Ξ_bf) === BigFloat
+        @test isapprox(Ξ_bf[:, 1], a_bf_true; rtol = 128 * eps(BigFloat))
+    end
+
     # Multi-scale coupled constraints in `_constrained_parametrization`:
     # (a) two large-scale coordinates coupled to a unit-scale coordinate keep ã_p_perp accurate;
     # (b) 9-row chain with 9 equal-scale 1e308 columns avoids spurious D * a_p overflow.
@@ -1583,6 +1654,215 @@ end
     cp_chain = SparseIdentification._constrained_parametrization(C_chain, d_chain, s_chain)
     @test all(isfinite, cp_chain.ã_p_perp)
     @test isapprox(cp_chain.a_p, [zeros(9); 100.0]; atol = 64 * eps(Float64))
+end
+
+# Dual-like number matching ForwardDiff.Dual semantics (`abs` and `isfinite` inspect only the
+# primal, while `iszero` inspects both primal and partial) for testing `_map_constrained_to_phys`.
+struct _TestDual{T <: AbstractFloat} <: Real
+    val::T
+    deriv::T
+end
+_TestDual{T}(x::Real) where {T <: AbstractFloat} = _TestDual{T}(T(x), zero(T))
+_TestDual{T}(d::_TestDual{T}) where {T <: AbstractFloat} = d
+Base.abs(d::_TestDual) = abs(d.val)
+Base.isfinite(d::_TestDual) = isfinite(d.val)
+Base.iszero(d::_TestDual) = iszero(d.val) && iszero(d.deriv)
+Base.zero(::Type{_TestDual{T}}) where {T} = _TestDual(zero(T), zero(T))
+Base.zero(d::_TestDual{T}) where {T} = _TestDual(zero(T), zero(T))
+Base.one(::Type{_TestDual{T}}) where {T} = _TestDual(one(T), zero(T))
+Base.float(::Type{_TestDual{T}}) where {T} = _TestDual{T}
+Base.promote_rule(::Type{_TestDual{T}}, ::Type{T}) where {T <: AbstractFloat} = _TestDual{T}
+function Base.:+(a::_TestDual{T}, b::_TestDual{T}) where {T}
+    _TestDual(a.val + b.val, a.deriv + b.deriv)
+end
+function Base.:-(a::_TestDual{T}, b::_TestDual{T}) where {T}
+    _TestDual(a.val - b.val, a.deriv - b.deriv)
+end
+function Base.:*(a::_TestDual{T}, b::_TestDual{T}) where {T}
+    d1 = iszero(b.deriv) ? zero(T) : a.val * b.deriv
+    d2 = iszero(a.deriv) ? zero(T) : a.deriv * b.val
+    return _TestDual(a.val * b.val, d1 + d2)
+end
+function Base.:/(a::_TestDual{T}, b::_TestDual{T}) where {T}
+    v = a.val / b.val
+    d = iszero(b.deriv) ? (a.deriv / b.val) : (a.deriv - v * b.deriv) / b.val
+    return _TestDual(v, d)
+end
+
+@testset "_map_constrained_to_phys Dual partial overflow and subnormal guards" begin
+    for R in (Float32, Float64)
+        cp = (; a_p = zeros(R, 1), Z_rot = ones(R, 1, 1),
+            R_B = UpperTriangular(ones(R, 1, 1)), col_norms = R[R(2.0)],
+            col_exps = Int[-1], c_proj = zeros(R, 1))
+
+        # Large partial beside sub-unit primal (k = 1, nj = 2.0) must not overflow partial.
+        for primal in (R(0.5), zero(R), nextfloat(zero(R)))
+            d_in = _TestDual(primal, floatmax(R) / R(1.5))
+            a_out = SparseIdentification._map_constrained_to_phys(
+                _TestDual{R}[d_in], cp, R)
+            @test isfinite(a_out[1].val)
+            @test isfinite(a_out[1].deriv)
+            @test isapprox(a_out[1].val, primal; atol = 8 * eps(R))
+            @test isapprox(a_out[1].deriv, floatmax(R) / R(1.5); rtol = 8 * eps(R))
+        end
+
+        # Subnormal primal and subnormal partial retain full precision via pre-scale lift.
+        k_sub = exponent(floatmax(R)) + (R === Float32 ? 23 : 52)
+        cp_sub = (; a_p = zeros(R, 1), Z_rot = ones(R, 1, 1),
+            R_B = UpperTriangular(ones(R, 1, 1)), col_norms = R[sqrt(R(2))],
+            col_exps = Int[-k_sub], c_proj = zeros(R, 1))
+        s_min = nextfloat(zero(R))
+        a_sub = SparseIdentification._map_constrained_to_phys(
+            _TestDual{R}[_TestDual(s_min, s_min)], cp_sub, R)
+        expected_sub = SparseIdentification._scale_pow2(s_min, R, k_sub) / sqrt(R(2))
+        @test isfinite(a_sub[1].val) && isfinite(a_sub[1].deriv)
+        @test isapprox(a_sub[1].val, expected_sub; rtol = 8 * eps(R))
+        @test isapprox(a_sub[1].deriv, expected_sub; rtol = 8 * eps(R))
+    end
+end
+
+@testset "JuliaLeastSquare extreme-scale equilibration and consistent non-finite handling" begin
+    # Extreme-scale systems near floatmax / floatmin / subnormals solve finitely and accurately.
+    Θ_ext = Float64[1e308 0; 0 1; 1e308 1]
+    ẋ_ext = Float64[1e308; 1; 1e308 + 1;;]
+    x_ext = solve(Θ_ext, ẋ_ext, JuliaLeastSquare())
+    @test eltype(x_ext) === Float64
+    @test size(x_ext) == (2, 1)
+    @test all(isfinite, x_ext)
+    @test isapprox(x_ext[1, 1], 1.0; rtol = 64 * eps(Float64))
+
+    for (T, scales) in (
+        (Float64, (1e308, 1e-308, 1e-320)),
+        (Float32, (1.0f38, 1.0f-38, 1.0f-41)),
+        (ComplexF64, (1e308, 1e-308)),
+        (ComplexF32, (1.0f38, 1.0f-38)))
+        R = real(T)
+        for s in scales
+            Θ_s = T[s 0; 0 s; s 0]
+            b_s = T[s, s, s]
+            B_s = hcat(b_s, T(0.5) .* b_s)
+            xv = solve(Θ_s, b_s, JuliaLeastSquare())
+            Xm = solve(Θ_s, B_s, JuliaLeastSquare())
+            @test eltype(xv) === T
+            @test all(isfinite, xv)
+            @test isapprox(xv, T[1, 1]; rtol = 64 * eps(R))
+            @test eltype(Xm) === T
+            @test all(isfinite, Xm)
+            @test isapprox(Xm, T[1 0.5; 1 0.5]; rtol = 64 * eps(R))
+        end
+
+        # Multi-column RHS spanning opposite extreme scales and a zero column.
+        s_hi = R === Float64 ? 1e200 : 1.0f25
+        s_lo = R === Float64 ? 1e-200 : 1.0f-25
+        Θ_u = T[2 0; 0 4; 2 0]
+        B_multi = T[2*s_hi 0 2*s_lo; 4*s_hi 0 4*s_lo; 2*s_hi 0 2*s_lo]
+        X_multi = solve(Θ_u, B_multi, JuliaLeastSquare())
+        @test eltype(X_multi) === T
+        @test all(isfinite, X_multi)
+        @test isapprox(X_multi[:, 1], T[s_hi, s_hi]; rtol = 64 * eps(R))
+        @test all(iszero, X_multi[:, 2])
+        @test isapprox(X_multi[:, 3], T[s_lo, s_lo]; rtol = 64 * eps(R))
+    end
+
+    # Multi-scale systems whose matrix or RHS spans beyond half the exponent range must not
+    # underflow smaller nonzero entries to zero during equilibration.
+    let
+        Θ_ms = Float64[1e300 0.0; 0.0 1e-100]
+        b_ms = Float64[1e300, 1e-100]
+        @test isapprox(solve(Θ_ms, b_ms, JuliaLeastSquare()), Float64[1.0, 1.0];
+            rtol = 8 * eps(Float64))
+        @test isapprox(
+            solve(Diagonal(Float64[1e300, 1e-100]), b_ms, JuliaLeastSquare()),
+            Float64[1.0, 1.0]; rtol = 8 * eps(Float64))
+
+        Θ_rhs = Float64[1.0 0.0; 0.0 1e-100]
+        @test isapprox(solve(Θ_rhs, b_ms, JuliaLeastSquare()), Float64[1e300, 1.0];
+            rtol = 8 * eps(Float64))
+        B_ms = Float64[1e300 1.0; 1e-100 1e-100]
+        @test isapprox(solve(Θ_rhs, B_ms, JuliaLeastSquare()),
+            Float64[1e300 1.0; 1.0 1.0]; rtol = 8 * eps(Float64))
+
+        # Already-subnormal entries remain intact rather than being erased by downward shifts.
+        Θ_sub = Float64[1e300 0.0; 0.0 1e-320]
+        b_sub = Float64[1e300, 1e-320]
+        @test isapprox(solve(Θ_sub, b_sub, JuliaLeastSquare()), Float64[1.0, 1.0];
+            rtol = 8 * eps(Float64))
+        @test isapprox(solve(Float64[1.0 0.0; 0.0 1e-320], b_sub, JuliaLeastSquare()),
+            Float64[1e300, 1.0]; rtol = 8 * eps(Float64))
+
+        # Complex entry with wide real/imag span preserves the smaller component.
+        Θ_cms = ComplexF64[1e300 + 1e-100im 0.0; 0.0 1e-100]
+        b_cms = ComplexF64[1e300 + 1e-100im, 1e-100]
+        @test isapprox(solve(Θ_cms, b_cms, JuliaLeastSquare()), ComplexF64[1.0, 1.0];
+            rtol = 8 * eps(Float64))
+    end
+
+    # Structured matrices (`Diagonal`, `Bidiagonal`, `Tridiagonal`, `SymTridiagonal`, and
+    # adjoint/transpose wrappers) preserve structure and O(n) behaviour without densifying.
+    let
+        n_struct = 500
+        d_diag = ones(Float64, n_struct)
+        b_struct = ones(Float64, n_struct)
+        D_big = Diagonal(d_diag)
+        @test solve(D_big, b_struct, JuliaLeastSquare()) == b_struct
+        @test solve(adjoint(D_big), b_struct, JuliaLeastSquare()) == b_struct
+        @test all(isnan, solve(Diagonal(Float64[Inf, 1.0]), Float64[1.0, 1.0],
+            JuliaLeastSquare()))
+
+        B_hi = Bidiagonal(fill(1e308, n_struct), fill(1e308, n_struct - 1), :U)
+        b_hi = fill(1e308, n_struct)
+        x_bhi = solve(B_hi, b_hi, JuliaLeastSquare())
+        @test all(isfinite, x_bhi)
+        @test isapprox(x_bhi[end], 1.0; rtol = 8 * eps(Float64))
+
+        T_hi = Tridiagonal(
+            fill(1e307, n_struct - 1), fill(4e307, n_struct), fill(1e307, n_struct - 1))
+        x_thi = solve(T_hi, T_hi * b_struct, JuliaLeastSquare())
+        @test all(isfinite, x_thi)
+        @test isapprox(x_thi, b_struct; rtol = 64 * eps(Float64))
+
+        S_hi = SymTridiagonal(fill(4e307, n_struct), fill(1e307, n_struct - 1))
+        x_shi = solve(S_hi, S_hi * b_struct, JuliaLeastSquare())
+        @test all(isfinite, x_shi)
+        @test isapprox(x_shi, b_struct; rtol = 64 * eps(Float64))
+
+        # Extreme-scale structured solves stay well below dense O(n^2) (~2 MB) allocation
+        # (skipped where a run forces `--check-bounds=yes`).
+        if Base.JLOptions().check_bounds == 0
+            @test min_allocated(solve, D_big, b_struct, JuliaLeastSquare()) < 64_000
+            @test min_allocated(solve, B_hi, b_hi, JuliaLeastSquare()) < 256_000
+        end
+    end
+
+    # Consistent NaN propagation on non-finite design matrices across square (general and
+    # triangular), overdetermined, and underdetermined shapes (never throwing chkfinite error).
+    for T in (Float32, Float64, ComplexF32, ComplexF64)
+        R = real(T)
+        for bad in (R(NaN), R(Inf), -R(Inf))
+            bad_T = T(bad)
+            for (Θ_nf, b_nf, B_nf) in (
+                (T[bad_T 1; 2 1], T[1, 2], T[1 3; 2 4]),
+                (T[bad_T 1; 0 1], T[1, 2], T[1 3; 2 4]),
+                (T[bad_T 1; 2 1; 1 3], T[1, 2, 3], T[1 3; 2 4; 5 6]),
+                (T[bad_T 1 2; 2 1 3], T[1, 2], T[1 3; 2 4]))
+                rv = solve(Θ_nf, b_nf, JuliaLeastSquare())
+                @test eltype(rv) === T
+                @test size(rv) == (size(Θ_nf, 2),)
+                @test all(isnan, rv)
+
+                Rm = solve(Θ_nf, B_nf, JuliaLeastSquare())
+                @test eltype(Rm) === T
+                @test size(Rm) == (size(Θ_nf, 2), size(B_nf, 2))
+                @test all(isnan, Rm)
+            end
+        end
+    end
+
+    # Dimension mismatch still throws on non-finite design matrices.
+    @test_throws r"^DimensionMismatch: Θ has 2 rows, but right-hand side has 3 entries$" solve(
+        Float64[Inf 1; 2 1], Float64[1, 2, 3], JuliaLeastSquare())
+    @test_throws r"^DimensionMismatch: Θ has 2 rows, but right-hand side has 3 rows$" solve(
+        Float64[NaN 1; 2 1], Float64[1 2; 3 4; 5 6], JuliaLeastSquare())
 end
 
 @testset "VariableProjection solver dispatch" begin

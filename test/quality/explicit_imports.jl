@@ -10,7 +10,8 @@ const NON_PUBLIC_IMPORTS = (
     :issymplectic         # GeometricBase
 )
 const NON_PUBLIC_QUALIFIED = (
-    :variables,  # Symbolics
+    :mightalias,  # Base
+    :variables   # Symbolics
 )
 
 test_explicit_imports(SparseIdentification;
