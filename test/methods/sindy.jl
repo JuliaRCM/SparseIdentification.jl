@@ -1279,11 +1279,14 @@ end
         @test length(eqs_pc) == 2
         @test isequal(equations(SINDyVectorField(res_pc)), eqs_pc)
 
-        # Complex parametric Chain with trigonometric, hyperbolic, log, and sqrt DictionaryLayer ops (#93).
+        # Complex parametric Chain with elementary DictionaryLayer ops (#93).
+        ops_c = (exp, exp2, exp10, cis, cispi, sin, cos, tan, sinpi, cospi, sinc,
+            sinh, cosh, tanh, log, sqrt, angle)
+        n_ops_c = length(ops_c)
         ch_trig = NestedSymbolicChain(
-            PolynomialLayer(2, 1), Linear(2, 9),
-            DictionaryLayer(9, (exp, sin, cos, tan, sinh, cosh, tanh, log, sqrt)),
-            Linear(9, 2))
+            PolynomialLayer(2, 1), Linear(2, n_ops_c),
+            DictionaryLayer(n_ops_c, ops_c),
+            Linear(n_ops_c, 2))
         θ_trig = T[Complex{R}(R(0.15) * ((k % 5) - 2) + R(0.11),
                        R(0.09) * ((k % 3) - 1) - R(0.07))
                    for k in 1:parameterlength(ch_trig)]
@@ -1293,15 +1296,80 @@ end
         @test eqs_trig isa Vector{Complex{Num}}
         @test length(eqs_trig) == 2
         @test isequal(equations(vf_trig), eqs_trig)
-        zv_c = R[R(0.7), R(-0.4)]
-        dy_c = zeros(T, 2)
-        vf_trig(dy_c, zv_c)
-        subs_c = Dict(z_sym[1] => zv_c[1], z_sym[2] => zv_c[2])
-        eq_vals_c = [T(
-                         R(Symbolics.value(substitute(real(e), subs_c; fold = Val(true)))),
-                         R(Symbolics.value(substitute(imag(e), subs_c; fold = Val(true)))))
-                     for e in eqs_trig]
-        @test isapprox(eq_vals_c, dy_c; rtol = 8 * eps(R), atol = 8 * eps(R))
+        for zv_c in (R[R(0.7), R(-0.4)], R[R(-0.7), R(0.4)], R[R(-0.3), R(-0.8)])
+            dy_c = zeros(T, 2)
+            vf_trig(dy_c, zv_c)
+            subs_c = Dict(z_sym[1] => zv_c[1], z_sym[2] => zv_c[2])
+            eq_vals_c = [T(
+                             R(Symbolics.value(substitute(
+                                 real(e), subs_c; fold = Val(true)))),
+                             R(Symbolics.value(substitute(
+                                 imag(e), subs_c; fold = Val(true)))))
+                         for e in eqs_trig]
+            @test isapprox(eq_vals_c, dy_c; rtol = 8 * eps(R), atol = 8 * eps(R))
+        end
+
+        # Complex sqrt across all quadrants, axes, zero, near-real-axis, and extreme scales;
+        # log/abs at tiny/huge scales; tan/tanh at large arguments; sinc at zero.
+        ch_1d(op) = NestedSymbolicChain(
+            PolynomialLayer(1, 1), Linear(1, 1), DictionaryLayer(1, (op,)), Linear(1, 1))
+        eps_near = T === ComplexF32 ? R(1.0f-4) : R(1e-8)
+        tiny_sc = T === ComplexF32 ? R(1.0f-30) : R(1e-200)
+        huge_sc = T === ComplexF32 ? R(1.0f30) : R(1e200)
+        for z_in in (
+            T(0, 0), T(1, 0), T(-1, 0),
+            T(1, eps_near), T(1, -eps_near), T(-1, eps_near), T(-1, -eps_near),
+            T(0.3, 0.4), T(0.3, -0.4), T(-0.3, 0.4), T(-0.3, -0.4),
+            T(tiny_sc, tiny_sc), T(-tiny_sc, tiny_sc),
+            T(huge_sc, huge_sc), T(-huge_sc, -huge_sc)
+        )
+            res_sq = SINDyResult(SINDy(ch_1d(sqrt)), T[z_in, one(T)])
+            vf_sq = SINDyVectorField(res_sq)
+            eq_sq = equations(res_sq)[1]
+            dy_sq = zeros(T, 1)
+            vf_sq(dy_sq, R[one(R)])
+            sub1 = Dict(z_sym[1] => one(R))
+            val_sq = T(
+                R(Symbolics.value(substitute(real(eq_sq), sub1; fold = Val(true)))),
+                R(Symbolics.value(substitute(imag(eq_sq), sub1; fold = Val(true)))))
+            @test isapprox(val_sq, dy_sq[1]; rtol = 8 * eps(R), atol = zero(R))
+        end
+        for z_in in (T(tiny_sc, tiny_sc), T(huge_sc, huge_sc))
+            res_lg = SINDyResult(SINDy(ch_1d(log)), T[z_in, one(T)])
+            vf_lg = SINDyVectorField(res_lg)
+            eq_lg = equations(res_lg)[1]
+            dy_lg = zeros(T, 1)
+            vf_lg(dy_lg, R[one(R)])
+            sub1 = Dict(z_sym[1] => one(R))
+            val_lg = T(
+                R(Symbolics.value(substitute(real(eq_lg), sub1; fold = Val(true)))),
+                R(Symbolics.value(substitute(imag(eq_lg), sub1; fold = Val(true)))))
+            @test isfinite(val_lg)
+            @test isapprox(val_lg, dy_lg[1]; rtol = 8 * eps(R), atol = 8 * eps(R))
+        end
+        for (op, z_in) in ((tan, T(0.5, 50.0)), (tanh, T(50.0, 0.5)),
+            (inv, T(tiny_sc, tiny_sc)), (inv, T(huge_sc, huge_sc)))
+            res_op = SINDyResult(SINDy(ch_1d(op)), T[z_in, one(T)])
+            vf_op = SINDyVectorField(res_op)
+            eq_op = equations(res_op)[1]
+            dy_op = zeros(T, 1)
+            vf_op(dy_op, R[one(R)])
+            sub1 = Dict(z_sym[1] => one(R))
+            val_op = T(
+                R(Symbolics.value(substitute(real(eq_op), sub1; fold = Val(true)))),
+                R(Symbolics.value(substitute(imag(eq_op), sub1; fold = Val(true)))))
+            @test isfinite(val_op)
+            @test isapprox(val_op, dy_op[1]; rtol = 8 * eps(R), atol = 8 * eps(R))
+        end
+        # `sinc` at zero evaluates to `1 + 0im` without `0 / 0 = NaN`.
+        for (θ_sinc, z_eval) in ((T[zero(T), one(T)], one(R)), (T[one(T), one(T)], zero(R)))
+            eq_sinc = equations(SINDyResult(SINDy(ch_1d(sinc)), θ_sinc))[1]
+            sub_sinc = Dict(z_sym[1] => z_eval)
+            val_sinc = T(
+                R(Symbolics.value(substitute(real(eq_sinc), sub_sinc; fold = Val(true)))),
+                R(Symbolics.value(substitute(imag(eq_sinc), sub_sinc; fold = Val(true)))))
+            @test val_sinc == one(T)
+        end
     end
 
     # Abstract-eltype Number containers holding complex entries return Vector{Complex{Num}}.

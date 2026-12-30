@@ -449,7 +449,6 @@ function _stationary_at_roundoff_floor(
     all(isfinite, r_sol) || return false
     r_norm = LinearAlgebra.norm(r_sol)
     (isfinite(r_norm) && r_norm > zero(R)) || return false
-    isempty(xs) && return true
     # Compute `Δx_rms = √(∑ ‖x₁ - x₀‖₂² / N)` with max-scaling so extreme snapshots cannot overflow.
     smax = zero(R)
     @inbounds for (x₀, x₁) in zip(xs, ys)

@@ -460,6 +460,11 @@ end
             T(NaN), r_cancel, xs_st, ys_st)
         @test !SparseIdentification._stationary_at_roundoff_floor(
             T(2) * sqrt(eps(T)), vcat(T[T(Inf)], fill(T(1e-7), 31)), xs_st, ys_st)
+        # Empty snapshots fall back to `scale = r_norm` and still test `½ g² ≤ 4 ε`.
+        @test !SparseIdentification._stationary_at_roundoff_floor(
+            T(0.05), T[T(10.0), T(10.0)], Vector{T}[], Vector{T}[])
+        @test SparseIdentification._stationary_at_roundoff_floor(
+            zero(T), T[T(10.0), T(10.0)], Vector{T}[], Vector{T}[])
         # Overflow safety on extreme-scale snapshots (`abs2(Δx)` would overflow without scaling).
         big_sc = T === Float32 ? Float32(1e25) : 1e200
         xs_big = [T[zero(T), zero(T)]]

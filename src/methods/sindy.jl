@@ -729,7 +729,8 @@ Base.real(z::_SymbolicComplex) = z.re
 Base.imag(z::_SymbolicComplex) = z.im
 Base.conj(z::_SymbolicComplex) = _SymbolicComplex(z.re, -z.im)
 Base.abs2(z::_SymbolicComplex) = z.re^2 + z.im^2
-Base.abs(z::_SymbolicComplex) = sqrt(abs2(z))
+Base.abs(z::_SymbolicComplex) = hypot(z.re, z.im)
+Base.angle(z::_SymbolicComplex) = atan(z.im, z.re)
 Base.zero(::Type{_SymbolicComplex}) = _SymbolicComplex(Num(0), Num(0))
 Base.one(::Type{_SymbolicComplex}) = _SymbolicComplex(Num(1), Num(0))
 Base.zero(::_SymbolicComplex) = zero(_SymbolicComplex)
@@ -751,14 +752,24 @@ function Base.:*(a::_SymbolicComplex, b::_SymbolicComplex)
     return _SymbolicComplex(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re)
 end
 function Base.:/(a::_SymbolicComplex, b::_SymbolicComplex)
-    d = b.re^2 + b.im^2
+    use_re = abs(b.re) >= abs(b.im)
+    br_safe = ifelse(use_re, ifelse(b.re == 0, Num(1), b.re), Num(1))
+    bi_safe = ifelse(use_re, Num(1), ifelse(b.im == 0, Num(1), b.im))
+    r = ifelse(use_re, b.im / br_safe, b.re / bi_safe)
+    d = ifelse(use_re, b.re + b.im * r, b.im + b.re * r)
     return _SymbolicComplex(
-        (a.re * b.re + a.im * b.im) / d, (a.im * b.re - a.re * b.im) / d)
+        ifelse(use_re, a.re + a.im * r, a.re * r + a.im) / d,
+        ifelse(use_re, a.im - a.re * r, a.im * r - a.re) / d)
 end
 Base.:\(a::_SymbolicComplex, b::_SymbolicComplex) = b / a
 function Base.inv(z::_SymbolicComplex)
-    d = z.re^2 + z.im^2
-    return _SymbolicComplex(z.re / d, -z.im / d)
+    use_re = abs(z.re) >= abs(z.im)
+    zr_safe = ifelse(use_re, ifelse(z.re == 0, Num(1), z.re), Num(1))
+    zi_safe = ifelse(use_re, Num(1), ifelse(z.im == 0, Num(1), z.im))
+    r = ifelse(use_re, z.im / zr_safe, z.re / zi_safe)
+    d = ifelse(use_re, z.re + z.im * r, z.im + z.re * r)
+    return _SymbolicComplex(
+        ifelse(use_re, Num(1), r) / d, ifelse(use_re, -r, Num(-1)) / d)
 end
 function _sym_pow_pos(z::_SymbolicComplex, n::Integer)
     res = one(z)
@@ -784,8 +795,26 @@ function Base.exp(z::_SymbolicComplex)
     e = exp(z.re)
     return _SymbolicComplex(e * cos(z.im), e * sin(z.im))
 end
+function Base.exp2(z::_SymbolicComplex)
+    e = exp2(z.re)
+    t = z.im * log(2)
+    return _SymbolicComplex(e * cos(t), e * sin(t))
+end
+function Base.exp10(z::_SymbolicComplex)
+    e = exp10(z.re)
+    t = z.im * log(10)
+    return _SymbolicComplex(e * cos(t), e * sin(t))
+end
 Base.expm1(z::_SymbolicComplex) = exp(z) - one(z)
-Base.log(z::_SymbolicComplex) = _SymbolicComplex(log(abs(z)), atan(z.im, z.re))
+function Base.cis(z::_SymbolicComplex)
+    v = exp(-z.im)
+    return _SymbolicComplex(v * cos(z.re), v * sin(z.re))
+end
+function Base.cispi(z::_SymbolicComplex)
+    v = exp(-π * z.im)
+    return _SymbolicComplex(v * cospi(z.re), v * sinpi(z.re))
+end
+Base.log(z::_SymbolicComplex) = _SymbolicComplex(log(abs(z)), angle(z))
 Base.log1p(z::_SymbolicComplex) = log(one(z) + z)
 function Base.sin(z::_SymbolicComplex)
     return _SymbolicComplex(sin(z.re) * cosh(z.im), cos(z.re) * sinh(z.im))
@@ -793,18 +822,42 @@ end
 function Base.cos(z::_SymbolicComplex)
     return _SymbolicComplex(cos(z.re) * cosh(z.im), -sin(z.re) * sinh(z.im))
 end
-Base.tan(z::_SymbolicComplex) = sin(z) / cos(z)
+function Base.tan(z::_SymbolicComplex)
+    sx, cx, thy = sin(z.re), cos(z.re), tanh(z.im)
+    d = cx^2 + (sx * thy)^2
+    return _SymbolicComplex(sx * cx * (1 - thy^2) / d, thy / d)
+end
+function Base.sinpi(z::_SymbolicComplex)
+    return _SymbolicComplex(sinpi(z.re) * cosh(π * z.im), cospi(z.re) * sinh(π * z.im))
+end
+function Base.cospi(z::_SymbolicComplex)
+    return _SymbolicComplex(cospi(z.re) * cosh(π * z.im), -sinpi(z.re) * sinh(π * z.im))
+end
+function Base.sinc(z::_SymbolicComplex)
+    is_zero = (z.re == 0) & (z.im == 0)
+    z_safe = _SymbolicComplex(
+        ifelse(is_zero, Num(1), z.re), ifelse(is_zero, Num(0), z.im))
+    q = sinpi(z) / _SymbolicComplex(π * z_safe.re, π * z_safe.im)
+    return _SymbolicComplex(ifelse(is_zero, Num(1), q.re), ifelse(is_zero, Num(0), q.im))
+end
 function Base.sinh(z::_SymbolicComplex)
     return _SymbolicComplex(sinh(z.re) * cos(z.im), cosh(z.re) * sin(z.im))
 end
 function Base.cosh(z::_SymbolicComplex)
     return _SymbolicComplex(cosh(z.re) * cos(z.im), sinh(z.re) * sin(z.im))
 end
-Base.tanh(z::_SymbolicComplex) = sinh(z) / cosh(z)
+function Base.tanh(z::_SymbolicComplex)
+    thx, sy, cy = tanh(z.re), sin(z.im), cos(z.im)
+    d = cy^2 + (thx * sy)^2
+    return _SymbolicComplex(thx / d, sy * cy * (1 - thx^2) / d)
+end
 function Base.sqrt(z::_SymbolicComplex)
     r = abs(z)
-    re_part = sqrt((r + z.re) / 2)
-    im_part = ifelse(z.im >= 0, sqrt((r - z.re) / 2), -sqrt((r - z.re) / 2))
+    w = sqrt(r / 2 + abs(z.re) / 2)
+    w_safe = ifelse(w == 0, Num(1), w)
+    q = ifelse(w == 0, Num(0), z.im / (2 * w_safe))
+    re_part = ifelse(z.re >= 0, w, abs(q))
+    im_part = ifelse(z.re >= 0, q, ifelse(z.im >= 0, w, -w))
     return _SymbolicComplex(re_part, im_part)
 end
 
