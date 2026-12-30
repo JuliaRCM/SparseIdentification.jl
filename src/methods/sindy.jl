@@ -714,6 +714,153 @@ function symbolic_chain(result::SINDyResult)
     return (chain, ps)
 end
 
+# Private branch-free complex symbolic wrapper for evaluating parametric `Chain` layers with
+# complex parameters when `Base` elementary functions on `Complex{Num}` hit boolean guards.
+struct _SymbolicComplex <: Number
+    re::Num
+    im::Num
+end
+_SymbolicComplex(x::Real) = _SymbolicComplex(Num(x), Num(0))
+_SymbolicComplex(x::Num) = _SymbolicComplex(x, Num(0))
+_SymbolicComplex(z::Complex) = _SymbolicComplex(Num(real(z)), Num(imag(z)))
+_SymbolicComplex(z::_SymbolicComplex) = z
+
+Base.real(z::_SymbolicComplex) = z.re
+Base.imag(z::_SymbolicComplex) = z.im
+Base.conj(z::_SymbolicComplex) = _SymbolicComplex(z.re, -z.im)
+Base.abs2(z::_SymbolicComplex) = z.re^2 + z.im^2
+Base.abs(z::_SymbolicComplex) = hypot(z.re, z.im)
+Base.angle(z::_SymbolicComplex) = atan(z.im, z.re)
+Base.zero(::Type{_SymbolicComplex}) = _SymbolicComplex(Num(0), Num(0))
+Base.one(::Type{_SymbolicComplex}) = _SymbolicComplex(Num(1), Num(0))
+Base.zero(::_SymbolicComplex) = zero(_SymbolicComplex)
+Base.one(::_SymbolicComplex) = one(_SymbolicComplex)
+Base.promote_rule(::Type{_SymbolicComplex}, ::Type{<:Number}) = _SymbolicComplex
+Base.promote_rule(::Type{_SymbolicComplex}, ::Type{Num}) = _SymbolicComplex
+Base.convert(::Type{_SymbolicComplex}, x::Number) = _SymbolicComplex(x)
+Base.convert(::Type{_SymbolicComplex}, z::_SymbolicComplex) = z
+
+Base.:+(a::_SymbolicComplex) = a
+Base.:-(a::_SymbolicComplex) = _SymbolicComplex(-a.re, -a.im)
+function Base.:+(a::_SymbolicComplex, b::_SymbolicComplex)
+    _SymbolicComplex(a.re + b.re, a.im + b.im)
+end
+function Base.:-(a::_SymbolicComplex, b::_SymbolicComplex)
+    _SymbolicComplex(a.re - b.re, a.im - b.im)
+end
+function Base.:*(a::_SymbolicComplex, b::_SymbolicComplex)
+    return _SymbolicComplex(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re)
+end
+function Base.:/(a::_SymbolicComplex, b::_SymbolicComplex)
+    use_re = abs(b.re) >= abs(b.im)
+    br_safe = ifelse(use_re, ifelse(b.re == 0, Num(1), b.re), Num(1))
+    bi_safe = ifelse(use_re, Num(1), ifelse(b.im == 0, Num(1), b.im))
+    r = ifelse(use_re, b.im / br_safe, b.re / bi_safe)
+    d = ifelse(use_re, b.re + b.im * r, b.im + b.re * r)
+    return _SymbolicComplex(
+        ifelse(use_re, a.re + a.im * r, a.re * r + a.im) / d,
+        ifelse(use_re, a.im - a.re * r, a.im * r - a.re) / d)
+end
+Base.:\(a::_SymbolicComplex, b::_SymbolicComplex) = b / a
+function Base.inv(z::_SymbolicComplex)
+    use_re = abs(z.re) >= abs(z.im)
+    zr_safe = ifelse(use_re, ifelse(z.re == 0, Num(1), z.re), Num(1))
+    zi_safe = ifelse(use_re, Num(1), ifelse(z.im == 0, Num(1), z.im))
+    r = ifelse(use_re, z.im / zr_safe, z.re / zi_safe)
+    d = ifelse(use_re, z.re + z.im * r, z.im + z.re * r)
+    return _SymbolicComplex(
+        ifelse(use_re, Num(1), r) / d, ifelse(use_re, -r, Num(-1)) / d)
+end
+function _sym_pow_pos(z::_SymbolicComplex, n::Integer)
+    res = one(z)
+    base = z
+    k = n
+    while k > 0
+        isodd(k) && (res = res * base)
+        k >>= 1
+        k > 0 && (base = base * base)
+    end
+    return res
+end
+function Base.:^(z::_SymbolicComplex, n::Integer)
+    n == 0 && return one(z)
+    n < 0 && return _sym_pow_pos(inv(z), -Int128(n))
+    return _sym_pow_pos(z, n)
+end
+Base.:^(z::_SymbolicComplex, p::Real) = exp(p * log(z))
+Base.:^(z::_SymbolicComplex, p::Rational) = exp(p * log(z))
+Base.:^(z::_SymbolicComplex, p::_SymbolicComplex) = exp(p * log(z))
+
+function Base.exp(z::_SymbolicComplex)
+    e = exp(z.re)
+    return _SymbolicComplex(e * cos(z.im), e * sin(z.im))
+end
+function Base.exp2(z::_SymbolicComplex)
+    e = exp2(z.re)
+    t = z.im * log(2)
+    return _SymbolicComplex(e * cos(t), e * sin(t))
+end
+function Base.exp10(z::_SymbolicComplex)
+    e = exp10(z.re)
+    t = z.im * log(10)
+    return _SymbolicComplex(e * cos(t), e * sin(t))
+end
+Base.expm1(z::_SymbolicComplex) = exp(z) - one(z)
+function Base.cis(z::_SymbolicComplex)
+    v = exp(-z.im)
+    return _SymbolicComplex(v * cos(z.re), v * sin(z.re))
+end
+function Base.cispi(z::_SymbolicComplex)
+    v = exp(-π * z.im)
+    return _SymbolicComplex(v * cospi(z.re), v * sinpi(z.re))
+end
+Base.log(z::_SymbolicComplex) = _SymbolicComplex(log(abs(z)), angle(z))
+Base.log1p(z::_SymbolicComplex) = log(one(z) + z)
+function Base.sin(z::_SymbolicComplex)
+    return _SymbolicComplex(sin(z.re) * cosh(z.im), cos(z.re) * sinh(z.im))
+end
+function Base.cos(z::_SymbolicComplex)
+    return _SymbolicComplex(cos(z.re) * cosh(z.im), -sin(z.re) * sinh(z.im))
+end
+function Base.tan(z::_SymbolicComplex)
+    sx, cx, thy = sin(z.re), cos(z.re), tanh(z.im)
+    d = cx^2 + (sx * thy)^2
+    return _SymbolicComplex(sx * cx * (1 - thy^2) / d, thy / d)
+end
+function Base.sinpi(z::_SymbolicComplex)
+    return _SymbolicComplex(sinpi(z.re) * cosh(π * z.im), cospi(z.re) * sinh(π * z.im))
+end
+function Base.cospi(z::_SymbolicComplex)
+    return _SymbolicComplex(cospi(z.re) * cosh(π * z.im), -sinpi(z.re) * sinh(π * z.im))
+end
+function Base.sinc(z::_SymbolicComplex)
+    is_zero = (z.re == 0) & (z.im == 0)
+    z_safe = _SymbolicComplex(
+        ifelse(is_zero, Num(1), z.re), ifelse(is_zero, Num(0), z.im))
+    q = sinpi(z) / _SymbolicComplex(π * z_safe.re, π * z_safe.im)
+    return _SymbolicComplex(ifelse(is_zero, Num(1), q.re), ifelse(is_zero, Num(0), q.im))
+end
+function Base.sinh(z::_SymbolicComplex)
+    return _SymbolicComplex(sinh(z.re) * cos(z.im), cosh(z.re) * sin(z.im))
+end
+function Base.cosh(z::_SymbolicComplex)
+    return _SymbolicComplex(cosh(z.re) * cos(z.im), sinh(z.re) * sin(z.im))
+end
+function Base.tanh(z::_SymbolicComplex)
+    thx, sy, cy = tanh(z.re), sin(z.im), cos(z.im)
+    d = cy^2 + (thx * sy)^2
+    return _SymbolicComplex(thx / d, sy * cy * (1 - thx^2) / d)
+end
+function Base.sqrt(z::_SymbolicComplex)
+    r = abs(z)
+    w = sqrt(r / 2 + abs(z.re) / 2)
+    w_safe = ifelse(w == 0, Num(1), w)
+    q = ifelse(w == 0, Num(0), z.im / (2 * w_safe))
+    re_part = ifelse(z.re >= 0, w, abs(q))
+    im_part = ifelse(z.re >= 0, q, ifelse(z.im >= 0, w, -w))
+    return _SymbolicComplex(re_part, im_part)
+end
+
 function _sindy_equations(b::Union{AbstractBasis, Chain}, coefficients::AbstractArray)
     Base.require_one_based_indexing(coefficients)
     T_coeff = _element_type(coefficients)
@@ -736,6 +883,17 @@ function _sindy_equations(b::Union{AbstractBasis, Chain}, coefficients::Abstract
             Random.Xoshiro(0), GlorotUniform(), b, CPU(), T_tmpl)
         _, layout = flatten(T_tmpl, ps_template)
         part = parameter_partition(b, ps_template)
+        if ET_sym === Complex{Num}
+            θ_sym = Vector{_SymbolicComplex}(undef, n_p)
+            for k in 1:n_p
+                c = coefficients[k]
+                θ_sym[k] = (k in part.linear && iszero(c)) ? zero(_SymbolicComplex) :
+                           _SymbolicComplex(c)
+            end
+            ps_sym = unflatten(layout, θ_sym)
+            raw = b(collect(z), ps_sym)
+            return Complex{Num}[Complex{Num}(real(v), imag(v)) for v in raw]
+        end
         θ_sym = Vector{ET_sym}(undef, n_p)
         for k in 1:n_p
             c = coefficients[k]

@@ -435,6 +435,47 @@ function _residual_at_roundoff_floor(
     return true
 end
 
+# Check whether a `STALLED` nonlinear least-squares iterate sits at the floating-point
+# stationarity floor of `r = (Δx_model - (x₁ - x₀)) / √N`. Because `Δx_model - (x₁ - x₀)`
+# cancels `O(‖x₁ - x₀‖)` terms down to `‖r‖`, the residual norm carries `O(eps(R) * max(Δx_rms, ‖r‖))`
+# evaluation noise; once the steepest-descent predicted norm reduction `½ * gradratio² * ‖r‖`
+# falls below that noise floor, line-search/trust-region ratios cannot resolve further progress.
+function _stationary_at_roundoff_floor(
+        gradratio::Real, r_sol::AbstractVector{T},
+        xs::Vector{Vector{T}}, ys::Vector{Vector{T}}) where {T}
+    R = real(T)
+    g = R(gradratio)
+    (isfinite(g) && g ≥ zero(R) && g ≤ R(0.05)) || return false
+    all(isfinite, r_sol) || return false
+    r_norm = LinearAlgebra.norm(r_sol)
+    (isfinite(r_norm) && r_norm > zero(R)) || return false
+    # Compute `Δx_rms = √(∑ ‖x₁ - x₀‖₂² / N)` with max-scaling so extreme snapshots cannot overflow.
+    smax = zero(R)
+    @inbounds for (x₀, x₁) in zip(xs, ys)
+        for k in eachindex(x₀, x₁)
+            d = x₁[k] - x₀[k]
+            ad = max(abs(R(real(d))), abs(R(imag(d))))
+            isfinite(ad) || return false
+            ad > smax && (smax = ad)
+        end
+    end
+    Δx_rms = if smax > zero(R)
+        sq = zero(R)
+        @inbounds for (x₀, x₁) in zip(xs, ys)
+            for k in eachindex(x₀, x₁)
+                d = (x₁[k] - x₀[k]) / smax
+                sq += abs2(d)
+            end
+        end
+        smax * sqrt(sq / R(length(xs)))
+    else
+        zero(R)
+    end
+    isfinite(Δx_rms) || return false
+    scale = max(Δx_rms, r_norm)
+    return R(0.5) * g * g ≤ R(4) * eps(R) * (scale / r_norm)
+end
+
 @inline function _get_dual_scratch(
         cache::Dict{DataType, Any}, ::Type{ET}, nd::Int) where {ET}
     bufs = get(cache, ET, nothing)
@@ -779,7 +820,8 @@ function _solve_hamiltonian_pass(
     # Bypass optimisation only when `y = 0` achieves an exact zero residual (its ridge tail
     # `sγ * y0` is also identically zero, so `y = 0` is globally optimal). Any nonzero residual
     # runs the nonlinear solver; if `NonlinearLeastSquaresSolver` stalls after reaching the
-    # per-coordinate floating-point cancellation floor without worsening `‖r‖`, accept `y_sol`.
+    # per-coordinate round-off floor or the floating-point stationarity floor without worsening
+    # `‖r‖`, accept `y_sol`.
     y0 = zeros(T, n_free)
     r0 = out_len ≥ n_free ? constrained_residual!(Vector{T}(undef, out_len), y0, nothing) :
          nothing
@@ -796,8 +838,12 @@ function _solve_hamiltonian_pass(
             accepted_floor = false
             if status.code == STALLED && r0 !== nothing && all(isfinite, x_sol)
                 r_sol = constrained_residual!(Vector{T}(undef, out_len), x_sol, nothing)
-                accepted_floor = _residual_at_roundoff_floor(r_sol, xs_T, ys_T) &&
-                                 LinearAlgebra.norm(r_sol) ≤ LinearAlgebra.norm(r0)
+                r_norm = LinearAlgebra.norm(r_sol)
+                accepted_floor = isfinite(r_norm) &&
+                                 r_norm ≤ LinearAlgebra.norm(r0) &&
+                                 (_residual_at_roundoff_floor(r_sol, xs_T, ys_T) ||
+                                  _stationary_at_roundoff_floor(
+                                     status.gradratio, r_sol, xs_T, ys_T))
             end
             accepted_floor ||
                 error("NonlinearLeastSquaresSolver did not converge: " *

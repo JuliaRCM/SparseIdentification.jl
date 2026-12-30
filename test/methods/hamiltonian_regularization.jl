@@ -444,6 +444,58 @@ end
         @test !SparseIdentification._residual_at_roundoff_floor(
             fill(T(4) * eps(T), 32), xs_rf, ys_rf)
 
+        # `_stationary_at_roundoff_floor` accepts cancellation-floor stalls and rejects genuine stalls.
+        xs_st = [T[T(4.0), T(0.25)] for _ in 1:16]
+        ys_st = [T[T(4.0) + T(0.01) * T(0.25), T(0.25) - T(0.01) * T(4.0)] for _ in 1:16]
+        r_cancel = fill(T(1e-7), 32)
+        @test SparseIdentification._stationary_at_roundoff_floor(
+            T(2) * sqrt(eps(T)), r_cancel, xs_st, ys_st)
+        @test !SparseIdentification._stationary_at_roundoff_floor(
+            T(0.01), fill(T(0.05), 32), xs_st, ys_st)
+        @test !SparseIdentification._stationary_at_roundoff_floor(
+            T(0.1), r_cancel, xs_st, ys_st)
+        @test !SparseIdentification._stationary_at_roundoff_floor(
+            T(-1e-8), r_cancel, xs_st, ys_st)
+        @test !SparseIdentification._stationary_at_roundoff_floor(
+            T(NaN), r_cancel, xs_st, ys_st)
+        @test !SparseIdentification._stationary_at_roundoff_floor(
+            T(2) * sqrt(eps(T)), vcat(T[T(Inf)], fill(T(1e-7), 31)), xs_st, ys_st)
+        # Empty snapshots fall back to `scale = r_norm` and still test `½ g² ≤ 4 ε`.
+        @test !SparseIdentification._stationary_at_roundoff_floor(
+            T(0.05), T[T(10.0), T(10.0)], Vector{T}[], Vector{T}[])
+        @test SparseIdentification._stationary_at_roundoff_floor(
+            zero(T), T[T(10.0), T(10.0)], Vector{T}[], Vector{T}[])
+        # Overflow safety on extreme-scale snapshots (`abs2(Δx)` would overflow without scaling).
+        big_sc = T === Float32 ? Float32(1e25) : 1e200
+        xs_big = [T[zero(T), zero(T)]]
+        ys_big = [T[big_sc, big_sc]]
+        @test SparseIdentification._stationary_at_roundoff_floor(
+            sqrt(eps(T)), T[big_sc * T(1e-4), big_sc * T(1e-4)], xs_big, ys_big)
+        @test !SparseIdentification._stationary_at_roundoff_floor(
+            T(0.02), T[big_sc, big_sc], xs_big, ys_big)
+
+        # Continuous-flow harmonic oscillator snapshots (irreducible O(Δt³)/O(Δt⁵) discretisation
+        # residual) converge cleanly with both ImplicitMidpointStep and Gauss2Step (#62).
+        c_ex = cos(Float64(Δt))
+        s_ex = sin(Float64(Δt))
+        exact_flow(v) = T[T(c_ex * Float64(v[1]) + s_ex * Float64(v[2])),
+            T(-s_ex * Float64(v[1]) + c_ex * Float64(v[2]))]
+        for stepper_ex in (ImplicitMidpointStep(), Gauss2Step())
+            for seed_ex in (1, 6, 8, 11)
+                rng_ex = MersenneTwister(seed_ex)
+                x_cf = [T[T(4.0) * T(randn(rng_ex)), T(0.25) * T(randn(rng_ex))]
+                        for _ in 1:40]
+                y_cf = [exact_flow(v) for v in x_cf]
+                res_cf = identify(TrajectoryData(x_cf, y_cf, Δt),
+                    HamiltonianSINDy(λ = T(0.05), integrator_timestep = Δt, polyorder = 2,
+                        normalize_columns = true, γ = T(1e-7), stepper = stepper_ex);
+                    constraints = LinearConstraints(C_comb, d_comb))
+                a_cf = parameters(res_cf)
+                @test eltype(a_cf) === T
+                @test isapprox(a_cf, T[0, 0, 0.5, 0, 0.5]; atol = tol)
+            end
+        end
+
         # Mixed-scale snapshots with a huge equilibrium state must not falsely trigger the
         # round-off-floor early exit under redundant constraints.
         big_val = T === Float32 ? Float32(1e6) : 1e14

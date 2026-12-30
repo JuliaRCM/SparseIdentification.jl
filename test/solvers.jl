@@ -1185,15 +1185,15 @@ end
     @test SparseIdentification._safe_scale_exponent([ldexp(1.0, 500), ldexp(1.0, 490)]) ==
           (500, true)
 
-    # Float32 extreme-span diagonal system does not silently drop the small diagonal entry
-    # and report convergence to a corrupted solution (vector and matrix RHS).
+    # Float32 extreme-span diagonal system skips lossy power-of-two scaling under default
+    # options and recovers the exact solution (vector and matrix RHS) with undamped GaussNewton;
+    # applying lossy 2^-120 scaling erases the small diagonal entry to zero and turns the system singular.
     A_f32_lossy = Float32[ldexp(1.0f0, 120) 0.0f0; 0.0f0 ldexp(1.0f0, -30)]
     b_f32_lossy = Float32[ldexp(1.0f0, 120), ldexp(1.0f0, -30)]
     B_f32_lossy = hcat(b_f32_lossy, b_f32_lossy)
-    @test_throws r"^NonlinearLeastSquaresSolver did not converge:" solve(
-        A_f32_lossy, b_f32_lossy, NonlinearLeastSquaresSolver())
-    @test_throws r"^NonlinearLeastSquaresSolver did not converge:" solve(
-        A_f32_lossy, B_f32_lossy, NonlinearLeastSquaresSolver())
+    solver_gn = NonlinearLeastSquaresSolver(; method = GaussNewton())
+    @test solve(A_f32_lossy, b_f32_lossy, solver_gn) == Float32[1.0, 1.0]
+    @test solve(A_f32_lossy, B_f32_lossy, solver_gn) == Float32[1.0 1.0; 1.0 1.0]
 end
 
 @testset "LinearConstraints, fixed, exclude, and vcat" begin
