@@ -821,7 +821,8 @@ function _solve_hamiltonian_pass(
     # Bypass optimisation only when `y = 0` achieves an exact zero residual (its ridge tail
     # `sγ * y0` is also identically zero, so `y = 0` is globally optimal). Any nonzero residual
     # runs the nonlinear solver; if `NonlinearLeastSquaresSolver` stalls after reaching the
-    # per-coordinate floating-point cancellation floor without worsening `‖r‖`, accept `y_sol`.
+    # per-coordinate round-off floor or the floating-point stationarity floor without worsening
+    # `‖r‖`, accept `y_sol`.
     y0 = zeros(T, n_free)
     r0 = out_len ≥ n_free ? constrained_residual!(Vector{T}(undef, out_len), y0, nothing) :
          nothing

@@ -1279,11 +1279,11 @@ end
         @test length(eqs_pc) == 2
         @test isequal(equations(SINDyVectorField(res_pc)), eqs_pc)
 
-        # Complex parametric Chain with trigonometric/hyperbolic DictionaryLayer ops (#93).
+        # Complex parametric Chain with trigonometric, hyperbolic, log, and sqrt DictionaryLayer ops (#93).
         ch_trig = NestedSymbolicChain(
-            PolynomialLayer(2, 1), Linear(2, 7),
-            DictionaryLayer(7, (exp, sin, cos, tan, sinh, cosh, tanh)),
-            Linear(7, 2))
+            PolynomialLayer(2, 1), Linear(2, 9),
+            DictionaryLayer(9, (exp, sin, cos, tan, sinh, cosh, tanh, log, sqrt)),
+            Linear(9, 2))
         θ_trig = T[Complex{R}(R(0.15) * ((k % 5) - 2) + R(0.11),
                        R(0.09) * ((k % 3) - 1) - R(0.07))
                    for k in 1:parameterlength(ch_trig)]
@@ -1355,7 +1355,7 @@ end
     @test isapprox(θ_a[5], -1.3; atol = 1e-8)
     @test θ_a[6] === 0.0
 
-    # BigFloat Case-A VariableProjection with SVDFactorization() (#102, GeometricSolvers >= 0.1.11).
+    # BigFloat Case-A VariableProjection with SVDFactorization() (#102).
     x1_bf = reshape(BigFloat.(collect(range(-1.5, 1.5; length = 50))), 1, :)
     dx1_bf = BigFloat(2.5) .* exp.(BigFloat(-0.7) .* x1_bf) .-
              BigFloat(1.3) .* sin.(BigFloat(1.8) .* x1_bf)
