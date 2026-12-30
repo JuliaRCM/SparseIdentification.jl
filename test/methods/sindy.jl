@@ -1278,6 +1278,30 @@ end
         @test eqs_pc isa Vector{Complex{Num}}
         @test length(eqs_pc) == 2
         @test isequal(equations(SINDyVectorField(res_pc)), eqs_pc)
+
+        # Complex parametric Chain with trigonometric/hyperbolic DictionaryLayer ops (#93).
+        ch_trig = NestedSymbolicChain(
+            PolynomialLayer(2, 1), Linear(2, 7),
+            DictionaryLayer(7, (exp, sin, cos, tan, sinh, cosh, tanh)),
+            Linear(7, 2))
+        θ_trig = T[Complex{R}(R(0.15) * ((k % 5) - 2) + R(0.11),
+                       R(0.09) * ((k % 3) - 1) - R(0.07))
+                   for k in 1:parameterlength(ch_trig)]
+        res_trig = SINDyResult(SINDy(ch_trig), θ_trig)
+        vf_trig = SINDyVectorField(res_trig)
+        eqs_trig = equations(res_trig)
+        @test eqs_trig isa Vector{Complex{Num}}
+        @test length(eqs_trig) == 2
+        @test isequal(equations(vf_trig), eqs_trig)
+        zv_c = R[R(0.7), R(-0.4)]
+        dy_c = zeros(T, 2)
+        vf_trig(dy_c, zv_c)
+        subs_c = Dict(z_sym[1] => zv_c[1], z_sym[2] => zv_c[2])
+        eq_vals_c = [T(
+                         R(Symbolics.value(substitute(real(e), subs_c; fold = Val(true)))),
+                         R(Symbolics.value(substitute(imag(e), subs_c; fold = Val(true)))))
+                     for e in eqs_trig]
+        @test isapprox(eq_vals_c, dy_c; rtol = 8 * eps(R), atol = 8 * eps(R))
     end
 
     # Abstract-eltype Number containers holding complex entries return Vector{Complex{Num}}.
@@ -1330,6 +1354,21 @@ end
     @test isapprox(θ_a[4], 2.5; atol = 1e-8)
     @test isapprox(θ_a[5], -1.3; atol = 1e-8)
     @test θ_a[6] === 0.0
+
+    # BigFloat Case-A VariableProjection with SVDFactorization() (#102, GeometricSolvers >= 0.1.11).
+    x1_bf = reshape(BigFloat.(collect(range(-1.5, 1.5; length = 50))), 1, :)
+    dx1_bf = BigFloat(2.5) .* exp.(BigFloat(-0.7) .* x1_bf) .-
+             BigFloat(1.3) .* sin.(BigFloat(1.8) .* x1_bf)
+    res_bf = identify(
+        SINDyData(x1_bf, dx1_bf), SINDy(chain_a; λ = BigFloat(0.1), nloops = 5);
+        initial_params = BigFloat[-0.5, 1.5, 0.9, 0.0, 0.0, 0.0])
+    θ_bf = parameters(res_bf)
+    @test eltype(θ_bf) === BigFloat
+    @test isapprox(θ_bf[1], BigFloat(-0.7); atol = BigFloat(1e-60))
+    @test isapprox(θ_bf[2], BigFloat(1.8); atol = BigFloat(1e-60))
+    @test isapprox(θ_bf[4], BigFloat(2.5); atol = BigFloat(1e-60))
+    @test isapprox(θ_bf[5], BigFloat(-1.3); atol = BigFloat(1e-60))
+    @test θ_bf[6] == zero(BigFloat)
 
     # Case C (empty linear partition).
     chain_c = NestedSymbolicChain(

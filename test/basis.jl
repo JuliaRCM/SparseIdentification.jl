@@ -143,13 +143,12 @@ end
         xv = X[:, 1]
         xvecs = [X[:, j] for j in axes(X, 2)]
 
-        exp_rate = T <: Union{Float32, ComplexF32} ? R(-0.7) : R(-0.6)
         bases_list = (
             PolynomialBasis(0),
             PolynomialBasis(1),
             PolynomialBasis(2),
             TrigonometricBasis(2),
-            ExponentialBasis(; rates = (exp_rate,)),
+            ExponentialBasis(; rates = (R(-0.7),)),
             LogarithmicBasis(),
             RationalBasis(; powers = (1, 2)),
             CompoundBasis(polyorder = 2, trigonometric = 1)
