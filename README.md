@@ -1,48 +1,29 @@
-# SparseIdentification
+# SparseIdentification.jl
 
 [![Stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://JuliaRCM.github.io/SparseIdentification.jl/stable/)
 [![Latest](https://img.shields.io/badge/docs-latest-blue.svg)](https://JuliaRCM.github.io/SparseIdentification.jl/latest/)
 [![Build Status](https://github.com/JuliaRCM/SparseIdentification.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/JuliaRCM/SparseIdentification.jl/actions/workflows/CI.yml?query=branch%3Amain)
 [![Coverage](https://codecov.io/gh/JuliaRCM/SparseIdentification.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/JuliaRCM/SparseIdentification.jl)
 
+Data-driven discovery of governing equations for dynamical systems in Julia, with
+structure-preserving formulations for canonical Hamiltonian, general Poisson, metriplectic
+(GENERIC), and purely dissipative gradient-flow systems.
 
-## Development
+Given measurements of a dynamical system's state, `SparseIdentification.jl` recovers compact
+governing equations by selecting active terms from a symbolic library of candidate functions or
+an `AbstractNeuralNetworks.Chain`. For conservative systems, `HamiltonianSINDy` identifies the
+scalar Hamiltonian $H(z)$ and derives the vector field $\dot{z} = B(z)\nabla H(z)$ directly from
+it, so energy conservation holds by construction for every candidate model rather than by soft
+penalisation. For coupled conservative–dissipative systems and gradient flows,
+`MetriplecticSINDy` jointly identifies scalar energy $H(z)$ and entropy $S(z)$ potentials
+generating $\dot{z} = P(z)\nabla H(z) + G(z)\nabla S(z)$ with optional active-support degeneracy
+enforcement.
 
-### Git hooks
+See the [documentation](https://JuliaRCM.github.io/SparseIdentification.jl/latest/)
+([stable](https://JuliaRCM.github.io/SparseIdentification.jl/stable/)) for installation
+instructions, mathematical foundations, tutorials, executed benchmarks, and the API reference.
 
-Two hooks live in `.githooks`. They are **not active in a fresh clone** — `core.hooksPath` is local
-configuration and does not travel with a push — so enable them once per clone:
+## Contributing
 
-```sh
-git config core.hooksPath .githooks
-```
-
-**`pre-commit`** acts on **staged `.jl` files only**, and exits immediately when a commit stages
-none, so a documentation- or workflow-only commit is not slowed down by it:
-
-- **JuliaFormatter `--check`**, honouring this repository's own `.JuliaFormatter.toml` — **blocks**
-  the commit. Formatting is mechanical and always fixable.
-- **`fatou lint`**, when `fatou` is installed — **advisory only**, and deliberately so: its
-  `unused-import` rule does not follow `include`, so it flags the load-bearing imports of every
-  module file.
-- **`using <Package>`**, which catches a syntax error or a broken `include` — **blocks**. Note that
-  this package does not currently load, because `PreallocationTools` moved its `ForwardDiff`
-  methods into an extension, so this check will block a commit that stages a `.jl` file until that
-  is resolved.
-
-**`pre-push`** runs the full test suite with `--check-bounds=auto`, but **only when pushing to
-`main` or `master`**; a topic branch is left to CI. It prints nothing for **10–30 minutes**, which
-looks exactly like a network hang and is not one. If you do interrupt it, check for an orphaned
-Julia process that the killed hook left behind.
-
-Either hook can be bypassed for a single command with `--no-verify`, for a change you know it does
-not apply to:
-
-```sh
-git commit --no-verify
-git push --no-verify
-```
-
-The hooks are generated from one shared copy and are byte-identical across the related
-repositories, so edit them there rather than here — a local edit is silently undone by the next
-install.
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and git
+hooks.
