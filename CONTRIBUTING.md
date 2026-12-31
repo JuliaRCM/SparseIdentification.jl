@@ -77,10 +77,15 @@ file that also has unstaged changes, because the stages read files on disk. It r
   (`s == Unicode.normalize(s, :NFC)`). Characters without a precomposed code point (`q̇`, `v̄`, `f̄`)
   remain two code points in NFC. The script `githooks/nfc.jl` from the shared hook set normalises a
   file (`julia --startup-file=no nfc.jl --apply <files>`).
-- **ast-grep** (stage 2.7), on staged `.jl` files, when `ast-grep` is on `PATH` and a
-  `sgconfig.yml` lies in the repository root or a directory above it (60 s limit): **blocks** on
-  `error`-severity hits on lines added by the commit, and is **advisory** on existing lines and on
-  `warning` or `hint` hits. Skipped when `ast-grep` or `sgconfig.yml` is absent.
+- **ast-grep** (stage 2.7), on staged `.jl` files, when `ast-grep` is on `PATH` and a trusted
+  configuration is available (60 s limit): **blocks** on `error`-severity hits on lines added by
+  the commit, and is **advisory** on existing lines and on `warning` or `hint` hits. A non-empty
+  `RESEARCH_HARNESS_AST_GREP_CONFIG` takes precedence and must be an absolute path to a
+  configuration file resolving outside the checkout; an invalid override skips the stage without
+  falling back to a parent configuration. Otherwise, the hook uses the nearest `sgconfig.yml` in a
+  directory strictly above the checkout (ignoring any `sgconfig.yml` inside the checkout) whose
+  resolved path lies outside the checkout. Skipped when `ast-grep` or a valid trusted configuration
+  is absent.
 - **Package load** (stage 3), when a `.jl` file is staged or deleted (600 s limit): **blocks** when
   `using SparseIdentification` fails in a fresh Julia process (such as on a syntax error or broken
   `include`).
