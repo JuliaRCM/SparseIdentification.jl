@@ -1,5 +1,49 @@
 # Contributing
 
+## Development setup
+
+`SparseIdentification.jl` requires Julia 1.13 or later.
+
+Clone the repository and instantiate the package environment:
+
+```sh
+git clone https://github.com/JuliaRCM/SparseIdentification.jl.git
+cd SparseIdentification.jl
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
+```
+
+### Running tests
+
+Run the default test suite (`core` and `slow` groups) with `--check-bounds=auto`, matching CI:
+
+```sh
+julia --project=. --check-bounds=auto -e 'using Pkg; Pkg.test(; julia_args = ["--check-bounds=auto"])'
+```
+
+To run a single test group (`"core"`, `"slow"`, or `"doctests"`), pass `test_args`:
+
+```sh
+julia --project=. --check-bounds=auto -e 'using Pkg; Pkg.test(; test_args = ["core"], julia_args = ["--check-bounds=auto"])'
+```
+
+### Building the documentation
+
+`docs/Project.toml` references the local checkout through `[sources]`. Instantiate the
+documentation environment and build the manual:
+
+```sh
+julia --project=docs -e 'using Pkg; Pkg.instantiate()'
+julia --project=docs docs/make.jl
+```
+
+### Formatting and changelog entries
+
+- Format modified Julia files with `JuliaFormatter`, which reads this repository's
+  `.JuliaFormatter.toml`.
+- Pull requests that change `src/`, `ext/`, or `Project.toml` outside `[compat]` require a
+  fragment under `changelog.d/` (see [changelog.d/README.md](changelog.d/README.md)) or a
+  `Changelog: none` commit trailer.
+
 ## Git hooks
 
 `.githooks` holds two hooks, `pre-commit` and `pre-push`. Each is a shell launcher that runs its
