@@ -244,7 +244,8 @@ function render_duffing(data, th::ThemeSpec, outdir::String;
         levels = [-0.15, 0.15, 0.45, 0.85], color = th.ref_line, linewidth = 0.9)
     contour!(ax_ph, data.qg, data.pg, data.H_grid;
         levels = [0.0], color = th.sep_line, linestyle = :dash, linewidth = 1.2)
-    lines!(ax_ph, data.qref[1:400], data.pref[1:400];
+    lines!(
+        ax_ph, vcat(data.qref[1:482], data.qref[1]), vcat(data.pref[1:482], data.pref[1]);
         color = th.ref_line, linestyle = :dot, linewidth = 1.2)
     scatter!(ax_ph, [-1.0, 1.0], [0.0, 0.0];
         color = th.well_color, marker = :cross, markersize = 10)

@@ -30,12 +30,12 @@ Identifying a conservative double-well Duffing oscillator from noisy derivative 
 fits unconstrained polynomials to each component of $\dot{z}$ and picks up spurious dissipation
 that causes long-time rollouts to drift off the energy surface, whereas `HamiltonianSINDy`
 identifies a single scalar Hamiltonian $H(q, p)$ and derives $\dot{z} = J\nabla H(z)$ directly,
-staying locked on the double-well orbit with bounded energy error:
+tracking the reference double-well orbit with bounded energy error:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://juliagni.github.io/GeometricFigures.jl/animations/sindy/duffing_sindy_dark.webp">
   <source media="(prefers-color-scheme: light)" srcset="https://juliagni.github.io/GeometricFigures.jl/animations/sindy/duffing_sindy_light.webp">
-  <img alt="Conservative double-well Duffing oscillator discovered from noisy data: HamiltonianSINDy stays locked on the exact double-well orbit with bounded Hamiltonian error, whereas unconstrained classical SINDy drifts off the energy surface." src="https://juliagni.github.io/GeometricFigures.jl/animations/sindy/duffing_sindy_light.webp" width="100%">
+  <img alt="Conservative double-well Duffing oscillator discovered from noisy data: HamiltonianSINDy tracks the reference double-well orbit with bounded true-energy error and conserves its identified Hamiltonian without secular drift, whereas unconstrained classical SINDy drifts off the energy surface." src="https://juliagni.github.io/GeometricFigures.jl/animations/sindy/duffing_sindy_light.webp" width="100%">
 </picture>
 
 Reproduce this animation from the repository root (requiring `img2webp` on `PATH`, or pass
