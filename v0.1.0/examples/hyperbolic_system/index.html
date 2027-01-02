@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Hyperbolic Slow-Manifold System · SparseIdentification.jl</title><meta name="title" content="Hyperbolic Slow-Manifold System · SparseIdentification.jl"/><meta property="og:title" content="Hyperbolic Slow-Manifold System · SparseIdentification.jl"/><meta property="twitter:title" content="Hyperbolic Slow-Manifold System · SparseIdentification.jl"/><meta name="description" content="Documentation for SparseIdentification.jl."/><meta property="og:description" content="Documentation for SparseIdentification.jl."/><meta property="twitter:description" content="Documentation for SparseIdentification.jl."/><meta property="og:url" content="https://JuliaRCM.github.io/SparseIdentification.jl/examples/hyperbolic_system/"/><meta property="twitter:url" content="https://JuliaRCM.github.io/SparseIdentification.jl/examples/hyperbolic_system/"/><link rel="canonical" href="https://JuliaRCM.github.io/SparseIdentification.jl/examples/hyperbolic_system/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">SparseIdentification.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Mathematical Foundations</span><ul><li><a class="tocitem" href="../../theory/hamiltonian_systems/">Hamiltonian and Poisson Systems</a></li><li><a class="tocitem" href="../../theory/sindy/">Sparse Identification</a></li><li><a class="tocitem" href="../../theory/hamiltonian_sindy/">Hamiltonian SINDy</a></li><li><a class="tocitem" href="../../theory/metriplectic_sindy/">Metriplectic SINDy</a></li><li><a class="tocitem" href="../../theory/limitations/">Failure Modes and Scope</a></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../manual/getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../manual/basis/">Basis Libraries and Layers</a></li><li><a class="tocitem" href="../../manual/sparsification/">Regularisation, Threshold Selection, and Ensembles</a></li><li><a class="tocitem" href="../../manual/ecosystem/">JuliaGNI Integration</a></li><li><a class="tocitem" href="../../manual/library/">API Reference</a></li></ul></li><li><span class="tocitem">Examples</span><ul><li><input class="collapse-toggle" id="menuitem-4-1" type="checkbox" checked/><label class="tocitem" for="menuitem-4-1"><span class="docs-label">Classical SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../linear_oscillator/">Linear 2D Oscillator</a></li><li><a class="tocitem" href="../lorenz/">Lorenz Attractor</a></li><li><a class="tocitem" href="../cylinder_wake/">Cylinder Wake</a></li><li class="is-active"><a class="tocitem" href>Hyperbolic Slow-Manifold System</a><ul class="internal"><li><a class="tocitem" href="#Problem-Statement"><span>Problem Statement</span></a></li><li><a class="tocitem" href="#Mathematical-Formulation"><span>Mathematical Formulation</span></a></li><li><a class="tocitem" href="#Identification-Setup"><span>Identification Setup</span></a></li><li><a class="tocitem" href="#Quantitative-Results"><span>Quantitative Results</span></a></li><li><a class="tocitem" href="#Discussion"><span>Discussion</span></a></li></ul></li><li><a class="tocitem" href="../damped_cubic_oscillator/">Damped Cubic Oscillator</a></li><li><a class="tocitem" href="../van_der_pol/">Van der Pol Oscillator</a></li><li><a class="tocitem" href="../hopf_bifurcation/">Parametric Hopf Bifurcation</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-2" type="checkbox"/><label class="tocitem" for="menuitem-4-2"><span class="docs-label">Hamiltonian and Poisson SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../ideal_mass_spring/">Ideal Mass–Spring</a></li><li><a class="tocitem" href="../ideal_pendulum/">Ideal Pendulum</a></li><li><a class="tocitem" href="../nonlinear_oscillator/">Nonlinear Oscillator</a></li><li><a class="tocitem" href="../duffing_oscillator/">Duffing Oscillator</a></li><li><a class="tocitem" href="../toda_lattice/">Toda Lattice</a></li><li><a class="tocitem" href="../point_vortices/">Planar Point Vortices</a></li><li><a class="tocitem" href="../kepler_problem/">Gravitational Kepler Problem</a></li><li><a class="tocitem" href="../charged_particle/">Charged Particle</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-3" type="checkbox"/><label class="tocitem" for="menuitem-4-3"><span class="docs-label">Metriplectic SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../damped_nonlinear_oscillator/">Damped Nonlinear Oscillator</a></li></ul></li></ul></li><li><a class="tocitem" href="../../references/">References</a></li><li><a class="tocitem" href="../../releasenotes/">Release Notes</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Examples</a></li><li><a class="is-disabled">Classical SINDy</a></li><li class="is-active"><a href>Hyperbolic Slow-Manifold System</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Hyperbolic Slow-Manifold System</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/JuliaRCM/SparseIdentification.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/JuliaRCM/SparseIdentification.jl/blob/main/docs/src/examples/hyperbolic_system.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Hyperbolic-Slow-Manifold-System"><a class="docs-heading-anchor" href="#Hyperbolic-Slow-Manifold-System">Hyperbolic Slow-Manifold System</a><a id="Hyperbolic-Slow-Manifold-System-1"></a><a class="docs-heading-anchor-permalink" href="#Hyperbolic-Slow-Manifold-System" title="Permalink"></a></h1><h2 id="Problem-Statement"><a class="docs-heading-anchor" href="#Problem-Statement">Problem Statement</a><a id="Problem-Statement-1"></a><a class="docs-heading-anchor-permalink" href="#Problem-Statement" title="Permalink"></a></h2><p>The two-dimensional nonlinear hyperbolic system is benchmark L1 of <a href="../../references/#LeeTraskStinis2021">LeeTraskStinis2021</a>. It exhibits a two-timescale contraction onto a parabolic slow manifold <span>$y \approx x^2$</span>, where the fast transverse variable relaxes <span>$20\times$</span> faster than the slow coordinate decays. On a single noisy trajectory, finite-difference differentiation amplifies measurement noise above the slow <span>$\dot{x} = \mu x$</span> signal and causes classical derivative regression to threshold the slow equation away completely. This benchmark tests clean recovery, multi-trajectory noisy derivative regression, and single-trajectory <a href="../../manual/library/#SparseIdentification.WeakData"><code>WeakData</code></a> identification against <code>GeometricProblems.HyperbolicSystem</code>.</p><h2 id="Mathematical-Formulation"><a class="docs-heading-anchor" href="#Mathematical-Formulation">Mathematical Formulation</a><a id="Mathematical-Formulation-1"></a><a class="docs-heading-anchor-permalink" href="#Mathematical-Formulation" title="Permalink"></a></h2><p>On state space <span>$q = (x, y)^\top \in \mathbb{R}^2$</span>, <code>GeometricProblems.HyperbolicSystem</code> defines</p><p class="math-container">\[\begin{aligned}
+\dot{x} &amp;= \mu x , \\
+\dot{y} &amp;= \lambda \bigl(y - x^2\bigr) ,
+\end{aligned}\]</p><p>with default eigenvalues <span>$\mu = -0.05$</span> (slow decay along <span>$x$</span>) and <span>$\lambda = -1.0$</span> (fast contraction of <span>$y$</span> toward the nullcline <span>$y = x^2$</span>). For <span>$\lambda \neq 2\mu$</span>, the exact invariant parabolic slow manifold is</p><p class="math-container">\[y = \frac{\lambda}{\lambda - 2\mu}\,x^2 = \frac{10}{9}\,x^2 ,\]</p><p>and <code>GeometricProblems.HyperbolicSystem.exact_solution</code> provides the closed-form solution</p><p class="math-container">\[x(t) = x_0 \mathrm{e}^{\mu t}, \qquad
+y(t) = \left(y_0 - \frac{\lambda}{\lambda - 2\mu} x_0^2\right) \mathrm{e}^{\lambda t}
+     + \frac{\lambda}{\lambda - 2\mu} x_0^2 \mathrm{e}^{2\mu t} .\]</p><p>The governing vector field contains <span>$3$</span> nonzero terms within the <span>$6$</span>-term degree-2 polynomial library <span>$[1,\, x,\, y,\, x^2,\, xy,\, y^2]$</span> per state component.</p><h2 id="Identification-Setup"><a class="docs-heading-anchor" href="#Identification-Setup">Identification Setup</a><a id="Identification-Setup-1"></a><a class="docs-heading-anchor-permalink" href="#Identification-Setup" title="Permalink"></a></h2><p>Three identification regimes are evaluated using <code>CompoundBasis(polyorder = 2)</code> and threshold <span>$\lambda_{\mathrm{thresh}} = 0.02$</span> (below half of the small slow rate <span>$|\mu| = 0.05$</span>):</p><ol><li><strong>Clean single trajectory (<code>SINDyData</code>):</strong> <code>HyperbolicSystem.odeproblem([2.5, 0.0])</code> integrated with <code>RK4()</code> over <span>$t \in [0, 30]$</span> at <span>$\Delta t = 0.01$</span> (<span>$3001$</span> samples).</li><li><strong>Noisy single trajectory (<code>SINDyData</code> FD versus <code>WeakData</code>):</strong> the same trajectory corrupted by additive Gaussian state noise <span>$\eta = 0.005$</span> (seeded RNG). Central finite differences <span>$(q_{k+1} - q_{k-1}) / (2\Delta t)$</span> are compared against <a href="../../manual/library/#SparseIdentification.WeakData"><code>WeakData</code></a> using <code>WeakTestBasis(order = 4, nsubdomains = 150, points_per_subdomain = 41)</code>.</li><li><strong>Noisy multi-trajectory derivative snapshots (<code>SINDyData</code>):</strong> four off-manifold trajectories from <span>$(1.5, 3.0), (-1.5, 0.5), (1.0, -1.0), (-0.8, 2.0)$</span> over <span>$t \in [0, 5]$</span> at <span>$\Delta t = 0.02$</span> with derivative noise <span>$\eta_{\mathrm{der}} = 0.03$</span>.</li></ol><h2 id="Quantitative-Results"><a class="docs-heading-anchor" href="#Quantitative-Results">Quantitative Results</a><a id="Quantitative-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Quantitative-Results" title="Permalink"></a></h2><h3 id="Clean,-Finite-Difference,-Weak,-and-Multi-Trajectory-Recovery"><a class="docs-heading-anchor" href="#Clean,-Finite-Difference,-Weak,-and-Multi-Trajectory-Recovery">Clean, Finite-Difference, Weak, and Multi-Trajectory Recovery</a><a id="Clean,-Finite-Difference,-Weak,-and-Multi-Trajectory-Recovery-1"></a><a class="docs-heading-anchor-permalink" href="#Clean,-Finite-Difference,-Weak,-and-Multi-Trajectory-Recovery" title="Permalink"></a></h3><pre><code class="language-julia hljs">using CairoMakie
+using GeometricEquations: ODEProblem
+using GeometricIntegrators: RK4, integrate
+using GeometricProblems: HyperbolicSystem
+using LinearAlgebra: norm
+using Random
+using SparseIdentification
+
+include(joinpath(pkgdir(SparseIdentification), &quot;docs&quot;, &quot;plot_helpers.jl&quot;))
+
+params_hs = HyperbolicSystem.default_parameters()
+q0 = [2.5, 0.0]
+tspan = (0.0, 30.0)
+dt = 0.01
+
+sol_ref = integrate(HyperbolicSystem.odeproblem(q0;
+    timespan = tspan, timestep = dt, parameters = params_hs), RK4())
+idx = collect(eachindex(sol_ref.q))
+ts = Float64[sol_ref.t[n] for n in idx]
+X_clean = reduce(hcat, [collect(sol_ref.q[n]) for n in idx])
+
+basis = CompoundBasis(polyorder = 2)
+method = SINDy(basis; λ = 0.02)
+
+# 1. Clean single-trajectory recovery
+res_clean = identify(SINDyData(sol_ref), method)
+
+# 2. Noisy single trajectory (η = 0.005): FD-SINDy vs WeakData
+X_noisy = X_clean .+ 0.005 .* randn(MersenneTwister(405), size(X_clean))
+dX_fd = (X_noisy[:, 3:end] .- X_noisy[:, 1:(end - 2)]) ./ (2 * dt)
+res_fd = identify(SINDyData(X_noisy[:, 2:(end - 1)], dX_fd), method)
+
+tb = WeakTestBasis(order = 4, nsubdomains = 150, points_per_subdomain = 41)
+res_wk = identify(WeakData(ts, X_noisy), method; test_basis = tb)
+
+# 3. Multi-trajectory off-manifold noisy derivative snapshots
+Z_m_cols = Vector{Vector{Float64}}()
+dZ_m_cols = Vector{Vector{Float64}}()
+for ic in ([1.5, 3.0], [-1.5, 0.5], [1.0, -1.0], [-0.8, 2.0])
+    s = integrate(HyperbolicSystem.odeproblem(ic;
+        timespan = (0.0, 5.0), timestep = 0.02, parameters = params_hs), RK4())
+    sd = SINDyData(s)
+    for j in 1:nsamples(sd)
+        push!(Z_m_cols, sd.x[j])
+        push!(dZ_m_cols, sd.ẋ[j])
+    end
+end
+Z_multi = reduce(hcat, Z_m_cols)
+dZ_multi = reduce(hcat, dZ_m_cols) .+ 0.03 .* randn(MersenneTwister(402), size(Z_multi))
+res_multi = identify(SINDyData(Z_multi, dZ_multi), method)
+
+Ξ_true = zeros(6, 2)
+Ξ_true[2, 1] = params_hs.μ
+Ξ_true[3, 2] = params_hs.λ
+Ξ_true[4, 2] = -params_hs.λ
+
+(
+    clean = (nterms = nterms(res_clean), max_err = maximum(abs, parameters(res_clean) - Ξ_true)),
+    fd = (nterms = nterms(res_fd), eqs = equations(res_fd)),
+    weak = (nterms = nterms(res_wk), max_err = round(maximum(abs, parameters(res_wk) - Ξ_true); digits = 4),
+            eqs = equations(res_wk)),
+    multi = (nterms = nterms(res_multi), max_err = round(maximum(abs, parameters(res_multi) - Ξ_true); digits = 4))
+)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(clean = (nterms = 3, max_err = 3.3306690738754696e-16), fd = (nterms = 2, eqs = Symbolics.Num[0, -<span class="sgr34">0.9984526599787811</span>z₂ + <span class="sgr34">0.9985274194372664</span>(z₁^<span class="sgr34">2</span>)]), weak = (nterms = 3, max_err = 0.0005, eqs = Symbolics.Num[<span class="sgr34">-0.05037436796735129</span>z₁, -<span class="sgr34">1.0004797592925996</span>z₂ + <span class="sgr34">1.0004643582302875</span>(z₁^<span class="sgr34">2</span>)]), multi = (nterms = 3, max_err = 0.0024))</code></pre><p>On clean data, all <span>$3$</span> coefficients are recovered to <span>$\sim 10^{-15}$</span>. On the noisy single trajectory (<span>$\eta = 0.005$</span> at <span>$\Delta t = 0.01$</span>), central differences inflate state noise to derivative standard deviation <span>$\eta / (\sqrt{2}\,\Delta t) \approx 0.35$</span> — seven times larger than the slow rate <span>$|\mu| = 0.05$</span> — causing <code>FD-SINDy</code> to drop <span>$\dot{x} = \mu x$</span> completely (<span>$\dot{x} = 0$</span>). <a href="../../manual/library/#SparseIdentification.WeakData"><code>WeakData</code></a> integrates out the high-frequency noise on the identical trajectory and recovers all <span>$3$</span> terms to within <span>$5 \times 10^{-4}$</span>.</p><h3 id="Slow-Manifold-Phase-Portrait-and-Trajectory-Comparison"><a class="docs-heading-anchor" href="#Slow-Manifold-Phase-Portrait-and-Trajectory-Comparison">Slow-Manifold Phase Portrait and Trajectory Comparison</a><a id="Slow-Manifold-Phase-Portrait-and-Trajectory-Comparison-1"></a><a class="docs-heading-anchor-permalink" href="#Slow-Manifold-Phase-Portrait-and-Trajectory-Comparison" title="Permalink"></a></h3><pre><code class="language-julia hljs">q0_test = [1.4, 3.0]
+tspan_t = (0.0, 20.0)
+dt_t = 0.02
+
+sol_t_ref = integrate(HyperbolicSystem.odeproblem(q0_test;
+    timespan = tspan_t, timestep = dt_t, parameters = params_hs), RK4())
+sol_t_fd = integrate(ODEProblem(res_fd, tspan_t, dt_t, q0_test), RK4())
+sol_t_wk = integrate(ODEProblem(res_wk, tspan_t, dt_t, q0_test), RK4())
+
+idx_t = collect(eachindex(sol_t_ref.q))
+ts_t = Float64[sol_t_ref.t[n] for n in idx_t]
+X_t_ref = reduce(hcat, [collect(sol_t_ref.q[n]) for n in idx_t])
+X_t_fd = reduce(hcat, [collect(sol_t_fd.q[n]) for n in idx_t])
+X_t_wk = reduce(hcat, [collect(sol_t_wk.q[n]) for n in idx_t])
+
+# Verify RK4 reference against closed-form exact_solution
+exact_err = maximum(norm(X_t_ref[:, k] - HyperbolicSystem.exact_solution(ts_t[k], q0_test, params_hs))
+                    for k in eachindex(ts_t))
+@assert exact_err &lt; 1e-9
+
+apply_monograph_theme!()
+fig = Figure(size = (920, 410))
+
+# Panel (a): Phase-space attraction onto the slow manifold
+x_grid = range(-1.6, 1.6; length = 200)
+c_sm = params_hs.λ / (params_hs.λ - 2 * params_hs.μ)
+
+ax_p = Axis(fig[1, 1];
+    xlabel = L&quot;Slow coordinate $x$&quot;,
+    ylabel = L&quot;Fast coordinate $y$&quot;,
+    title = &quot;(a) Phase-space attraction to slow manifold&quot;)
+lines!(ax_p, collect(x_grid), collect(x_grid) .^ 2;
+    color = (MONOGRAPH_PALETTE.grey, 0.75), linestyle = :dot, linewidth = 1.5,
+    label = L&quot;$y$-nullcline $y = x^2$&quot;)
+lines!(ax_p, collect(x_grid), c_sm .* (collect(x_grid) .^ 2);
+    color = MONOGRAPH_PALETTE.bluish_green, linestyle = :dashdot, linewidth = 1.5,
+    label = L&quot;Slow manifold $y = \frac{10}{9} x^2$&quot;)
+for ic_bg in ([-1.4, 3.0], [-1.3, -0.5], [1.3, -0.5])
+    s_bg = integrate(HyperbolicSystem.odeproblem(ic_bg;
+        timespan = tspan_t, timestep = 0.05, parameters = params_hs), RK4())
+    idx_b = collect(eachindex(s_bg.q))
+    lines!(ax_p, [s_bg.q[n][1] for n in idx_b], [s_bg.q[n][2] for n in idx_b];
+        color = (MONOGRAPH_PALETTE.grey, 0.35), linewidth = 1.0)
+end
+lines!(ax_p, vec(X_t_ref[1, :]), vec(X_t_ref[2, :]);
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.2, label = &quot;Reference&quot;)
+lines!(ax_p, vec(X_t_wk[1, :]), vec(X_t_wk[2, :]);
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.8,
+    label = &quot;Weak SINDy (3 terms)&quot;)
+lines!(ax_p, vec(X_t_fd[1, :]), vec(X_t_fd[2, :]);
+    color = MONOGRAPH_PALETTE.vermilion, linestyle = :dot, linewidth = 2.0,
+    label = &quot;FD-SINDy (2 terms, slow mode lost)&quot;)
+Legend(fig[2, 1], ax_p; orientation = :horizontal, nbanks = 3,
+    tellheight = true, tellwidth = false)
+
+# Panel (b): Time traces x(t) and y(t)
+ax_t = Axis(fig[1, 2];
+    xlabel = L&quot;Time $t$&quot;,
+    ylabel = L&quot;State components $x(t),\, y(t)$&quot;,
+    title = &quot;(b) Slow and fast coordinate evolution&quot;)
+lines!(ax_t, ts_t, vec(X_t_ref[1, :]);
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.0, label = &quot;Reference (x, y)&quot;)
+lines!(ax_t, ts_t, vec(X_t_ref[2, :]);
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.0)
+lines!(ax_t, ts_t, vec(X_t_wk[1, :]);
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.7,
+    label = &quot;Weak SINDy (x, y)&quot;)
+lines!(ax_t, ts_t, vec(X_t_wk[2, :]);
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.7)
+lines!(ax_t, ts_t, vec(X_t_fd[1, :]);
+    color = MONOGRAPH_PALETTE.vermilion, linestyle = :dot, linewidth = 1.9,
+    label = &quot;FD-SINDy (stalled at x(t) = x₀)&quot;)
+lines!(ax_t, ts_t, vec(X_t_fd[2, :]);
+    color = MONOGRAPH_PALETTE.vermilion, linestyle = :dot, linewidth = 1.9)
+Legend(fig[2, 2], ax_t; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+save_figure(&quot;hyperbolic_system_orbits.png&quot;, fig)</code></pre><p><img src="../hyperbolic_system_orbits.png" alt="Phase-space attraction onto the parabolic slow manifold and coordinate evolution for the hyperbolic system"/></p><h2 id="Discussion"><a class="docs-heading-anchor" href="#Discussion">Discussion</a><a id="Discussion-1"></a><a class="docs-heading-anchor-permalink" href="#Discussion" title="Permalink"></a></h2><ol><li><strong>Scale separation defeats finite-difference thresholding.</strong> With <span>$|\lambda / \mu| = 20$</span>, even modest state noise <span>$\eta = 0.005$</span> at <span>$\Delta t = 0.01$</span> overwhelms the small slow drift <span>$\dot{x} = -0.05 x$</span> after numerical differentiation. <code>FD-SINDy</code> prunes <span>$\dot{x}$</span> to exact zero, causing the identified trajectory to contract vertically onto <span>$(x_0, x_0^2)$</span> and stall there indefinitely rather than sliding down the slow manifold toward the origin.</li><li><strong>Weak integration resolves both timescales on one trajectory.</strong> Because <a href="../../manual/library/#SparseIdentification.WeakData"><code>WeakData</code></a> transfers the time derivative onto smooth compactly supported test functions <span>$\chi_m&#39;$</span>, high-frequency observation noise averages out over <span>$41$</span>-point windows while the slow decay accumulates cleanly across the <span>$[0, 30]$</span> horizon. Both <span>$\mu = -0.05$</span> and <span>$\lambda = -1.0$</span> are recovered to better than <span>$1\%$</span> relative error, reproducing both the fast transverse transient and the slow drift along <span>$y = \frac{10}{9} x^2$</span>.</li><li><strong>Nullcline versus invariant slow manifold.</strong> The fast nullcline <span>$y = x^2$</span> where <span>$\dot{y} = 0$</span> lies slightly below the true invariant slow manifold <span>$y = \frac{\lambda}{\lambda - 2\mu} x^2 = \frac{10}{9} x^2$</span> because <span>$x(t)$</span> continues to decay while <span>$y$</span> relaxes toward <span>$x(t)^2$</span>. Accurate recovery of both <span>$\mu$</span> and <span>$\lambda$</span> is essential to reproduce this invariant offset; see <a href="../../theory/limitations/#Failure-Modes-and-Scope">Failure Modes and Scope</a> for a broader discussion of scale separation in sparse regression.</li></ol></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../cylinder_wake/">« Cylinder Wake</a><a class="docs-footer-nextpage" href="../damped_cubic_oscillator/">Damped Cubic Oscillator »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Saturday 2 January 2027 12:41">Saturday 2 January 2027</span>. Using Julia version 1.13.6.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

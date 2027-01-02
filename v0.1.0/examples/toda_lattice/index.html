@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Toda Lattice · SparseIdentification.jl</title><meta name="title" content="Toda Lattice · SparseIdentification.jl"/><meta property="og:title" content="Toda Lattice · SparseIdentification.jl"/><meta property="twitter:title" content="Toda Lattice · SparseIdentification.jl"/><meta name="description" content="Documentation for SparseIdentification.jl."/><meta property="og:description" content="Documentation for SparseIdentification.jl."/><meta property="twitter:description" content="Documentation for SparseIdentification.jl."/><meta property="og:url" content="https://JuliaRCM.github.io/SparseIdentification.jl/examples/toda_lattice/"/><meta property="twitter:url" content="https://JuliaRCM.github.io/SparseIdentification.jl/examples/toda_lattice/"/><link rel="canonical" href="https://JuliaRCM.github.io/SparseIdentification.jl/examples/toda_lattice/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">SparseIdentification.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Mathematical Foundations</span><ul><li><a class="tocitem" href="../../theory/hamiltonian_systems/">Hamiltonian and Poisson Systems</a></li><li><a class="tocitem" href="../../theory/sindy/">Sparse Identification</a></li><li><a class="tocitem" href="../../theory/hamiltonian_sindy/">Hamiltonian SINDy</a></li><li><a class="tocitem" href="../../theory/metriplectic_sindy/">Metriplectic SINDy</a></li><li><a class="tocitem" href="../../theory/limitations/">Failure Modes and Scope</a></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../manual/getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../manual/basis/">Basis Libraries and Layers</a></li><li><a class="tocitem" href="../../manual/sparsification/">Regularisation, Threshold Selection, and Ensembles</a></li><li><a class="tocitem" href="../../manual/ecosystem/">JuliaGNI Integration</a></li><li><a class="tocitem" href="../../manual/library/">API Reference</a></li></ul></li><li><span class="tocitem">Examples</span><ul><li><input class="collapse-toggle" id="menuitem-4-1" type="checkbox"/><label class="tocitem" for="menuitem-4-1"><span class="docs-label">Classical SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../linear_oscillator/">Linear 2D Oscillator</a></li><li><a class="tocitem" href="../lorenz/">Lorenz Attractor</a></li><li><a class="tocitem" href="../cylinder_wake/">Cylinder Wake</a></li><li><a class="tocitem" href="../hyperbolic_system/">Hyperbolic Slow-Manifold System</a></li><li><a class="tocitem" href="../damped_cubic_oscillator/">Damped Cubic Oscillator</a></li><li><a class="tocitem" href="../van_der_pol/">Van der Pol Oscillator</a></li><li><a class="tocitem" href="../hopf_bifurcation/">Parametric Hopf Bifurcation</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-2" type="checkbox" checked/><label class="tocitem" for="menuitem-4-2"><span class="docs-label">Hamiltonian and Poisson SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../ideal_mass_spring/">Ideal Mass–Spring</a></li><li><a class="tocitem" href="../ideal_pendulum/">Ideal Pendulum</a></li><li><a class="tocitem" href="../nonlinear_oscillator/">Nonlinear Oscillator</a></li><li><a class="tocitem" href="../duffing_oscillator/">Duffing Oscillator</a></li><li class="is-active"><a class="tocitem" href>Toda Lattice</a><ul class="internal"><li><a class="tocitem" href="#Problem-Statement"><span>Problem Statement</span></a></li><li><a class="tocitem" href="#Mathematical-Formulation"><span>Mathematical Formulation</span></a></li><li><a class="tocitem" href="#Identification-Setup"><span>Identification Setup</span></a></li><li><a class="tocitem" href="#Quantitative-Results"><span>Quantitative Results</span></a></li><li><a class="tocitem" href="#Four-Particle-Periodic-Toda-Lattice"><span>Four-Particle Periodic Toda Lattice</span></a></li><li><a class="tocitem" href="#Discussion"><span>Discussion</span></a></li></ul></li><li><a class="tocitem" href="../point_vortices/">Planar Point Vortices</a></li><li><a class="tocitem" href="../kepler_problem/">Gravitational Kepler Problem</a></li><li><a class="tocitem" href="../charged_particle/">Charged Particle</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-3" type="checkbox"/><label class="tocitem" for="menuitem-4-3"><span class="docs-label">Metriplectic SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../damped_nonlinear_oscillator/">Damped Nonlinear Oscillator</a></li></ul></li></ul></li><li><a class="tocitem" href="../../references/">References</a></li><li><a class="tocitem" href="../../releasenotes/">Release Notes</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Examples</a></li><li><a class="is-disabled">Hamiltonian and Poisson SINDy</a></li><li class="is-active"><a href>Toda Lattice</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Toda Lattice</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/JuliaRCM/SparseIdentification.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/JuliaRCM/SparseIdentification.jl/blob/main/docs/src/examples/toda_lattice.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Toda-Lattice"><a class="docs-heading-anchor" href="#Toda-Lattice">Toda Lattice</a><a id="Toda-Lattice-1"></a><a class="docs-heading-anchor-permalink" href="#Toda-Lattice" title="Permalink"></a></h1><h2 id="Problem-Statement"><a class="docs-heading-anchor" href="#Problem-Statement">Problem Statement</a><a id="Problem-Statement-1"></a><a class="docs-heading-anchor-permalink" href="#Problem-Statement" title="Permalink"></a></h2><p>The Toda lattice is a one-dimensional chain of particles coupled through exponential nearest-neighbour interactions <a href="../../references/#Khan2023">Khan2023</a>. Because the interaction depends solely on pairwise coordinate differences <span>$r = q_{n+1} - q_n$</span>, it tests difference-based symbolic library construction via <a href="../../manual/library/#SparseIdentification.Differences"><code>Differences</code></a> and demonstrates how enforcing a shared scalar Hamiltonian (plus optional translation-invariance constraints via <a href="../../manual/library/#SparseIdentification.LinearConstraints"><code>LinearConstraints</code></a>) eliminates secular energy drift relative to unconstrained classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a>.</p><h2 id="Mathematical-Formulation"><a class="docs-heading-anchor" href="#Mathematical-Formulation">Mathematical Formulation</a><a id="Mathematical-Formulation-1"></a><a class="docs-heading-anchor-permalink" href="#Mathematical-Formulation" title="Permalink"></a></h2><p>For a two-particle chain on canonical phase space <span>$z = (q_1, q_2, p_1, p_2)^\top \in \mathbb{R}^4$</span> with nearest-neighbour separation <span>$r = q_2 - q_1$</span>, the Hamiltonian is</p><p class="math-container">\[H(q, p) = \frac{1}{2}\left(p_1^2 + p_2^2\right) + V(q_2 - q_1),
+\qquad V(r) = \mathrm{e}^{-r} + r - 1.\]</p><p>The normalised Toda potential satisfies <span>$V(0) = 0$</span>, <span>$V&#39;(0) = 0$</span>, and <span>$V&#39;&#39;(0) = 1$</span> (verified in <code>scripts/verify_thesis_examples.jl</code>), so the lattice reduces to unit-stiffness harmonic coupling at small displacements while exponential repulsion dominates under compression (<span>$r &lt; 0$</span>). The canonical equations of motion <span>$\dot{z} = J \nabla H(z)$</span> are</p><p class="math-container">\[\dot{q}_1 = p_1, \qquad \dot{q}_2 = p_2, \qquad
+\dot{p}_1 = 1 - \mathrm{e}^{-(q_2 - q_1)}, \qquad
+\dot{p}_2 = \mathrm{e}^{-(q_2 - q_1)} - 1.\]</p><p>Translation invariance <span>$H(q_1 + c, q_2 + c, p) = H(q_1, q_2, p)$</span> implies exact conservation of total momentum <span>$P = p_1 + p_2$</span> (<span>$\dot{p}_1 + \dot{p}_2 = 0$</span>), and the additive constant <span>$-1$</span> in <span>$V(r)$</span> is a gauge offset that does not enter <span>$\nabla H$</span>.</p><h2 id="Identification-Setup"><a class="docs-heading-anchor" href="#Identification-Setup">Identification Setup</a><a id="Identification-Setup-1"></a><a class="docs-heading-anchor-permalink" href="#Identification-Setup" title="Permalink"></a></h2><p>The scalar Hamiltonian library combines quadratic polynomials with exponential functions of the nearest-neighbour position difference via <a href="../../manual/library/#SparseIdentification.Differences"><code>Differences</code></a><code>(1:2; consecutive = true)</code>, including both <span>$\mathrm{e}^{-(q_2 - q_1)}$</span> and a distractor <span>$\mathrm{e}^{+(q_2 - q_1)}$</span>:</p><p class="math-container">\[\mathcal{B}_H = \texttt{hamiltonian\_basis(polyorder = 2)} \oplus
+\texttt{ExponentialBasis(Differences(1:2; consecutive = true); rates = (-1.0, 1.0))}.\]</p><p>This yields <span>$16$</span> scalar candidate terms (<span>$14$</span> polynomials without the constant plus <span>$2$</span> exponential differences), compared with <span>$17$</span> candidate terms per equation (<span>$68$</span> scalar parameters) for classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a>.</p><p>Three tests are executed with deterministic seeded random number generators on <span>$N = 250$</span> Gaussian states <span>$z \sim \mathcal{N}(0, I_4)$</span>:</p><ol><li><strong>Library expressiveness check:</strong> compile <a href="../../manual/library/#SparseIdentification.hamiltonian_functions"><code>hamiltonian_functions</code></a><code>(hbasis, 2)</code> and verify that substituting the analytical coefficients reproduces the exact canonical vector field to machine precision before any fitting.</li><li><strong>Clean recovery:</strong> <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> on exact derivatives at <span>$\lambda = 0.05$</span>.</li><li><strong>Noisy comparison (<span>$\eta = 0.25$</span>, <span>$\lambda = 0.04$</span>):</strong> unconstrained <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a>, translation-invariant <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> imposing <span>$\partial_{q_1} H + \partial_{q_2} H \equiv 0$</span> across all position-dependent basis terms via <a href="../../manual/library/#SparseIdentification.LinearConstraints"><code>LinearConstraints</code></a>, and unconstrained classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> on the identical noisy dataset.</li></ol><h2 id="Quantitative-Results"><a class="docs-heading-anchor" href="#Quantitative-Results">Quantitative Results</a><a id="Quantitative-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Quantitative-Results" title="Permalink"></a></h2><h3 id="Library-Expressiveness-Check-and-Clean-/-Noisy-Identification"><a class="docs-heading-anchor" href="#Library-Expressiveness-Check-and-Clean-/-Noisy-Identification">Library Expressiveness Check and Clean / Noisy Identification</a><a id="Library-Expressiveness-Check-and-Clean-/-Noisy-Identification-1"></a><a class="docs-heading-anchor-permalink" href="#Library-Expressiveness-Check-and-Clean-/-Noisy-Identification" title="Permalink"></a></h3><pre><code class="language-julia hljs">using CairoMakie
+using GeometricEquations: HODEProblem, ODEProblem
+using GeometricIntegrators: ImplicitMidpoint, RK4, integrate
+using Random
+using SparseIdentification
+using Symbolics
+
+include(joinpath(pkgdir(SparseIdentification), &quot;docs&quot;, &quot;plot_helpers.jl&quot;))
+
+V_toda(r) = exp(-r) + r - 1.0
+H_toda(q, p) = 0.5 * (p[1]^2 + p[2]^2) + V_toda(q[2] - q[1])
+H_toda_prob(t, q, p, params) = H_toda(q, p)
+
+v_toda!(v, t, q, p, params) = (v[1] = p[1]; v[2] = p[2]; v)
+function f_toda!(f, t, q, p, params)
+    e = exp(-(q[2] - q[1]))
+    f[1] = 1.0 - e
+    f[2] = e - 1.0
+    return f
+end
+
+hbasis = hamiltonian_basis(polyorder = 2) ⊕
+         ExponentialBasis(Differences(1:2; consecutive = true); rates = (-1.0, 1.0))
+sbasis = CompoundBasis(polyorder = 2) ⊕
+         ExponentialBasis(Differences(1:2; consecutive = true); rates = (-1.0, 1.0))
+
+# Pre-fit expressiveness check: exact vector field reproduces J∇H to machine precision
+z_sym = Symbolics.variables(:z, 1:4)
+φ_h = basis_functions(hbasis, z_sym)
+hfuns = hamiltonian_functions(hbasis, 2)
+
+a_true = zeros(hfuns.nparam)
+a_true[findfirst(isequal(z_sym[1]), φ_h)] = -1.0
+a_true[findfirst(isequal(z_sym[2]), φ_h)] = 1.0
+a_true[findfirst(isequal(z_sym[3]^2), φ_h)] = 0.5
+a_true[findfirst(isequal(z_sym[4]^2), φ_h)] = 0.5
+a_true[findfirst(isequal(exp(z_sym[1] - z_sym[2])), φ_h)] = 1.0
+
+z_probe = [0.3, -0.7, 1.1, 0.4]
+out_probe = zeros(4)
+hfuns.ż(out_probe, z_probe, a_true)
+e_probe = exp(-(z_probe[2] - z_probe[1]))
+exact_probe = [z_probe[3], z_probe[4], 1.0 - e_probe, e_probe - 1.0]
+expressiveness_err = maximum(abs, out_probe - exact_probe)
+@assert expressiveness_err &lt; 1e-14
+
+# Clean and noisy state-space identification
+rng_z = MersenneTwister(715)
+Z = randn(rng_z, 4, 250)
+dZ = reduce(hcat, [let e = exp(-(z[2] - z[1])); [z[3], z[4], 1.0 - e, e - 1.0] end
+                   for z in eachcol(Z)])
+dZ_noisy = dZ .+ 0.25 .* randn(MersenneTwister(716), size(dZ))
+
+res_h_clean = identify(SINDyData(Z, dZ), HamiltonianSINDy(hbasis; λ = 0.05))
+res_h_noisy = identify(SINDyData(Z, dZ_noisy), HamiltonianSINDy(hbasis; λ = 0.04))
+
+# Full translation-invariance constraint ∂_{q₁} H + ∂_{q₂} H ≡ 0 across all basis terms:
+#   a(q₁) + a(q₂) = 0,  2a(q₁²) + a(q₁q₂) = 0,  a(q₁q₂) + 2a(q₂²) = 0,
+#   a(q₁p₁) + a(q₂p₁) = 0,  a(q₁p₂) + a(q₂p₂) = 0
+idx_term(expr) = findfirst(isequal(expr), φ_h)
+C_trans = zeros(5, nterms(hbasis, 4))
+C_trans[1, idx_term(z_sym[1])] = 1.0
+C_trans[1, idx_term(z_sym[2])] = 1.0
+C_trans[2, idx_term(z_sym[1]^2)] = 2.0
+C_trans[2, idx_term(z_sym[1] * z_sym[2])] = 1.0
+C_trans[3, idx_term(z_sym[1] * z_sym[2])] = 1.0
+C_trans[3, idx_term(z_sym[2]^2)] = 2.0
+C_trans[4, idx_term(z_sym[1] * z_sym[3])] = 1.0
+C_trans[4, idx_term(z_sym[2] * z_sym[3])] = 1.0
+C_trans[5, idx_term(z_sym[1] * z_sym[4])] = 1.0
+C_trans[5, idx_term(z_sym[2] * z_sym[4])] = 1.0
+@assert all(iszero, C_trans * a_true)
+res_hc_noisy = identify(SINDyData(Z, dZ_noisy), HamiltonianSINDy(hbasis; λ = 0.04);
+    constraints = LinearConstraints(C_trans, zeros(5)))
+
+res_s_noisy = identify(SINDyData(Z, dZ_noisy), SINDy(sbasis; λ = 0.04))
+
+(
+    expressiveness_err = expressiveness_err,
+    clean_max_err = maximum(abs, parameters(res_h_clean) - a_true),
+    h_noisy_nterms = nterms(res_h_noisy),
+    hc_noisy_nterms = nterms(res_hc_noisy),
+    s_noisy_nterms = nterms(res_s_noisy),
+    hc_equation = equations(res_hc_noisy),
+    s_equations = equations(res_s_noisy)
+)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(expressiveness_err = 0.0, clean_max_err = 6.661338147750939e-16, h_noisy_nterms = 5, hc_noisy_nterms = 5, s_noisy_nterms = 6, hc_equation = <span class="sgr34">0.999571326129063</span>exp(q₁ - q₂) - <span class="sgr34">0.9943398737668019</span>q₁ + <span class="sgr34">0.9943398737668021</span>q₂ + <span class="sgr34">0.4838495816476427</span>(p₁^<span class="sgr34">2</span>) + <span class="sgr34">0.5051120303296392</span>(p₂^<span class="sgr34">2</span>), s_equations = Symbolics.Num[<span class="sgr34">0.9676991632952859</span>z₃, <span class="sgr34">1.0102240606592792</span>z₄, <span class="sgr34">1.0039285516771392</span> - <span class="sgr34">0.9984175634766786</span>exp(z₁ - z₂), -<span class="sgr34">0.9847511958564655</span> + <span class="sgr34">1.0007250887814483</span>exp(z₁ - z₂)])</code></pre><p>On clean data, <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> recovers all five Hamiltonian terms to machine precision (<span>$\sim 10^{-15}$</span>) and discards the distractor <span>$\mathrm{e}^{+(q_2 - q_1)}$</span>. Under <span>$\eta = 0.25$</span> derivative noise, both <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> models recover the exact five-term support; imposing the five linear translation-invariance constraints (<span>$\partial_{q_1} H + \partial_{q_2} H \equiv 0$</span> across all linear, quadratic-position, and mixed position–momentum monomials, while the exponential difference terms already lie in the kernel) enforces <span>$\dot{p}_1 + \dot{p}_2 \equiv 0$</span> identically for every feasible coefficient vector. Classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a>, by contrast, fits <span>$\dot{p}_1$</span> and <span>$\dot{p}_2$</span> independently, producing unequal constant and exponential force coefficients across the two particles and breaking both Newton&#39;s third law and conservative gradient symmetry.</p><h3 id="Toda-Potential,-Particle-Orbits,-and-Long-Time-Energy-Conservation"><a class="docs-heading-anchor" href="#Toda-Potential,-Particle-Orbits,-and-Long-Time-Energy-Conservation">Toda Potential, Particle Orbits, and Long-Time Energy Conservation</a><a id="Toda-Potential,-Particle-Orbits,-and-Long-Time-Energy-Conservation-1"></a><a class="docs-heading-anchor-permalink" href="#Toda-Potential,-Particle-Orbits,-and-Long-Time-Energy-Conservation" title="Permalink"></a></h3><pre><code class="language-julia hljs">q0 = [-0.4, 0.5]
+p0 = [0.6, -0.6]
+z0 = vcat(q0, p0)
+tspan = (0.0, 80.0)
+Δt = 0.02
+
+sol_ref = integrate(HODEProblem(v_toda!, f_toda!, H_toda_prob, tspan, Δt, q0, p0), ImplicitMidpoint())
+sol_hc = integrate(HODEProblem(res_hc_noisy, tspan, Δt, q0, p0), ImplicitMidpoint())
+sol_s = integrate(ODEProblem(res_s_noisy, tspan, Δt, z0), RK4())
+
+idx = collect(eachindex(sol_ref.q))
+ts = Float64[sol_ref.t[n] for n in idx]
+
+# Extract gauge-shifted identified Toda potential V_id(r) = H_id(0, r, 0, 0) - H_id(0, 0, 0, 0)
+r_grid = range(-1.2, 2.2; length = 200)
+V_true_vals = V_toda.(r_grid)
+a_hc = (a = parameters(res_hc_noisy),)
+H_id_fn = res_hc_noisy.hamiltonian.H
+V_id_0 = H_id_fn(0.0, [0.0, 0.0], [0.0, 0.0], a_hc)
+V_id_vals = [H_id_fn(0.0, [0.0, r], [0.0, 0.0], a_hc) - V_id_0 for r in r_grid]
+
+apply_monograph_theme!()
+fig_po = Figure(size = (900, 400))
+
+ax_v = Axis(fig_po[1, 1];
+    xlabel = L&quot;Relative separation $r = q_2 - q_1$&quot;,
+    ylabel = L&quot;Potential $V(r)$&quot;,
+    title = &quot;(a) Toda interaction potential&quot;)
+lines!(ax_v, collect(r_grid), V_true_vals;
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.2, label = L&quot;True $V(r) = e^{-r} + r - 1$&quot;)
+lines!(ax_v, collect(r_grid), V_id_vals;
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.8,
+    label = L&quot;Identified $V_{\mathrm{id}}(r)$ (noisy)&quot;)
+Legend(fig_po[2, 1], ax_v; orientation = :horizontal, tellheight = true, tellwidth = false)
+
+orb_mask = ts .&lt;= 25.0
+t_orb = ts[orb_mask]
+ax_q = Axis(fig_po[1, 2];
+    xlabel = L&quot;Time $t$&quot;,
+    ylabel = L&quot;Positions $q_1(t),\, q_2(t)$&quot;,
+    title = &quot;(b) Particle orbits (t ∈ [0, 25])&quot;)
+lines!(ax_q, t_orb, [sol_ref.q[n][1] for n in idx[orb_mask]];
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.0, label = &quot;Reference&quot;)
+lines!(ax_q, t_orb, [sol_ref.q[n][2] for n in idx[orb_mask]];
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.0)
+lines!(ax_q, t_orb, [sol_hc.q[n][1] for n in idx[orb_mask]];
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.6, label = &quot;H-SINDy (constrained)&quot;)
+lines!(ax_q, t_orb, [sol_hc.q[n][2] for n in idx[orb_mask]];
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.6)
+lines!(ax_q, t_orb, [sol_s.q[n][1] for n in idx[orb_mask]];
+    color = MONOGRAPH_PALETTE.vermilion, linestyle = :dot, linewidth = 1.8, label = &quot;Classical SINDy&quot;)
+lines!(ax_q, t_orb, [sol_s.q[n][2] for n in idx[orb_mask]];
+    color = MONOGRAPH_PALETTE.vermilion, linestyle = :dot, linewidth = 1.8)
+Legend(fig_po[2, 2], ax_q; orientation = :horizontal, tellheight = true, tellwidth = false)
+
+save_figure(&quot;toda_potential_orbits.png&quot;, fig_po)
+
+# Long-time energy conservation over t ∈ [0, 80]
+H0 = H_toda(q0, p0)
+H_id0 = H_id_fn(0.0, q0, p0, a_hc)
+
+dH_ref = [abs(H_toda(collect(sol_ref.q[n]), collect(sol_ref.p[n])) - H0) for n in idx]
+dHid_hc = [abs(H_id_fn(sol_hc.t[n], collect(sol_hc.q[n]), collect(sol_hc.p[n]), a_hc) - H_id0) for n in idx]
+dH_hc = [abs(H_toda(collect(sol_hc.q[n]), collect(sol_hc.p[n])) - H0) for n in idx]
+dH_s = [abs(H_toda(collect(sol_s.q[n])[1:2], collect(sol_s.q[n])[3:4]) - H0) for n in idx]
+
+fig_en = energy_drift_figure(
+    ts,
+    [
+        &quot;Classical SINDy (true H)&quot; =&gt; dH_s,
+        &quot;H-SINDy constrained (true H)&quot; =&gt; dH_hc,
+        &quot;H-SINDy constrained (identified H)&quot; =&gt; dHid_hc,
+        &quot;Reference ImplicitMidpoint (true H)&quot; =&gt; dH_ref
+    ];
+    title = &quot;Toda Lattice Long-Time Energy Conservation&quot;,
+    size = (760, 340))
+save_figure(&quot;toda_energy_conservation.png&quot;, fig_en)</code></pre><p><img src="../toda_potential_orbits.png" alt="Toda interaction potential and particle orbits comparing HamiltonianSINDy and classical SINDy"/></p><p><img src="../toda_energy_conservation.png" alt="Long-time Hamiltonian energy conservation for the two-particle Toda lattice"/></p><h2 id="Four-Particle-Periodic-Toda-Lattice"><a class="docs-heading-anchor" href="#Four-Particle-Periodic-Toda-Lattice">Four-Particle Periodic Toda Lattice</a><a id="Four-Particle-Periodic-Toda-Lattice-1"></a><a class="docs-heading-anchor-permalink" href="#Four-Particle-Periodic-Toda-Lattice" title="Permalink"></a></h2><p>On a four-particle periodic ring (the four-particle Toda benchmark of <a href="../../references/#Khan2023">Khan2023</a>), the canonical phase space has dimension <span>$2d = 8$</span> with state <span>$z = (q_1, q_2, q_3, q_4, p_1, p_2, p_3, p_4)^\top$</span>. Because the linear terms telescope identically around a periodic ring (<span>$\sum_{n=1}^{4} (q_{n+1} - q_n) = 0$</span> with <span>$q_5 \equiv q_1$</span>), <code>GeometricProblems.TodaLattice</code> defines the periodic Toda Hamiltonian with interaction strength <span>$\alpha$</span> (default <span>$\alpha = 0.64$</span>) as</p><p class="math-container">\[H(q, p) = \frac{1}{2}\sum_{n=1}^{4} p_n^2
+        + \alpha \sum_{n=1}^{4} \mathrm{e}^{q_n - q_{n+1}},
+\qquad q_5 \equiv q_1 .\]</p><p>The scalar Hamiltonian library pairs quadratic polynomials with exponential nearest-neighbour differences via <a href="../../manual/library/#SparseIdentification.Differences"><code>Differences</code></a><code>(1:4; consecutive = true)</code> and the periodic wrap-around bond <a href="../../manual/library/#SparseIdentification.Differences"><code>Differences</code></a><code>([4, 1]; consecutive = true)</code>, including both the true rate <span>$-1$</span> (giving <span>$\mathrm{e}^{q_1 - q_2}, \mathrm{e}^{q_2 - q_3}, \mathrm{e}^{q_3 - q_4}, \mathrm{e}^{q_4 - q_1}$</span>) and the reverse-sign distractors (<span>$\mathrm{e}^{-(q_n - q_{n+1})}$</span>):</p><p class="math-container">\[\mathcal{B}_{H,4} = \texttt{hamiltonian\_basis(polyorder = 2)}
+\oplus \texttt{ExponentialBasis(Differences(1:4; consecutive = true); rates = (-1.0, 1.0))}
+\oplus \texttt{ExponentialBasis(Differences([4, 1]; consecutive = true); rates = (-1.0, 1.0))} .\]</p><p>This yields <span>$52$</span> scalar Hamiltonian candidates (<span>$44$</span> quadratic/linear monomials plus <span>$8$</span> exponential bond terms), compared with <span>$53$</span> terms per equation (<span>$424$</span> scalar parameters) for classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a>.</p><pre><code class="language-julia hljs">using GeometricProblems: TodaLattice
+
+params_toda4 = TodaLattice.default_parameters()
+α4 = params_toda4.α
+
+hbasis4 = hamiltonian_basis(polyorder = 2) ⊕
+          ExponentialBasis(Differences(1:4; consecutive = true); rates = (-1.0, 1.0)) ⊕
+          ExponentialBasis(Differences([4, 1]; consecutive = true); rates = (-1.0, 1.0))
+sbasis4 = CompoundBasis(polyorder = 2) ⊕
+          ExponentialBasis(Differences(1:4; consecutive = true); rates = (-1.0, 1.0)) ⊕
+          ExponentialBasis(Differences([4, 1]; consecutive = true); rates = (-1.0, 1.0))
+
+z_sym4 = Symbolics.variables(:z, 1:8)
+φ_h4 = basis_functions(hbasis4, z_sym4)
+hfuns4 = hamiltonian_functions(hbasis4, 4)
+
+a_true4 = zeros(hfuns4.nparam)
+for i in 5:8
+    a_true4[findfirst(isequal(z_sym4[i]^2), φ_h4)] = 0.5
+end
+a_true4[findfirst(isequal(exp(z_sym4[1] - z_sym4[2])), φ_h4)] = α4
+a_true4[findfirst(isequal(exp(z_sym4[2] - z_sym4[3])), φ_h4)] = α4
+a_true4[findfirst(isequal(exp(z_sym4[3] - z_sym4[4])), φ_h4)] = α4
+a_true4[findfirst(isequal(exp(z_sym4[4] - z_sym4[1])), φ_h4)] = α4
+
+# Pre-fit expressiveness check: verify periodic vector field J∇H against analytical forces
+z_probe4 = [0.3, -0.7, 0.5, -0.2, 1.1, 0.4, -0.6, 0.8]
+out_probe4 = zeros(8)
+hfuns4.ż(out_probe4, z_probe4, a_true4)
+q_p4, p_p4 = z_probe4[1:4], z_probe4[5:8]
+e12 = exp(q_p4[1] - q_p4[2]); e23 = exp(q_p4[2] - q_p4[3])
+e34 = exp(q_p4[3] - q_p4[4]); e41 = exp(q_p4[4] - q_p4[1])
+exact_probe4 = [p_p4[1], p_p4[2], p_p4[3], p_p4[4],
+    α4 * (e41 - e12), α4 * (e12 - e23), α4 * (e23 - e34), α4 * (e34 - e41)]
+@assert maximum(abs, out_probe4 - exact_probe4) &lt; 1e-14
+
+# Collect training snapshots from 12 trajectories of GeometricProblems.TodaLattice.hodeproblem(4, ...)
+rng4 = MersenneTwister(401)
+Z4_cols = Vector{Vector{Float64}}()
+dZ4_cols = Vector{Vector{Float64}}()
+for _ in 1:12
+    q0_k = 0.6 .* randn(rng4, 4)
+    p0_k = 0.8 .* randn(rng4, 4)
+    prob_k = TodaLattice.hodeproblem(4, q0_k, p0_k;
+        timespan = (0.0, 4.0), timestep = 0.1, parameters = params_toda4)
+    sol_k = integrate(prob_k, ImplicitMidpoint())
+    sd_k = SINDyData(sol_k)
+    for j in 1:nsamples(sd_k)
+        push!(Z4_cols, sd_k.x[j])
+        push!(dZ4_cols, sd_k.ẋ[j])
+    end
+end
+Z4 = reduce(hcat, Z4_cols)
+dZ4 = reduce(hcat, dZ4_cols)
+dZ4_noisy = dZ4 .+ 0.15 .* randn(MersenneTwister(402), size(dZ4))
+
+res_h4_clean = identify(SINDyData(Z4, dZ4), HamiltonianSINDy(hbasis4; λ = 0.05))
+res_s4_clean = identify(SINDyData(Z4, dZ4), SINDy(sbasis4; λ = 0.05))
+res_h4_noisy = identify(SINDyData(Z4, dZ4_noisy), HamiltonianSINDy(hbasis4; λ = 0.05))
+res_s4_noisy = identify(SINDyData(Z4, dZ4_noisy), SINDy(sbasis4; λ = 0.05))
+
+(
+    nsamples = size(Z4, 2),
+    h_library = nterms(hbasis4, 8),
+    h_clean_nterms = nterms(res_h4_clean),
+    h_clean_max_err = maximum(abs, parameters(res_h4_clean) - a_true4),
+    s_clean_nterms = nterms(res_s4_clean),
+    h_noisy_nterms = nterms(res_h4_noisy),
+    h_noisy_max_err = maximum(abs, parameters(res_h4_noisy) - a_true4),
+    s_noisy_nterms = nterms(res_s4_noisy),
+    h_noisy_equation = equations(res_h4_noisy)
+)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(nsamples = 492, h_library = 52, h_clean_nterms = 8, h_clean_max_err = 2.220446049250313e-16, s_clean_nterms = 12, h_noisy_nterms = 8, h_noisy_max_err = 0.0035168818921352263, s_noisy_nterms = 85, h_noisy_equation = <span class="sgr34">0.637870343407161</span>exp(q₁ - q₂) + <span class="sgr34">0.6407054019435863</span>exp(q₂ - q₃) + <span class="sgr34">0.6417919477888022</span>exp(q₃ - q₄) + <span class="sgr34">0.6426542712794252</span>exp(-q₁ + q₄) + <span class="sgr34">0.5018847303267071</span>(p₁^<span class="sgr34">2</span>) + <span class="sgr34">0.4979829862960754</span>(p₂^<span class="sgr34">2</span>) + <span class="sgr34">0.4964831181078648</span>(p₃^<span class="sgr34">2</span>) + <span class="sgr34">0.49885147596419915</span>(p₄^<span class="sgr34">2</span>))</code></pre><p>On clean data, <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> recovers the exact eight-term periodic Hamiltonian (four kinetic squares and all four cyclic exponential bonds including the wrap-around bond <span>$\mathrm{e}^{q_4 - q_1}$</span>) to <span>$\sim 10^{-15}$</span>. Under <span>$\eta = 0.15$</span> derivative noise, <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> retains the exact eight-term support with maximum coefficient error <span>$\approx 3.5 \times 10^{-3}$</span>, whereas unconstrained classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> overfits to <span>$85$</span> active terms across the eight state equations (compared to <span>$12$</span> true vector-field terms).</p><pre><code class="language-julia hljs"># Rollout comparison on a held-out initial condition over t ∈ [0, 50]
+q0_4 = [0.5, -0.3, 0.2, -0.4]
+p0_4 = [0.4, -0.5, 0.3, -0.2]
+tspan4 = (0.0, 50.0)
+Δt4 = 0.02
+
+prob_ref4 = TodaLattice.hodeproblem(4, q0_4, p0_4;
+    timespan = tspan4, timestep = Δt4, parameters = params_toda4)
+sol_ref4 = integrate(prob_ref4, ImplicitMidpoint())
+sol_h4 = integrate(HODEProblem(res_h4_noisy, tspan4, Δt4, q0_4, p0_4), ImplicitMidpoint())
+sol_s4 = integrate(ODEProblem(res_s4_noisy, tspan4, Δt4, vcat(q0_4, p0_4)), RK4())
+
+idx4 = collect(eachindex(sol_ref4.q))
+ts4 = Float64[sol_ref4.t[n] for n in idx4]
+H0_4 = TodaLattice.hamiltonian(0.0, q0_4, p0_4, params_toda4, 4)
+a_h4 = (a = parameters(res_h4_noisy),)
+H_id4_fn = res_h4_noisy.hamiltonian.H
+Hid0_4 = H_id4_fn(0.0, q0_4, p0_4, a_h4)
+
+dH_ref4 = [max(abs(TodaLattice.hamiltonian(0.0, collect(sol_ref4.q[n]), collect(sol_ref4.p[n]), params_toda4, 4) - H0_4), 1e-16) for n in idx4]
+dH_h4 = [max(abs(TodaLattice.hamiltonian(0.0, collect(sol_h4.q[n]), collect(sol_h4.p[n]), params_toda4, 4) - H0_4), 1e-16) for n in idx4]
+dHid_h4 = [max(abs(H_id4_fn(sol_h4.t[n], collect(sol_h4.q[n]), collect(sol_h4.p[n]), a_h4) - Hid0_4), 1e-16) for n in idx4]
+dH_s4 = [max(abs(TodaLattice.hamiltonian(0.0, collect(sol_s4.q[n])[1:4], collect(sol_s4.q[n])[5:8], params_toda4, 4) - H0_4), 1e-16) for n in idx4]
+
+apply_monograph_theme!()
+fig_toda4 = Figure(size = (920, 410))
+
+orb4_mask = ts4 .&lt;= 20.0
+t4_orb = ts4[orb4_mask]
+ax_q4 = Axis(fig_toda4[1, 1];
+    xlabel = L&quot;Time $t$&quot;,
+    ylabel = L&quot;Particle 1 position $q_1(t)$&quot;,
+    title = &quot;(a) Four-particle ring orbit (t ∈ [0, 20])&quot;)
+lines!(ax_q4, t4_orb, [sol_ref4.q[n][1] for n in idx4[orb4_mask]];
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.0, label = &quot;Reference&quot;)
+lines!(ax_q4, t4_orb, [sol_h4.q[n][1] for n in idx4[orb4_mask]];
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.7, label = &quot;HamiltonianSINDy (8 terms)&quot;)
+lines!(ax_q4, t4_orb, [sol_s4.q[n][1] for n in idx4[orb4_mask]];
+    color = MONOGRAPH_PALETTE.vermilion, linestyle = :dot, linewidth = 1.8, label = &quot;Classical SINDy (85 terms)&quot;)
+Legend(fig_toda4[2, 1], ax_q4; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+ax_e4 = Axis(fig_toda4[1, 2];
+    yscale = log10,
+    xlabel = L&quot;Time $t$&quot;,
+    ylabel = L&quot;$|H(z(t)) - H(z(0))|$&quot;,
+    title = &quot;(b) Energy conservation (t ∈ [0, 50])&quot;)
+lines!(ax_e4, ts4, dH_s4;
+    color = MONOGRAPH_PALETTE.vermilion, linewidth = 1.8, label = &quot;Classical SINDy (true H)&quot;)
+lines!(ax_e4, ts4, dH_h4;
+    color = MONOGRAPH_PALETTE.blue, linewidth = 1.6, label = &quot;H-SINDy (true H)&quot;)
+lines!(ax_e4, ts4, dHid_h4;
+    color = MONOGRAPH_PALETTE.bluish_green, linestyle = :dash, linewidth = 1.6, label = &quot;H-SINDy (identified H)&quot;)
+lines!(ax_e4, ts4, dH_ref4;
+    color = MONOGRAPH_PALETTE.black, linestyle = :dot, linewidth = 1.6, label = &quot;Reference (ImplicitMidpoint)&quot;)
+Legend(fig_toda4[2, 2], ax_e4; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+save_figure(&quot;toda_4particle_comparison.png&quot;, fig_toda4)</code></pre><p><img src="../toda_4particle_comparison.png" alt="Four-particle periodic Toda lattice orbit and energy conservation comparing HamiltonianSINDy and classical SINDy"/></p><h2 id="Discussion"><a class="docs-heading-anchor" href="#Discussion">Discussion</a><a id="Discussion-1"></a><a class="docs-heading-anchor-permalink" href="#Discussion" title="Permalink"></a></h2><ol><li><strong>Shared scalar coupling enforces action–reaction and energy conservation.</strong> In the Toda chain, both particle forces derive from a single scalar interaction <span>$V(q_2 - q_1)$</span>. Unconstrained <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> fits <span>$\dot{p}_1$</span> and <span>$\dot{p}_2$</span> with independent coefficients; measurement noise breaks <span>$\dot{p}_1 + \dot{p}_2 = 0$</span> and violates Hessian symmetry, driving secular drift in both the centre-of-mass trajectory and the total energy (reaching <span>$|\Delta H| \approx 0.75$</span> by <span>$t = 80$</span>). Parameterising a scalar Hamiltonian enforces conservative pairing identically, so the identified energy stays conserved at the symplectic integrator&#39;s <span>$\sim 7 \times 10^{-5}$</span> floor and the true energy error remains bounded at <span>$\sim 1.3 \times 10^{-2}$</span> without secular growth. On the four-particle periodic ring above, the advantage widens sharply as the state dimension grows: <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> recovers all <span>$8$</span> terms cleanly from <span>$52$</span> candidates and keeps the true energy error below <span>$10^{-2}$</span>, while unconstrained <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> retains <span>$85$</span> terms across <span>$424$</span> free parameters and drifts to <span>$|\Delta H| \approx 0.23$</span>.</li><li><strong>Exact symmetry enforcement with <code>LinearConstraints</code>.</strong> While <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> guarantees exact energy conservation for every coefficient vector, unconstrained position-dependent polynomial terms can break translation symmetry and violate total momentum conservation <span>$\dot{p}_1 + \dot{p}_2 = -(\partial_{q_1} H + \partial_{q_2} H) = 0$</span>. Passing the full five-row constraint matrix <span>$C_{\mathrm{trans}} a = 0$</span> via <a href="../../manual/library/#SparseIdentification.LinearConstraints"><code>LinearConstraints</code></a> restricts every linear, quadratic-position, and mixed position–momentum monomial to functions of the separation <span>$q_2 - q_1$</span> (joining the shift-invariant exponentials <span>$\mathrm{e}^{\pm(q_2 - q_1)}$</span>), restoring exact translation invariance and total momentum conservation directly inside every thresholding pass.</li><li><strong>Pre-fit representability verification.</strong> Checking <a href="../../manual/library/#SparseIdentification.hamiltonian_functions"><code>hamiltonian_functions</code></a><code>(hbasis, d)</code> against the analytical vector field confirms that <a href="../../manual/library/#SparseIdentification.Differences"><code>Differences</code></a><code>(1:2; consecutive = true)</code> (and the wrap-around bond <a href="../../manual/library/#SparseIdentification.Differences"><code>Differences</code></a><code>([4, 1]; consecutive = true)</code> on the periodic ring) generates the exact exponential interactions before any regression runs, preventing silent approximation bias from an incomplete library.</li></ol></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../duffing_oscillator/">« Duffing Oscillator</a><a class="docs-footer-nextpage" href="../point_vortices/">Planar Point Vortices »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Saturday 2 January 2027 12:41">Saturday 2 January 2027</span>. Using Julia version 1.13.6.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

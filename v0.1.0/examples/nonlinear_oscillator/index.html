@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Nonlinear Oscillator · SparseIdentification.jl</title><meta name="title" content="Nonlinear Oscillator · SparseIdentification.jl"/><meta property="og:title" content="Nonlinear Oscillator · SparseIdentification.jl"/><meta property="twitter:title" content="Nonlinear Oscillator · SparseIdentification.jl"/><meta name="description" content="Documentation for SparseIdentification.jl."/><meta property="og:description" content="Documentation for SparseIdentification.jl."/><meta property="twitter:description" content="Documentation for SparseIdentification.jl."/><meta property="og:url" content="https://JuliaRCM.github.io/SparseIdentification.jl/examples/nonlinear_oscillator/"/><meta property="twitter:url" content="https://JuliaRCM.github.io/SparseIdentification.jl/examples/nonlinear_oscillator/"/><link rel="canonical" href="https://JuliaRCM.github.io/SparseIdentification.jl/examples/nonlinear_oscillator/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">SparseIdentification.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Mathematical Foundations</span><ul><li><a class="tocitem" href="../../theory/hamiltonian_systems/">Hamiltonian and Poisson Systems</a></li><li><a class="tocitem" href="../../theory/sindy/">Sparse Identification</a></li><li><a class="tocitem" href="../../theory/hamiltonian_sindy/">Hamiltonian SINDy</a></li><li><a class="tocitem" href="../../theory/metriplectic_sindy/">Metriplectic SINDy</a></li><li><a class="tocitem" href="../../theory/limitations/">Failure Modes and Scope</a></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../manual/getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../manual/basis/">Basis Libraries and Layers</a></li><li><a class="tocitem" href="../../manual/sparsification/">Regularisation, Threshold Selection, and Ensembles</a></li><li><a class="tocitem" href="../../manual/ecosystem/">JuliaGNI Integration</a></li><li><a class="tocitem" href="../../manual/library/">API Reference</a></li></ul></li><li><span class="tocitem">Examples</span><ul><li><input class="collapse-toggle" id="menuitem-4-1" type="checkbox"/><label class="tocitem" for="menuitem-4-1"><span class="docs-label">Classical SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../linear_oscillator/">Linear 2D Oscillator</a></li><li><a class="tocitem" href="../lorenz/">Lorenz Attractor</a></li><li><a class="tocitem" href="../cylinder_wake/">Cylinder Wake</a></li><li><a class="tocitem" href="../hyperbolic_system/">Hyperbolic Slow-Manifold System</a></li><li><a class="tocitem" href="../damped_cubic_oscillator/">Damped Cubic Oscillator</a></li><li><a class="tocitem" href="../van_der_pol/">Van der Pol Oscillator</a></li><li><a class="tocitem" href="../hopf_bifurcation/">Parametric Hopf Bifurcation</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-2" type="checkbox" checked/><label class="tocitem" for="menuitem-4-2"><span class="docs-label">Hamiltonian and Poisson SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../ideal_mass_spring/">Ideal Mass–Spring</a></li><li><a class="tocitem" href="../ideal_pendulum/">Ideal Pendulum</a></li><li class="is-active"><a class="tocitem" href>Nonlinear Oscillator</a><ul class="internal"><li><a class="tocitem" href="#Problem-Statement"><span>Problem Statement</span></a></li><li><a class="tocitem" href="#Mathematical-Formulation"><span>Mathematical Formulation</span></a></li><li><a class="tocitem" href="#Identification-Setup"><span>Identification Setup</span></a></li><li><a class="tocitem" href="#Quantitative-Results"><span>Quantitative Results</span></a></li><li><a class="tocitem" href="#Discussion"><span>Discussion</span></a></li></ul></li><li><a class="tocitem" href="../duffing_oscillator/">Duffing Oscillator</a></li><li><a class="tocitem" href="../toda_lattice/">Toda Lattice</a></li><li><a class="tocitem" href="../point_vortices/">Planar Point Vortices</a></li><li><a class="tocitem" href="../kepler_problem/">Gravitational Kepler Problem</a></li><li><a class="tocitem" href="../charged_particle/">Charged Particle</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-3" type="checkbox"/><label class="tocitem" for="menuitem-4-3"><span class="docs-label">Metriplectic SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../damped_nonlinear_oscillator/">Damped Nonlinear Oscillator</a></li></ul></li></ul></li><li><a class="tocitem" href="../../references/">References</a></li><li><a class="tocitem" href="../../releasenotes/">Release Notes</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Examples</a></li><li><a class="is-disabled">Hamiltonian and Poisson SINDy</a></li><li class="is-active"><a href>Nonlinear Oscillator</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Nonlinear Oscillator</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/JuliaRCM/SparseIdentification.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/JuliaRCM/SparseIdentification.jl/blob/main/docs/src/examples/nonlinear_oscillator.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Nonlinear-Oscillator"><a class="docs-heading-anchor" href="#Nonlinear-Oscillator">Nonlinear Oscillator</a><a id="Nonlinear-Oscillator-1"></a><a class="docs-heading-anchor-permalink" href="#Nonlinear-Oscillator" title="Permalink"></a></h1><h2 id="Problem-Statement"><a class="docs-heading-anchor" href="#Problem-Statement">Problem Statement</a><a id="Problem-Statement-1"></a><a class="docs-heading-anchor-permalink" href="#Problem-Statement" title="Permalink"></a></h2><p>The two-degree-of-freedom nonlinear oscillator is the first canonical Hamiltonian benchmark of <a href="../../references/#Khan2023">Khan2023</a>. Its Hamiltonian combines quadratic kinetic energy with trigonometric potential energy, requiring a mixed polynomial–trigonometric library rather than a pure monomial expansion. This benchmark compares all three <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> data formulations—linear vector-field regression (<a href="../../manual/library/#SparseIdentification.SINDyData"><code>SINDyData</code></a>), Galerkin weak-form regression (<a href="../../manual/library/#SparseIdentification.WeakData"><code>WeakData</code></a>), and converged symplectic flow-map matching (<a href="../../manual/library/#SparseIdentification.TrajectoryData"><code>TrajectoryData</code></a> with <a href="../../manual/library/#SparseIdentification.ImplicitMidpointStep"><code>ImplicitMidpointStep</code></a> and <a href="../../manual/library/#SparseIdentification.Gauss2Step"><code>Gauss2Step</code></a>)—against unconstrained classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> on noisy data, Hamiltonian reconstruction accuracy, phase-space orbits, and long-time energy conservation.</p><h2 id="Mathematical-Formulation"><a class="docs-heading-anchor" href="#Mathematical-Formulation">Mathematical Formulation</a><a id="Mathematical-Formulation-1"></a><a class="docs-heading-anchor-permalink" href="#Mathematical-Formulation" title="Permalink"></a></h2><p>On canonical phase space <span>$z = (q_1, q_2, p_1, p_2)^\top \in \mathbb{R}^4$</span> with canonical symplectic matrix <span>$J = \begin{pmatrix} 0 &amp; I_2 \\ -I_2 &amp; 0 \end{pmatrix}$</span>, the scalar Hamiltonian is</p><p class="math-container">\[H(q, p) = \frac{1}{2} p_1^2 + \frac{1}{2} p_2^2 + \cos(q_1) + \cos(q_2).\]</p><p>The canonical equations <span>$\dot{z} = J \nabla H(z)$</span> are</p><p class="math-container">\[\dot{q}_1 = p_1, \qquad \dot{q}_2 = p_2, \qquad
+\dot{p}_1 = \sin(q_1), \qquad \dot{p}_2 = \sin(q_2).\]</p><p>Because <span>$\dot{p}_i = -\partial H / \partial q_i = \sin(q_i)$</span> enters with a positive sign, the origin <span>$(q_1, q_2) = (0, 0)$</span> is a hyperbolic equilibrium and <span>$(q_1, q_2) = (\pm \pi, \pm \pi)$</span> are elliptic centres.</p><h2 id="Identification-Setup"><a class="docs-heading-anchor" href="#Identification-Setup">Identification Setup</a><a id="Identification-Setup-1"></a><a class="docs-heading-anchor-permalink" href="#Identification-Setup" title="Permalink"></a></h2><p>The Hamiltonian library <code>hamiltonian_basis(polyorder = 2, trigonometric = 1)</code> holds <span>$22$</span> constant-free scalar basis functions in four variables (<span>$14$</span> linear/quadratic monomials plus <span>$\sin$</span> and <span>$\cos$</span> at wavenumber <span>$1$</span> for each coordinate). Classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> uses the corresponding <code>CompoundBasis(polyorder = 2, trigonometric = 1)</code> (<span>$23$</span> terms per equation, <span>$92$</span> parameters in total). Four identification pathways are run with seeded random number generators:</p><ol><li><strong>Linear vector-field <code>HamiltonianSINDy</code> (<code>SINDyData</code>):</strong> <span>$N = 250$</span> states drawn from <span>$\mathcal{N}(0, 4 I_4)$</span> with additive Gaussian derivative noise <span>$\eta = 0.15$</span> at <span>$\lambda = 0.04$</span>.</li><li><strong>Classical <code>SINDy</code> (<code>SINDyData</code>):</strong> the identical noisy dataset and threshold <span>$\lambda = 0.04$</span>.</li><li><strong>Weak <code>HamiltonianSINDy</code> (<code>WeakData</code>):</strong> a reference <code>Gauss(2)</code> trajectory integrated from <span>$q_0 = (0.6, -1.1)^\top$</span>, <span>$p_0 = (0.8, 0.5)^\top$</span> over <span>$t \in [0, 20]$</span> with <span>$\Delta t = 0.05$</span>, corrupted by state measurement noise <span>$\eta = 0.005$</span>, identified with <code>WeakTestBasis(order = 4, nsubdomains = 80, points_per_subdomain = 25)</code> at <span>$\lambda = 0.05$</span>.</li><li><strong>Symplectic flow-map <code>HamiltonianSINDy</code> (<code>TrajectoryData</code>):</strong> <span>$60$</span> random one-step state pairs integrated with <code>Gauss(2)</code> at step size <span>$\Delta t_{\mathrm{fm}} = 0.1$</span>, identified with both <a href="../../manual/library/#SparseIdentification.ImplicitMidpointStep"><code>ImplicitMidpointStep</code></a> (order 2) and <a href="../../manual/library/#SparseIdentification.Gauss2Step"><code>Gauss2Step</code></a> (order 4) at <span>$\lambda = 0.05$</span>.</li></ol><h2 id="Quantitative-Results"><a class="docs-heading-anchor" href="#Quantitative-Results">Quantitative Results</a><a id="Quantitative-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Quantitative-Results" title="Permalink"></a></h2><h3 id="Linear-Vector-Field,-Weak,-and-Symplectic-Flow-Map-Recovery"><a class="docs-heading-anchor" href="#Linear-Vector-Field,-Weak,-and-Symplectic-Flow-Map-Recovery">Linear Vector-Field, Weak, and Symplectic Flow-Map Recovery</a><a id="Linear-Vector-Field,-Weak,-and-Symplectic-Flow-Map-Recovery-1"></a><a class="docs-heading-anchor-permalink" href="#Linear-Vector-Field,-Weak,-and-Symplectic-Flow-Map-Recovery" title="Permalink"></a></h3><pre><code class="language-julia hljs">using CairoMakie
+using GeometricEquations: HODEProblem, ODEProblem
+using GeometricIntegrators: Gauss, ImplicitMidpoint, RK4, integrate
+using Random
+using SparseIdentification
+
+include(joinpath(pkgdir(SparseIdentification), &quot;docs&quot;, &quot;plot_helpers.jl&quot;))
+
+H_true(q, p) = 0.5 * (p[1]^2 + p[2]^2) + cos(q[1]) + cos(q[2])
+H_nl(t, q, p, params) = H_true(q, p)
+v_nl!(v, t, q, p, params) = (v[1] = p[1]; v[2] = p[2]; v)
+f_nl!(f, t, q, p, params) = (f[1] = sin(q[1]); f[2] = sin(q[2]); f)
+
+hbasis = hamiltonian_basis(polyorder = 2, trigonometric = 1)
+sbasis = CompoundBasis(polyorder = 2, trigonometric = 1)
+
+# 1. Noisy vector-field comparison: HamiltonianSINDy vs classical SINDy
+rng_vf = MersenneTwister(610)
+Z_vf = 2.0 .* randn(rng_vf, 4, 250)
+dZ_vf = reduce(hcat, [[z[3], z[4], sin(z[1]), sin(z[2])] for z in eachcol(Z_vf)])
+dZ_noisy = dZ_vf .+ 0.15 .* randn(rng_vf, size(dZ_vf))
+
+res_h_vf = identify(SINDyData(Z_vf, dZ_noisy), HamiltonianSINDy(hbasis; λ = 0.04))
+res_s_vf = identify(SINDyData(Z_vf, dZ_noisy), SINDy(sbasis; λ = 0.04))
+
+# 2. Weak Hamiltonian SINDy on a noisy trajectory
+q0 = [0.6, -1.1]
+p0 = [0.8, 0.5]
+sol_train = integrate(HODEProblem(v_nl!, f_nl!, H_nl, (0.0, 20.0), 0.05, q0, p0), Gauss(2))
+idx_tr = collect(eachindex(sol_train.q))
+ts_tr = Float64[sol_train.t[n] for n in idx_tr]
+Z_tr = reduce(hcat, [vcat(collect(sol_train.q[n]), collect(sol_train.p[n])) for n in idx_tr])
+Z_tr_noisy = Z_tr .+ 0.005 .* randn(MersenneTwister(602), size(Z_tr))
+
+tb = WeakTestBasis(order = 4, nsubdomains = 80, points_per_subdomain = 25)
+res_h_wk = identify(WeakData(ts_tr, Z_tr_noisy), HamiltonianSINDy(hbasis; λ = 0.05); test_basis = tb)
+
+# 3. Symplectic flow-map matching: ImplicitMidpointStep (order 2) vs Gauss2Step (order 4)
+Δt_fm = 0.1
+rng_fm = MersenneTwister(603)
+xs_fm = Vector{Vector{Float64}}(undef, 60)
+ys_fm = Vector{Vector{Float64}}(undef, 60)
+for j in 1:60
+    z_j = 2.0 .* randn(rng_fm, 4)
+    s_j = integrate(HODEProblem(v_nl!, f_nl!, H_nl, (0.0, Δt_fm), Δt_fm, z_j[1:2], z_j[3:4]), Gauss(2))
+    xs_fm[j] = z_j
+    ys_fm[j] = vcat(collect(s_j.q[end]), collect(s_j.p[end]))
+end
+td = TrajectoryData(xs_fm, ys_fm, Δt_fm)
+
+res_h_im = identify(td, HamiltonianSINDy(hbasis; λ = 0.05, integrator_timestep = Δt_fm,
+    stepper = ImplicitMidpointStep()))
+res_h_g2 = identify(td, HamiltonianSINDy(hbasis; λ = 0.05, integrator_timestep = Δt_fm,
+    stepper = Gauss2Step()))
+
+(
+    library_size = nterms(hbasis, 4),
+    h_vf = (nterms = nterms(res_h_vf), H = equations(res_h_vf)),
+    h_weak = (nterms = nterms(res_h_wk), H = equations(res_h_wk)),
+    h_midpoint = (nterms = nterms(res_h_im), H = equations(res_h_im)),
+    h_gauss2 = (nterms = nterms(res_h_g2), H = equations(res_h_g2)),
+    sindy_vf = (nterms = nterms(res_s_vf), eqs = equations(res_s_vf))
+)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(library_size = 22, h_vf = (nterms = 4, H = <span class="sgr34">0.9948501126862147</span>cos(q₁) + <span class="sgr34">1.0066215591001586</span>cos(q₂) + <span class="sgr34">0.4972552623662141</span>(p₁^<span class="sgr34">2</span>) + <span class="sgr34">0.4994533717967779</span>(p₂^<span class="sgr34">2</span>)), h_weak = (nterms = 4, H = <span class="sgr34">0.9998312744864364</span>cos(q₂) + <span class="sgr34">1.0001644548916606</span>cos(q₁) + <span class="sgr34">0.5001090953629151</span>(p₁^<span class="sgr34">2</span>) + <span class="sgr34">0.5001849429547617</span>(p₂^<span class="sgr34">2</span>)), h_midpoint = (nterms = 4, H = <span class="sgr34">0.99809885465011</span>cos(q₁) + <span class="sgr34">0.9982184118201256</span>cos(q₂) + <span class="sgr34">0.4998875623580548</span>(p₁^<span class="sgr34">2</span>) + <span class="sgr34">0.4999117316369208</span>(p₂^<span class="sgr34">2</span>)), h_gauss2 = (nterms = 4, H = <span class="sgr34">0.9999999999918863</span>cos(q₁) + <span class="sgr34">0.999999999993107</span>cos(q₂) + <span class="sgr34">0.49999999999999806</span>(p₁^<span class="sgr34">2</span>) + <span class="sgr34">0.5000000000000002</span>(p₂^<span class="sgr34">2</span>)), sindy_vf = (nterms = 5, eqs = Symbolics.Num[<span class="sgr34">0.9945105247324285</span>z₃, <span class="sgr34">0.9989067435935556</span>z₄, <span class="sgr34">0.042482414628860946</span>sin(z₃) + <span class="sgr34">0.9957151815860044</span>sin(z₁), <span class="sgr34">1.0066215591001588</span>sin(z₂)]))</code></pre><p>Every <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> formulation recovers the exact four-term Hamiltonian support (<span>$p_1^2, p_2^2, \cos(q_1), \cos(q_2)$</span>). Because the training pairs are generated by <code>Gauss(2)</code> at the same step size <span>$\Delta t = 0.1$</span>, comparing the two flow-map steppers illustrates the matched-integrator property from <a href="../../theory/hamiltonian_sindy/#Hamiltonian-SINDy">Hamiltonian SINDy</a>: <a href="../../manual/library/#SparseIdentification.Gauss2Step"><code>Gauss2Step</code></a> matches the data-generating discrete map so the modified-Hamiltonian bias cancels identically (recovering all four coefficients to <span>$11$</span> significant digits, limited by solver tolerance), whereas <a href="../../manual/library/#SparseIdentification.ImplicitMidpointStep"><code>ImplicitMidpointStep</code></a> exposes the <span>$\mathcal{O}(\Delta t^2) \approx 2 \times 10^{-3}$</span> mismatch between the second- and fourth-order modified Hamiltonians. On the noisy vector-field dataset, classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> retains a small spurious non-Hamiltonian term <span>$0.042\,\sin(p_1)$</span> in <span>$\dot{p}_1$</span>.</p><h3 id="Hamiltonian-Error-Landscape,-Phase-Orbits,-and-Long-Time-Energy-Drift"><a class="docs-heading-anchor" href="#Hamiltonian-Error-Landscape,-Phase-Orbits,-and-Long-Time-Energy-Drift">Hamiltonian Error Landscape, Phase Orbits, and Long-Time Energy Drift</a><a id="Hamiltonian-Error-Landscape,-Phase-Orbits,-and-Long-Time-Energy-Drift-1"></a><a class="docs-heading-anchor-permalink" href="#Hamiltonian-Error-Landscape,-Phase-Orbits,-and-Long-Time-Energy-Drift" title="Permalink"></a></h3><pre><code class="language-julia hljs"># Helper for gauge-shifted Hamiltonian evaluation
+function eval_H_shifted(res, q, p, q_ref, p_ref)
+    a = (a = parameters(res),)
+    return res.hamiltonian.H(0.0, q, p, a) - res.hamiltonian.H(0.0, q_ref, p_ref, a)
+end
+
+# Figure 1: 2D gauge-shifted Hamiltonian error contour and 1D slice comparison
+q_grid = range(-π, π; length = 81)
+p_grid = range(-2.5, 2.5; length = 81)
+q_ref0 = [0.0, 0.0]
+p_ref0 = [0.0, 0.0]
+H_ref0 = H_true(q_ref0, p_ref0)
+
+err_2d = [max(abs(eval_H_shifted(res_h_vf, [q1, 0.0], [p1, 0.0], q_ref0, p_ref0) -
+                  (H_true([q1, 0.0], [p1, 0.0]) - H_ref0)), 1e-16)
+          for q1 in q_grid, p1 in p_grid]
+
+p_slice = [1.0, 0.0]
+q_slice_ref = [0.0, 0.0]
+H_true_slice = [H_true([q1, 0.0], p_slice) - H_true(q_slice_ref, p_slice) for q1 in q_grid]
+
+slice_err(res) = [max(abs(eval_H_shifted(res, [q1, 0.0], p_slice, q_slice_ref, p_slice) - ht), 1e-16)
+                  for (q1, ht) in zip(q_grid, H_true_slice)]
+
+apply_monograph_theme!()
+fig_H = Figure(size = (900, 360))
+
+ax_hm = Axis(fig_H[1, 1];
+    xlabel = L&quot;$q_1$&quot;,
+    ylabel = L&quot;$p_1$&quot;,
+    title = &quot;(a) Hamiltonian error log₁₀|ΔH| (noisy VF)&quot;)
+hm = contourf!(ax_hm, collect(q_grid), collect(p_grid), log10.(err_2d);
+    levels = range(-4.5, -1.5; length = 13), colormap = :viridis, extendlow = :auto, extendhigh = :auto)
+Colorbar(fig_H[1, 2], hm; label = L&quot;$\log_{10}|\Delta H|$&quot;)
+
+ax_sl = Axis(fig_H[1, 3];
+    yscale = log10,
+    xlabel = L&quot;$q_1$ ($z = (q_1, 0, 1, 0)$, $z_0 = (0, 0, 1, 0)$)&quot;,
+    ylabel = L&quot;$|[H_{\mathrm{id}}(z) - H_{\mathrm{id}}(z_0)] - [H_{\mathrm{true}}(z) - H_{\mathrm{true}}(z_0)]|$&quot;,
+    title = &quot;(b) Gauge-shifted 1D slice error&quot;)
+lines!(ax_sl, collect(q_grid), slice_err(res_h_vf);
+    color = MONOGRAPH_PALETTE.vermilion, linewidth = 1.8, label = &quot;Linear VF (noisy)&quot;)
+lines!(ax_sl, collect(q_grid), slice_err(res_h_im);
+    color = MONOGRAPH_PALETTE.orange, linestyle = :dash, linewidth = 1.8, label = &quot;ImplicitMidpointStep&quot;)
+lines!(ax_sl, collect(q_grid), slice_err(res_h_wk);
+    color = MONOGRAPH_PALETTE.bluish_green, linestyle = :dot, linewidth = 2.0, label = &quot;Weak H-SINDy (noisy)&quot;)
+lines!(ax_sl, collect(q_grid), slice_err(res_h_g2);
+    color = MONOGRAPH_PALETTE.blue, linewidth = 1.8, label = &quot;Gauss2Step&quot;)
+axislegend(ax_sl; position = :rb)
+
+save_figure(&quot;nonlinear_oscillator_hamiltonian.png&quot;, fig_H)
+
+# Figure 2: Long-time phase orbits and true energy drift over t ∈ [0, 60]
+tspan = (0.0, 60.0)
+Δt_long = 0.05
+z0 = vcat(q0, p0)
+
+sol_ref = integrate(HODEProblem(v_nl!, f_nl!, H_nl, tspan, Δt_long, q0, p0), ImplicitMidpoint())
+sol_h_vf = integrate(HODEProblem(res_h_vf, tspan, Δt_long, q0, p0), ImplicitMidpoint())
+sol_h_wk = integrate(HODEProblem(res_h_wk, tspan, Δt_long, q0, p0), ImplicitMidpoint())
+sol_h_g2 = integrate(HODEProblem(res_h_g2, tspan, Δt_long, q0, p0), ImplicitMidpoint())
+sol_s_vf = integrate(ODEProblem(res_s_vf, tspan, Δt_long, z0), RK4())
+
+idx_l = collect(eachindex(sol_ref.q))
+ts_l = Float64[sol_ref.t[n] for n in idx_l]
+H0 = H_true(q0, p0)
+
+dH_ref = [max(abs(H_true(collect(sol_ref.q[n]), collect(sol_ref.p[n])) - H0), 1e-16) for n in idx_l]
+dH_h_vf = [max(abs(H_true(collect(sol_h_vf.q[n]), collect(sol_h_vf.p[n])) - H0), 1e-16) for n in idx_l]
+dH_h_wk = [max(abs(H_true(collect(sol_h_wk.q[n]), collect(sol_h_wk.p[n])) - H0), 1e-16) for n in idx_l]
+dH_h_g2 = [max(abs(H_true(collect(sol_h_g2.q[n]), collect(sol_h_g2.p[n])) - H0), 1e-16) for n in idx_l]
+dH_s_vf = [max(abs(H_true(collect(sol_s_vf.q[n])[1:2], collect(sol_s_vf.q[n])[3:4]) - H0), 1e-16) for n in idx_l]
+
+fig_dyn = Figure(size = (900, 360))
+
+ax_ph = Axis(fig_dyn[1, 1];
+    xlabel = L&quot;$q_1$&quot;,
+    ylabel = L&quot;$p_1$&quot;,
+    title = &quot;(a) Phase-space orbit (t ∈ [0, 60])&quot;)
+lines!(ax_ph, [sol_s_vf.q[n][1] for n in idx_l], [sol_s_vf.q[n][3] for n in idx_l];
+    color = MONOGRAPH_PALETTE.vermilion, linewidth = 1.1, label = &quot;Classical SINDy&quot;)
+lines!(ax_ph, [sol_ref.q[n][1] for n in idx_l], [sol_ref.p[n][1] for n in idx_l];
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.0, label = &quot;Reference&quot;)
+lines!(ax_ph, [sol_h_vf.q[n][1] for n in idx_l], [sol_h_vf.p[n][1] for n in idx_l];
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.6, label = &quot;HamiltonianSINDy (VF)&quot;)
+axislegend(ax_ph; position = :rb)
+
+ax_en = Axis(fig_dyn[1, 2];
+    yscale = log10,
+    xlabel = L&quot;Time $t$&quot;,
+    ylabel = L&quot;$|H_{\mathrm{true}}(z(t)) - H_{\mathrm{true}}(z(0))|$&quot;,
+    title = &quot;(b) Long-time energy error&quot;)
+lines!(ax_en, ts_l, dH_s_vf;
+    color = MONOGRAPH_PALETTE.vermilion, linewidth = 1.8, label = &quot;Classical SINDy (noisy)&quot;)
+lines!(ax_en, ts_l, dH_h_vf;
+    color = MONOGRAPH_PALETTE.blue, linewidth = 1.6, label = &quot;H-SINDy linear VF (noisy)&quot;)
+lines!(ax_en, ts_l, dH_h_wk;
+    color = MONOGRAPH_PALETTE.bluish_green, linewidth = 1.6, label = &quot;H-SINDy Weak (noisy)&quot;)
+lines!(ax_en, ts_l, dH_h_g2;
+    color = MONOGRAPH_PALETTE.orange, linestyle = :dash, linewidth = 1.6, label = &quot;H-SINDy Gauss2Step&quot;)
+lines!(ax_en, ts_l, dH_ref;
+    color = MONOGRAPH_PALETTE.black, linestyle = :dot, linewidth = 1.6, label = &quot;Reference (ImplicitMidpoint)&quot;)
+axislegend(ax_en; position = :rb, nbanks = 1)
+
+save_figure(&quot;nonlinear_oscillator_dynamics.png&quot;, fig_dyn)</code></pre><p><img src="../nonlinear_oscillator_hamiltonian.png" alt="Gauge-shifted 2D Hamiltonian error contour and 1D slice errors across HamiltonianSINDy formulations"/></p><p><img src="../nonlinear_oscillator_dynamics.png" alt="Long-time phase orbits and true energy error comparing HamiltonianSINDy and classical SINDy"/></p><h2 id="Discussion"><a class="docs-heading-anchor" href="#Discussion">Discussion</a><a id="Discussion-1"></a><a class="docs-heading-anchor-permalink" href="#Discussion" title="Permalink"></a></h2><ol><li><strong>Structure preservation conserves the learned Hamiltonian.</strong> On the noisy vector-field dataset, classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> fits each state equation independently and retains a single small non-Hamiltonian term <span>$+0.042\,\sin(p_1)$</span> in <span>$\dot{p}_1$</span>. Over <span>$t \in [0, 60]$</span>, that non-conservative perturbation pumps energy secularly into the first degree of freedom, driving the phase-space orbit away from the rotating reference orbit (closed on the cylinder <span>$\mathbb{S}^1 \times \mathbb{R}$</span>) and raising the true-energy error to <span>$&gt; 3$</span>. Every <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> model defines a strictly symplectic vector field <span>$J \nabla H_{\mathrm{id}}$</span> by construction, so symplectic integration with <code>ImplicitMidpoint()</code> preserves the identified Hamiltonian <span>$H_{\mathrm{id}}$</span> (up to bounded modified-Hamiltonian oscillations) and prevents numerical energy drift of the learned model. Symplectic structure alone does not guarantee bounded error in the <em>true</em> energy for an arbitrary representable <span>$H_{\mathrm{id}}$</span>, but in this experiment the fitted models exhibit bounded, oscillatory true-energy error across the observed interval <span>$t \in [0, 60]$</span>.</li><li><strong>Matched-integrator cancellation versus stepper-order mismatch.</strong> Because the <a href="../../manual/library/#SparseIdentification.TrajectoryData"><code>TrajectoryData</code></a> pairs are generated with <code>Gauss(2)</code> at the same step size <span>$\Delta t = 0.1$</span>, identifying them with <a href="../../manual/library/#SparseIdentification.Gauss2Step"><code>Gauss2Step</code></a> achieves the matched-integrator modified-Hamiltonian cancellation analysed in <a href="../../theory/hamiltonian_sindy/#Hamiltonian-SINDy">Hamiltonian SINDy</a>, reducing the 1D slice error to the solver-tolerance floor (<span>$\sim 10^{-11}$</span>). Identifying the same pairs with <a href="../../manual/library/#SparseIdentification.ImplicitMidpointStep"><code>ImplicitMidpointStep</code></a> exposes the <span>$\mathcal{O}(\Delta t^2) \sim 10^{-3}$</span> mismatch between the second- and fourth-order modified Hamiltonians; on exact continuous-flow data, by contrast, <a href="../../manual/library/#SparseIdentification.Gauss2Step"><code>Gauss2Step</code></a> exhibits an <span>$\mathcal{O}((\Delta t / n_{\mathrm{sub}})^4)$</span> truncation bias rather than exact cancellation.</li><li><strong>Mixed libraries require explicit representability.</strong> Neither a pure polynomial basis nor a pure trigonometric basis spans <span>$H$</span>. Combining both via <code>hamiltonian_basis(polyorder = 2, trigonometric = 1)</code> keeps the library compact (<span>$22$</span> scalar functions) and well conditioned.</li></ol></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../ideal_pendulum/">« Ideal Pendulum</a><a class="docs-footer-nextpage" href="../duffing_oscillator/">Duffing Oscillator »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Saturday 2 January 2027 12:41">Saturday 2 January 2027</span>. Using Julia version 1.13.6.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

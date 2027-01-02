@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Lorenz Attractor · SparseIdentification.jl</title><meta name="title" content="Lorenz Attractor · SparseIdentification.jl"/><meta property="og:title" content="Lorenz Attractor · SparseIdentification.jl"/><meta property="twitter:title" content="Lorenz Attractor · SparseIdentification.jl"/><meta name="description" content="Documentation for SparseIdentification.jl."/><meta property="og:description" content="Documentation for SparseIdentification.jl."/><meta property="twitter:description" content="Documentation for SparseIdentification.jl."/><meta property="og:url" content="https://JuliaRCM.github.io/SparseIdentification.jl/examples/lorenz/"/><meta property="twitter:url" content="https://JuliaRCM.github.io/SparseIdentification.jl/examples/lorenz/"/><link rel="canonical" href="https://JuliaRCM.github.io/SparseIdentification.jl/examples/lorenz/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">SparseIdentification.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Mathematical Foundations</span><ul><li><a class="tocitem" href="../../theory/hamiltonian_systems/">Hamiltonian and Poisson Systems</a></li><li><a class="tocitem" href="../../theory/sindy/">Sparse Identification</a></li><li><a class="tocitem" href="../../theory/hamiltonian_sindy/">Hamiltonian SINDy</a></li><li><a class="tocitem" href="../../theory/metriplectic_sindy/">Metriplectic SINDy</a></li><li><a class="tocitem" href="../../theory/limitations/">Failure Modes and Scope</a></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../manual/getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../manual/basis/">Basis Libraries and Layers</a></li><li><a class="tocitem" href="../../manual/sparsification/">Regularisation, Threshold Selection, and Ensembles</a></li><li><a class="tocitem" href="../../manual/ecosystem/">JuliaGNI Integration</a></li><li><a class="tocitem" href="../../manual/library/">API Reference</a></li></ul></li><li><span class="tocitem">Examples</span><ul><li><input class="collapse-toggle" id="menuitem-4-1" type="checkbox" checked/><label class="tocitem" for="menuitem-4-1"><span class="docs-label">Classical SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../linear_oscillator/">Linear 2D Oscillator</a></li><li class="is-active"><a class="tocitem" href>Lorenz Attractor</a><ul class="internal"><li><a class="tocitem" href="#Problem-Statement"><span>Problem Statement</span></a></li><li><a class="tocitem" href="#Mathematical-Formulation"><span>Mathematical Formulation</span></a></li><li><a class="tocitem" href="#Identification-Setup"><span>Identification Setup</span></a></li><li><a class="tocitem" href="#Quantitative-Results"><span>Quantitative Results</span></a></li><li><a class="tocitem" href="#Discussion"><span>Discussion</span></a></li></ul></li><li><a class="tocitem" href="../cylinder_wake/">Cylinder Wake</a></li><li><a class="tocitem" href="../hyperbolic_system/">Hyperbolic Slow-Manifold System</a></li><li><a class="tocitem" href="../damped_cubic_oscillator/">Damped Cubic Oscillator</a></li><li><a class="tocitem" href="../van_der_pol/">Van der Pol Oscillator</a></li><li><a class="tocitem" href="../hopf_bifurcation/">Parametric Hopf Bifurcation</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-2" type="checkbox"/><label class="tocitem" for="menuitem-4-2"><span class="docs-label">Hamiltonian and Poisson SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../ideal_mass_spring/">Ideal Mass–Spring</a></li><li><a class="tocitem" href="../ideal_pendulum/">Ideal Pendulum</a></li><li><a class="tocitem" href="../nonlinear_oscillator/">Nonlinear Oscillator</a></li><li><a class="tocitem" href="../duffing_oscillator/">Duffing Oscillator</a></li><li><a class="tocitem" href="../toda_lattice/">Toda Lattice</a></li><li><a class="tocitem" href="../point_vortices/">Planar Point Vortices</a></li><li><a class="tocitem" href="../kepler_problem/">Gravitational Kepler Problem</a></li><li><a class="tocitem" href="../charged_particle/">Charged Particle</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-3" type="checkbox"/><label class="tocitem" for="menuitem-4-3"><span class="docs-label">Metriplectic SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../damped_nonlinear_oscillator/">Damped Nonlinear Oscillator</a></li></ul></li></ul></li><li><a class="tocitem" href="../../references/">References</a></li><li><a class="tocitem" href="../../releasenotes/">Release Notes</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Examples</a></li><li><a class="is-disabled">Classical SINDy</a></li><li class="is-active"><a href>Lorenz Attractor</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Lorenz Attractor</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/JuliaRCM/SparseIdentification.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/JuliaRCM/SparseIdentification.jl/blob/main/docs/src/examples/lorenz.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Lorenz-Attractor"><a class="docs-heading-anchor" href="#Lorenz-Attractor">Lorenz Attractor</a><a id="Lorenz-Attractor-1"></a><a class="docs-heading-anchor-permalink" href="#Lorenz-Attractor" title="Permalink"></a></h1><h2 id="Problem-Statement"><a class="docs-heading-anchor" href="#Problem-Statement">Problem Statement</a><a id="Problem-Statement-1"></a><a class="docs-heading-anchor-permalink" href="#Problem-Statement" title="Permalink"></a></h2><p>The Lorenz-63 system is the canonical chaotic benchmark for sparse identification <a href="../../references/#BruntonProctorKutz2016">BruntonProctorKutz2016</a>. Sensitive dependence on initial conditions limits direct trajectory matching to a few Lyapunov times, while high-frequency measurement noise on sampled trajectories degrades numerical differentiation severely. This benchmark evaluates clean state-space recovery with <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> and compares finite-difference <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> against Galerkin Weak SINDy (<a href="../../manual/library/#SparseIdentification.WeakData"><code>WeakData</code></a>, <a href="../../manual/library/#SparseIdentification.WeakTestBasis"><code>WeakTestBasis</code></a>) <a href="../../references/#MessengerBortz2021">MessengerBortz2021</a> across a sweep of trajectory measurement noise levels.</p><h2 id="Mathematical-Formulation"><a class="docs-heading-anchor" href="#Mathematical-Formulation">Mathematical Formulation</a><a id="Mathematical-Formulation-1"></a><a class="docs-heading-anchor-permalink" href="#Mathematical-Formulation" title="Permalink"></a></h2><p>The state <span>$x = (x_1, x_2, x_3)^\top \in \mathbb{R}^3$</span> obeys</p><p class="math-container">\[\begin{aligned}
+\dot{x}_1 &amp;= \sigma (x_2 - x_1), \\
+\dot{x}_2 &amp;= x_1 (\rho - x_3) - x_2, \\
+\dot{x}_3 &amp;= x_1 x_2 - \beta x_3,
+\end{aligned}\]</p><p>with the standard chaotic parameters <span>$\sigma = 10$</span>, <span>$\rho = 28$</span>, and <span>$\beta = 8/3$</span>. The right-hand side is quadratic with seven nonzero terms inside the 10-term degree-2 polynomial library <span>$[1,\; x_1,\; x_2,\; x_3,\; x_1^2,\; x_1 x_2,\; x_1 x_3,\; x_2^2,\; x_2 x_3,\; x_3^2]$</span>. The largest Lyapunov exponent is <span>$\lambda_{\max} \approx 0.906$</span>, corresponding to a Lyapunov time <span>$\tau_L = \lambda_{\max}^{-1} \approx 1.10$</span>.</p><h2 id="Identification-Setup"><a class="docs-heading-anchor" href="#Identification-Setup">Identification Setup</a><a id="Identification-Setup-1"></a><a class="docs-heading-anchor-permalink" href="#Identification-Setup" title="Permalink"></a></h2><p>Two data regimes are tested with explicitly seeded random number generators:</p><ol><li><strong>Clean state-space snapshots:</strong> <span>$N = 1000$</span> states drawn from <span>$\mathcal{N}(0, 100 I_3)$</span> paired with exact derivatives, identified via <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> over <code>CompoundBasis(polyorder = 2)</code> at <span>$\lambda = 0.1$</span>.</li><li><strong>Noisy trajectory sweep:</strong> A single chaotic trajectory is integrated from <span>$x_0 = (-8, 7, 27)^\top$</span> over <span>$t \in [0, 20]$</span> with <code>GeometricIntegrators.RK4()</code> at <span>$\Delta t = 0.005$</span> (<span>$N = 4001$</span> samples) and corrupted by additive Gaussian state noise <span>$\eta \in \{0.0, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0\}$</span>. At each noise level:<ul><li><strong>Finite-difference SINDy</strong> estimates interior derivatives by central differences <span>$(x_{k+1} - x_{k-1}) / (2 \Delta t)$</span> and solves <a href="../../manual/library/#SparseIdentification.SINDyData"><code>SINDyData</code></a> at <span>$\lambda = 0.35$</span>.</li><li><strong>Weak SINDy</strong> passes <code>(t, X_noisy)</code> directly to <a href="../../manual/library/#SparseIdentification.WeakData"><code>WeakData</code></a> with <code>WeakTestBasis(order = 4, nsubdomains = 200, points_per_subdomain = 41)</code> and the same <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> method (<span>$\lambda = 0.35$</span>), transferring the time derivative analytically onto compactly supported test functions <span>$\psi_m(\tau) = (1 - \tau^2)^4$</span>.</li></ul></li></ol><h2 id="Quantitative-Results"><a class="docs-heading-anchor" href="#Quantitative-Results">Quantitative Results</a><a id="Quantitative-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Quantitative-Results" title="Permalink"></a></h2><h3 id="Clean-State-Space-Recovery"><a class="docs-heading-anchor" href="#Clean-State-Space-Recovery">Clean State-Space Recovery</a><a id="Clean-State-Space-Recovery-1"></a><a class="docs-heading-anchor-permalink" href="#Clean-State-Space-Recovery" title="Permalink"></a></h3><pre><code class="language-julia hljs">using CairoMakie
+using GeometricEquations: ODEProblem
+using GeometricIntegrators: RK4, integrate
+using Random
+using SparseIdentification
+
+include(joinpath(pkgdir(SparseIdentification), &quot;docs&quot;, &quot;plot_helpers.jl&quot;))
+
+σ, ρ, β = 10.0, 28.0, 8.0 / 3.0
+
+function lorenz_v!(v, t, q, params)
+    v[1] = σ * (q[2] - q[1])
+    v[2] = q[1] * (ρ - q[3]) - q[2]
+    v[3] = q[1] * q[2] - β * q[3]
+    return v
+end
+
+truth = zeros(10, 3)
+truth[2, 1] = -σ;  truth[3, 1] = σ
+truth[2, 2] = ρ;   truth[3, 2] = -1.0;  truth[7, 2] = -1.0
+truth[4, 3] = -β;  truth[6, 3] = 1.0
+
+basis = CompoundBasis(polyorder = 2, trigonometric = 0)
+
+rng_ss = MersenneTwister(401)
+X_ss = 10.0 .* randn(rng_ss, 3, 1000)
+dX_ss = reduce(hcat, [let v = zeros(3); lorenz_v!(v, 0.0, X_ss[:, j], nothing); v end
+                      for j in axes(X_ss, 2)])
+
+res_clean = identify(SINDyData(X_ss, dX_ss), SINDy(basis; λ = 0.1))
+(
+    clean_nterms = nterms(res_clean),
+    clean_max_err = maximum(abs, parameters(res_clean) - truth),
+    clean_equations = equations(res_clean)
+)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(clean_nterms = 7, clean_max_err = 7.105427357601002e-15, clean_equations = Symbolics.Num[-<span class="sgr34">10.000000000000005</span>z₁ + <span class="sgr34">10.000000000000004</span>z₂, <span class="sgr34">28.000000000000007</span>z₁ - <span class="sgr34">0.9999999999999991</span>z₂ - <span class="sgr34">0.9999999999999996</span>z₁*z₃, -<span class="sgr34">2.666666666666666</span>z₃ + <span class="sgr34">1.0000000000000002</span>z₁*z₂])</code></pre><p>On clean state-space snapshots, all seven coefficients are recovered to <span>$\sim 10^{-14}$</span> with exact support.</p><h3 id="Noisy-Trajectory-Sweep:-Finite-Difference-SINDy-versus-Weak-SINDy"><a class="docs-heading-anchor" href="#Noisy-Trajectory-Sweep:-Finite-Difference-SINDy-versus-Weak-SINDy">Noisy Trajectory Sweep: Finite-Difference SINDy versus Weak SINDy</a><a id="Noisy-Trajectory-Sweep:-Finite-Difference-SINDy-versus-Weak-SINDy-1"></a><a class="docs-heading-anchor-permalink" href="#Noisy-Trajectory-Sweep:-Finite-Difference-SINDy-versus-Weak-SINDy" title="Permalink"></a></h3><pre><code class="language-julia hljs">Δt = 0.005
+x0 = [-8.0, 7.0, 27.0]
+sol_ref = integrate(ODEProblem(lorenz_v!, (0.0, 20.0), Δt, x0), RK4())
+idx = collect(eachindex(sol_ref.q))
+ts = Float64[sol_ref.t[n] for n in idx]
+X_traj = reduce(hcat, [collect(sol_ref.q[n]) for n in idx])
+
+method = SINDy(basis; λ = 0.35)
+tb = WeakTestBasis(order = 4, nsubdomains = 200, points_per_subdomain = 41)
+
+sigmas = [0.0, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0]
+err_fd = Float64[]
+err_wk = Float64[]
+k_fd = Int[]
+k_wk = Int[]
+results_fd = Any[]
+results_wk = Any[]
+
+for (i, η) in enumerate(sigmas)
+    rng_i = MersenneTwister(500 + i)
+    Xn = η == 0.0 ? X_traj : X_traj .+ η .* randn(rng_i, size(X_traj))
+
+    dXn = (Xn[:, 3:end] .- Xn[:, 1:(end - 2)]) ./ (2 * Δt)
+    Xint = Xn[:, 2:(end - 1)]
+
+    r_fd = identify(SINDyData(Xint, dXn), method)
+    r_wk = identify(WeakData(ts, Xn), method; test_basis = tb)
+
+    push!(err_fd, maximum(abs, parameters(r_fd) - truth))
+    push!(err_wk, maximum(abs, parameters(r_wk) - truth))
+    push!(k_fd, nterms(r_fd))
+    push!(k_wk, nterms(r_wk))
+    push!(results_fd, r_fd)
+    push!(results_wk, r_wk)
+end
+
+mid_idx = findfirst(==(0.25), sigmas)
+res_fd_mid = results_fd[mid_idx]
+res_wk_mid = results_wk[mid_idx]
+
+(
+    sigmas = sigmas,
+    err_fd = round.(err_fd; sigdigits = 3),
+    err_wk = round.(err_wk; sigdigits = 3),
+    k_fd = k_fd,
+    k_wk = k_wk,
+    weak_equations_at_025 = equations(res_wk_mid)
+)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(sigmas = [0.0, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0], err_fd = [0.0488, 0.0474, 0.0661, 0.0528, 2.62, 1.17, 3.83], err_wk = [0.000124, 0.00398, 0.0121, 0.0159, 0.0391, 0.204, 0.705], k_fd = [7, 7, 7, 7, 7, 7, 9], k_wk = [7, 7, 7, 7, 7, 7, 7], weak_equations_at_025 = Symbolics.Num[-<span class="sgr34">10.000011714844355</span>z₁ + <span class="sgr34">9.991097255936886</span>z₂, <span class="sgr34">27.960884971516325</span>z₁ - <span class="sgr34">1.0100227143100735</span>z₂ - <span class="sgr34">0.9986941947950783</span>z₁*z₃, -<span class="sgr34">2.6699267492764713</span>z₃ + <span class="sgr34">1.0011796299772826</span>z₁*z₂])</code></pre><p>Across every tested noise amplitude up to <span>$\eta = 1.0$</span>, Weak SINDy recovers the exact 7-term support and reduces maximum coefficient error substantially at every noise level (by up to two orders of magnitude at low noise, and from <span>$2.62$</span> to <span>$0.039$</span> at <span>$\eta = 0.25$</span>).</p><h3 id="Attractor-Projections,-Lyapunov-Horizon,-and-Noise-Sweep-Curves"><a class="docs-heading-anchor" href="#Attractor-Projections,-Lyapunov-Horizon,-and-Noise-Sweep-Curves">Attractor Projections, Lyapunov Horizon, and Noise-Sweep Curves</a><a id="Attractor-Projections,-Lyapunov-Horizon,-and-Noise-Sweep-Curves-1"></a><a class="docs-heading-anchor-permalink" href="#Attractor-Projections,-Lyapunov-Horizon,-and-Noise-Sweep-Curves" title="Permalink"></a></h3><pre><code class="language-julia hljs">sol_wk = integrate(ODEProblem(res_wk_mid, (0.0, 20.0), Δt, x0), RK4())
+sol_fd = integrate(ODEProblem(res_fd_mid, (0.0, 20.0), Δt, x0), RK4())
+
+X_wk = reduce(hcat, [collect(sol_wk.q[n]) for n in idx])
+X_fd = reduce(hcat, [collect(sol_fd.q[n]) for n in idx])
+
+# Figure 1: (x₁, x₃) attractor projection and Lyapunov-horizon x₁(t) comparison
+apply_monograph_theme!()
+fig_att = Figure(size = (880, 400))
+
+ax1 = Axis(fig_att[1, 1];
+    xlabel = L&quot;$x_1$&quot;,
+    ylabel = L&quot;$x_3$&quot;,
+    title = &quot;(a) Attractor projection (η = 0.25)&quot;)
+lines!(ax1, vec(X_traj[1, :]), vec(X_traj[3, :]);
+    color = MONOGRAPH_PALETTE.black, linewidth = 1.3, label = &quot;Reference&quot;)
+lines!(ax1, vec(X_wk[1, :]), vec(X_wk[3, :]);
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.2,
+    label = &quot;Weak SINDy&quot;)
+Legend(fig_att[2, 1], ax1; orientation = :horizontal, tellheight = true, tellwidth = false)
+
+horizon_mask = ts .&lt;= 10.0
+ax2 = Axis(fig_att[1, 2];
+    xlabel = L&quot;Time $t$&quot;,
+    ylabel = L&quot;$x_1(t)$&quot;,
+    title = &quot;(b) Lyapunov-horizon rollout (η = 0.25)&quot;)
+lines!(ax2, ts[horizon_mask], vec(X_traj[1, horizon_mask]);
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.0, label = &quot;Reference&quot;)
+lines!(ax2, ts[horizon_mask], vec(X_wk[1, horizon_mask]);
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.6,
+    label = &quot;Weak SINDy&quot;)
+lines!(ax2, ts[horizon_mask], vec(X_fd[1, horizon_mask]);
+    color = MONOGRAPH_PALETTE.vermilion, linestyle = :dot, linewidth = 1.6,
+    label = &quot;FD-SINDy&quot;)
+Legend(fig_att[2, 2], ax2; orientation = :horizontal, tellheight = true, tellwidth = false)
+
+save_figure(&quot;lorenz_attractor_horizon.png&quot;, fig_att)
+
+# Figure 2: noise-sweep coefficient error and recovered support size
+fig_ns = Figure(size = (880, 350))
+x_pos = 1:length(sigmas)
+x_labels = [η == 0.0 ? &quot;0&quot; : string(η) for η in sigmas]
+
+ax_err = Axis(fig_ns[1, 1];
+    yscale = log10,
+    xticks = (x_pos, x_labels),
+    xlabel = L&quot;Measurement noise $\eta$&quot;,
+    ylabel = L&quot;$\max\,|\Xi_{\mathrm{id}} - \Xi_{\mathrm{true}}|$&quot;,
+    title = &quot;(a) Maximum coefficient error&quot;)
+lines!(ax_err, x_pos, err_fd;
+    color = MONOGRAPH_PALETTE.vermilion, linewidth = 1.8, label = &quot;FD-SINDy&quot;)
+scatter!(ax_err, x_pos, err_fd;
+    color = MONOGRAPH_PALETTE.vermilion, marker = :utriangle, markersize = 8)
+lines!(ax_err, x_pos, err_wk;
+    color = MONOGRAPH_PALETTE.blue, linewidth = 1.8, label = &quot;Weak SINDy&quot;)
+scatter!(ax_err, x_pos, err_wk;
+    color = MONOGRAPH_PALETTE.blue, marker = :circle, markersize = 7)
+axislegend(ax_err; position = :lt)
+
+ax_k = Axis(fig_ns[1, 2];
+    xticks = (x_pos, x_labels),
+    yticks = 5:10,
+    limits = (nothing, (5.5, 9.8)),
+    xlabel = L&quot;Measurement noise $\eta$&quot;,
+    ylabel = L&quot;Active terms $k$&quot;,
+    title = &quot;(b) Recovered support size&quot;)
+hlines!(ax_k, [7];
+    color = MONOGRAPH_PALETTE.bluish_green, linestyle = :dot, linewidth = 1.5,
+    label = &quot;True support (7)&quot;)
+lines!(ax_k, x_pos, k_fd;
+    color = MONOGRAPH_PALETTE.vermilion, linewidth = 1.8, label = &quot;FD-SINDy&quot;)
+scatter!(ax_k, x_pos, k_fd;
+    color = MONOGRAPH_PALETTE.vermilion, marker = :utriangle, markersize = 8)
+lines!(ax_k, x_pos, k_wk;
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.8, label = &quot;Weak SINDy&quot;)
+scatter!(ax_k, x_pos, k_wk;
+    color = MONOGRAPH_PALETTE.blue, marker = :circle, markersize = 7)
+axislegend(ax_k; position = :lt)
+
+save_figure(&quot;lorenz_noise_sweep.png&quot;, fig_ns)</code></pre><p><img src="../lorenz_attractor_horizon.png" alt="Lorenz attractor projection and Lyapunov-horizon rollout comparing Weak SINDy and FD-SINDy"/></p><p><img src="../lorenz_noise_sweep.png" alt="Noise-sweep coefficient error and recovered support size for FD-SINDy and Weak SINDy on Lorenz"/></p><h2 id="Discussion"><a class="docs-heading-anchor" href="#Discussion">Discussion</a><a id="Discussion-1"></a><a class="docs-heading-anchor-permalink" href="#Discussion" title="Permalink"></a></h2><ol><li><strong>Weak integration suppresses differentiation noise amplification.</strong> Central differences amplify white state noise of amplitude <span>$\eta$</span> by <span>$\mathcal{O}(\eta / \Delta t)$</span>; at <span>$\Delta t = 0.005$</span> and <span>$\eta = 0.25$</span>, finite-difference derivative noise has standard deviation <span>$\eta / (\sqrt{2}\,\Delta t) \approx 35$</span> (with peak pointwise errors exceeding <span>$100$</span>). Integration by parts in <a href="../../manual/library/#SparseIdentification.WeakData"><code>WeakData</code></a> averages over <span>$41$</span>-point subdomains weighted by smooth compactly supported test functions <span>$\psi_m$</span> and <span>$\psi_m&#39;$</span>, reducing both truncation error at <span>$\eta = 0$</span> (from <span>$4.9 \times 10^{-2}$</span> to <span>$1.2 \times 10^{-4}$</span>) and noise-induced coefficient error across the entire sweep.</li><li><strong>Chaotic horizon versus attractor fidelity.</strong> Because <span>$\lambda_{\max} \approx 0.906$</span>, even a small parameter error grows exponentially along individual trajectories, so pointwise trajectory matching holds only over a finite Lyapunov window (visible around <span>$t \approx 4\text{--}6$</span> in panel (b), where Weak SINDy tracks the reference significantly longer than FD-SINDy). Beyond that horizon, the Weak SINDy model still reproduces the two-lobed butterfly attractor geometry faithfully, confirming that coefficient accuracy and support recovery—not indefinite pointwise trajectory tracking—are the right evaluation metrics for chaotic systems.</li><li><strong>Attractor geometry and conditioning.</strong> A trajectory confined to the strange attractor (Hausdorff dimension <span>$\approx 2.06$</span>) spans a lower-dimensional subset of <span>$\mathbb{R}^3$</span> than ambient state-space snapshots. For noisy experimental trajectories where exact derivatives are unavailable, combining trajectory data with <a href="../../manual/library/#SparseIdentification.WeakData"><code>WeakData</code></a> recovers the governing equations cleanly without needing off-attractor sampling; see <a href="../../theory/sindy/#Sparse-Identification">Sparse Identification</a>.</li></ol></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../linear_oscillator/">« Linear 2D Oscillator</a><a class="docs-footer-nextpage" href="../cylinder_wake/">Cylinder Wake »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Saturday 2 January 2027 12:41">Saturday 2 January 2027</span>. Using Julia version 1.13.6.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

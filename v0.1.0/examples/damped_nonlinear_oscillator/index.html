@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Damped Nonlinear Oscillator · SparseIdentification.jl</title><meta name="title" content="Damped Nonlinear Oscillator · SparseIdentification.jl"/><meta property="og:title" content="Damped Nonlinear Oscillator · SparseIdentification.jl"/><meta property="twitter:title" content="Damped Nonlinear Oscillator · SparseIdentification.jl"/><meta name="description" content="Documentation for SparseIdentification.jl."/><meta property="og:description" content="Documentation for SparseIdentification.jl."/><meta property="twitter:description" content="Documentation for SparseIdentification.jl."/><meta property="og:url" content="https://JuliaRCM.github.io/SparseIdentification.jl/examples/damped_nonlinear_oscillator/"/><meta property="twitter:url" content="https://JuliaRCM.github.io/SparseIdentification.jl/examples/damped_nonlinear_oscillator/"/><link rel="canonical" href="https://JuliaRCM.github.io/SparseIdentification.jl/examples/damped_nonlinear_oscillator/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">SparseIdentification.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Mathematical Foundations</span><ul><li><a class="tocitem" href="../../theory/hamiltonian_systems/">Hamiltonian and Poisson Systems</a></li><li><a class="tocitem" href="../../theory/sindy/">Sparse Identification</a></li><li><a class="tocitem" href="../../theory/hamiltonian_sindy/">Hamiltonian SINDy</a></li><li><a class="tocitem" href="../../theory/metriplectic_sindy/">Metriplectic SINDy</a></li><li><a class="tocitem" href="../../theory/limitations/">Failure Modes and Scope</a></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../manual/getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../manual/basis/">Basis Libraries and Layers</a></li><li><a class="tocitem" href="../../manual/sparsification/">Regularisation, Threshold Selection, and Ensembles</a></li><li><a class="tocitem" href="../../manual/ecosystem/">JuliaGNI Integration</a></li><li><a class="tocitem" href="../../manual/library/">API Reference</a></li></ul></li><li><span class="tocitem">Examples</span><ul><li><input class="collapse-toggle" id="menuitem-4-1" type="checkbox"/><label class="tocitem" for="menuitem-4-1"><span class="docs-label">Classical SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../linear_oscillator/">Linear 2D Oscillator</a></li><li><a class="tocitem" href="../lorenz/">Lorenz Attractor</a></li><li><a class="tocitem" href="../cylinder_wake/">Cylinder Wake</a></li><li><a class="tocitem" href="../hyperbolic_system/">Hyperbolic Slow-Manifold System</a></li><li><a class="tocitem" href="../damped_cubic_oscillator/">Damped Cubic Oscillator</a></li><li><a class="tocitem" href="../van_der_pol/">Van der Pol Oscillator</a></li><li><a class="tocitem" href="../hopf_bifurcation/">Parametric Hopf Bifurcation</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-2" type="checkbox"/><label class="tocitem" for="menuitem-4-2"><span class="docs-label">Hamiltonian and Poisson SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../ideal_mass_spring/">Ideal Mass–Spring</a></li><li><a class="tocitem" href="../ideal_pendulum/">Ideal Pendulum</a></li><li><a class="tocitem" href="../nonlinear_oscillator/">Nonlinear Oscillator</a></li><li><a class="tocitem" href="../duffing_oscillator/">Duffing Oscillator</a></li><li><a class="tocitem" href="../toda_lattice/">Toda Lattice</a></li><li><a class="tocitem" href="../point_vortices/">Planar Point Vortices</a></li><li><a class="tocitem" href="../kepler_problem/">Gravitational Kepler Problem</a></li><li><a class="tocitem" href="../charged_particle/">Charged Particle</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-3" type="checkbox" checked/><label class="tocitem" for="menuitem-4-3"><span class="docs-label">Metriplectic SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li class="is-active"><a class="tocitem" href>Damped Nonlinear Oscillator</a><ul class="internal"><li><a class="tocitem" href="#Problem-Statement"><span>Problem Statement</span></a></li><li><a class="tocitem" href="#Mathematical-Formulation"><span>Mathematical Formulation</span></a></li><li><a class="tocitem" href="#Identification-Setup"><span>Identification Setup</span></a></li><li><a class="tocitem" href="#Quantitative-Results"><span>Quantitative Results</span></a></li><li><a class="tocitem" href="#Discussion"><span>Discussion</span></a></li></ul></li></ul></li></ul></li><li><a class="tocitem" href="../../references/">References</a></li><li><a class="tocitem" href="../../releasenotes/">Release Notes</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Examples</a></li><li><a class="is-disabled">Metriplectic SINDy</a></li><li class="is-active"><a href>Damped Nonlinear Oscillator</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Damped Nonlinear Oscillator</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/JuliaRCM/SparseIdentification.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/JuliaRCM/SparseIdentification.jl/blob/main/docs/src/examples/damped_nonlinear_oscillator.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Damped-Nonlinear-Oscillator-(Metriplectic)"><a class="docs-heading-anchor" href="#Damped-Nonlinear-Oscillator-(Metriplectic)">Damped Nonlinear Oscillator (Metriplectic)</a><a id="Damped-Nonlinear-Oscillator-(Metriplectic)-1"></a><a class="docs-heading-anchor-permalink" href="#Damped-Nonlinear-Oscillator-(Metriplectic)" title="Permalink"></a></h1><h2 id="Problem-Statement"><a class="docs-heading-anchor" href="#Problem-Statement">Problem Statement</a><a id="Problem-Statement-1"></a><a class="docs-heading-anchor-permalink" href="#Problem-Statement" title="Permalink"></a></h2><p>The three-dimensional GENERIC / metriplectic damped nonlinear oscillator is benchmark L6 of <a href="../../references/#LeeTraskStinis2021">LeeTraskStinis2021</a> and the canonical testbed of Morrison&#39;s metriplectic formalism <a href="../../references/#Morrison1986">Morrison1986</a>. It couples a reversible nonlinear pendulum to an irreversible thermal entropy reservoir so that mechanical energy dissipated by friction flows conservatively into thermal energy <span>$T_0 S$</span> while thermodynamic entropy increases monotonically. Unconstrained <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> fits the three state equations independently and violates both the First Law (energy conservation) and the Second Law (non-negative entropy production) under noise. This benchmark evaluates <a href="../../manual/library/#SparseIdentification.MetriplecticSINDy"><code>MetriplecticSINDy</code></a> across <a href="../../manual/library/#SparseIdentification.SINDyData"><code>SINDyData</code></a> (clean and noisy with <code>enforce_degeneracy = true</code>), <a href="../../manual/library/#SparseIdentification.WeakData"><code>WeakData</code></a>, and <a href="../../manual/library/#SparseIdentification.TrajectoryData"><code>TrajectoryData</code></a> (<a href="../../manual/library/#SparseIdentification.ImplicitMidpointStep"><code>ImplicitMidpointStep</code></a>) using <code>GeometricProblems.DampedNonlinearOscillator</code>.</p><h2 id="Mathematical-Formulation"><a class="docs-heading-anchor" href="#Mathematical-Formulation">Mathematical Formulation</a><a id="Mathematical-Formulation-1"></a><a class="docs-heading-anchor-permalink" href="#Mathematical-Formulation" title="Permalink"></a></h2><p>On the thermodynamic phase space <span>$z = (q, p, S)^\top \in \mathbb{R}^3$</span>, <code>GeometricProblems.DampedNonlinearOscillator</code> defines the total energy (Hamiltonian) and thermodynamic entropy potentials with mass <span>$m = 1$</span>, cosine potential amplitude <span>$\kappa = 3$</span>, reservoir temperature <span>$T_0 = 1$</span>, and damping coefficient <span>$\gamma = 0.04$</span> as</p><p class="math-container">\[H(q, p, S) = \frac{p^2}{2m} - \kappa \cos(q) + T_0 S = \frac{1}{2} p^2 - 3 \cos(q) + S ,
+\qquad S_{\mathrm{ent}}(q, p, S) = S .\]</p><p>The reversible bracket is generated by the constant skew-symmetric Poisson matrix</p><p class="math-container">\[P = \begin{pmatrix} 0 &amp; 1 &amp; 0 \\ -1 &amp; 0 &amp; 0 \\ 0 &amp; 0 &amp; 0 \end{pmatrix} ,\]</p><p>and the irreversible bracket is generated by the state-dependent symmetric positive semidefinite rank-1 metric matrix</p><p class="math-container">\[G(z) = \gamma \begin{pmatrix}
+    0 &amp; 0 &amp; 0 \\
+    0 &amp; T_0 &amp; -p / m \\
+    0 &amp; -p / m &amp; p^2 / (m^2 T_0)
+\end{pmatrix}
+= 0.04 \begin{pmatrix} 0 &amp; 0 &amp; 0 \\ 0 &amp; 1 &amp; -p \\ 0 &amp; -p &amp; p^2 \end{pmatrix} .\]</p><p>Together they satisfy the mutual metriplectic degeneracy conditions identically:</p><p class="math-container">\[P \nabla S_{\mathrm{ent}}(z) = 0 , \qquad G(z) \nabla H(z) = 0 \qquad \forall\, z \in \mathbb{R}^3 .\]</p><p>The resulting equations of motion <span>$\dot{z} = P \nabla H(z) + G(z) \nabla S_{\mathrm{ent}}(z)$</span> are</p><p class="math-container">\[\dot{q} = p , \qquad
+\dot{p} = -3 \sin(q) - 0.04\, p , \qquad
+\dot{S} = 0.04\, p^2 ,\]</p><p>guaranteeing exact First-Law energy conservation (<span>$\dot{H} = 0$</span>) and exact Second-Law entropy production (<span>$\dot{S} = \nabla S_{\mathrm{ent}}^\top G(z) \nabla S_{\mathrm{ent}} = 0.04\,p^2 \ge 0$</span>).</p><h2 id="Identification-Setup"><a class="docs-heading-anchor" href="#Identification-Setup">Identification Setup</a><a id="Identification-Setup-1"></a><a class="docs-heading-anchor-permalink" href="#Identification-Setup" title="Permalink"></a></h2><p>All <a href="../../manual/library/#SparseIdentification.MetriplecticSINDy"><code>MetriplecticSINDy</code></a> runs pair the mixed polynomial–trigonometric Hamiltonian library <code>H_basis = hamiltonian_basis(polyorder = 2, trigonometric = 1)</code> (<span>$15$</span> scalar candidates) with the quadratic entropy library <code>S_basis = hamiltonian_basis(polyorder = 2)</code> (<span>$9$</span> scalar candidates), using <code>poisson = ConstantStructure(P)</code>, <code>metric = MetricStructure(G)</code>, and <code>enforce_degeneracy = true</code>:</p><ol><li><strong>Multi-trajectory derivative regression (<code>SINDyData</code>, clean and noisy):</strong> Three trajectories of <code>GeometricProblems.DampedNonlinearOscillator.odeproblem</code> from <span>$(1, 0, 0)$</span>, <span>$(2.2, 0, 0.2)$</span>, and <span>$(0.5, 1.8, 0.5)$</span> over <span>$t \in [0, 30]$</span> at <span>$\Delta t = 0.05$</span> via <code>Gauss(2)</code> (<span>$1803$</span> samples spanning distinct energy levels, preventing the single-orbit conservation law <span>$H(q, p, S) = \text{const}$</span> from making classical SINDy regressors rank-deficient). Both clean derivatives and derivatives corrupted by <span>$\eta = 0.08$</span> Gaussian noise are evaluated at <span>$\lambda = 0.05$</span> for <a href="../../manual/library/#SparseIdentification.MetriplecticSINDy"><code>MetriplecticSINDy</code></a> and <span>$\lambda = 0.02$</span> (chosen below <span>$\gamma = 0.04$</span> so classical regression can retain the small friction terms) for classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a>.</li><li><strong>Galerkin weak integration (<code>WeakData</code>):</strong> A single trajectory from <span>$(2.0, 0.0, 0.0)$</span> over <span>$t \in [0, 50]$</span> at <span>$\Delta t = 0.02$</span> corrupted by additive state noise <span>$\eta_{\mathrm{obs}} = 0.015$</span>, identified with <code>WeakTestBasis(order = 4, nsubdomains = 120, points_per_subdomain = 41)</code> at <span>$\lambda = 0.10$</span>.</li><li><strong>Flow-map matching (<code>TrajectoryData</code>):</strong> Strided discrete state pairs separated by <span>$\Delta t_{\mathrm{fm}} = 5\,\Delta t = 0.10$</span> along the trajectory from <span>$(1.0, 0.0, 0.0)$</span>, identified with <a href="../../manual/library/#SparseIdentification.ImplicitMidpointStep"><code>ImplicitMidpointStep</code></a> at <span>$\lambda = 0.05$</span>.</li></ol><h2 id="Quantitative-Results"><a class="docs-heading-anchor" href="#Quantitative-Results">Quantitative Results</a><a id="Quantitative-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Quantitative-Results" title="Permalink"></a></h2><h3 id="Recovery-Across-SINDyData,-WeakData,-and-TrajectoryData"><a class="docs-heading-anchor" href="#Recovery-Across-SINDyData,-WeakData,-and-TrajectoryData">Recovery Across <code>SINDyData</code>, <code>WeakData</code>, and <code>TrajectoryData</code></a><a id="Recovery-Across-SINDyData,-WeakData,-and-TrajectoryData-1"></a><a class="docs-heading-anchor-permalink" href="#Recovery-Across-SINDyData,-WeakData,-and-TrajectoryData" title="Permalink"></a></h3><pre><code class="language-julia hljs">using CairoMakie
+using GeometricEquations: MetriplecticODEProblem, ODEProblem,
+                          isconstantbracket, isconstantmetric
+using GeometricIntegrators: Gauss, RK4, integrate
+using GeometricProblems: DampedNonlinearOscillator
+using LinearAlgebra: norm
+using Random
+using SparseIdentification
+
+include(joinpath(pkgdir(SparseIdentification), &quot;docs&quot;, &quot;plot_helpers.jl&quot;))
+
+params_dno = DampedNonlinearOscillator.default_parameters()
+P_dno = DampedNonlinearOscillator.poisson_matrix()
+G_dno(z) = DampedNonlinearOscillator.metric_matrix(z, params_dno)
+
+# Verify reference MetriplecticODEProblem structure
+ref_mp = DampedNonlinearOscillator.metriplecticodeproblem([1.0, 0.0, 0.0];
+    timespan = (0.0, 50.0), timestep = 0.02, parameters = params_dno)
+
+# 1. Multi-trajectory snapshots for clean/noisy SINDyData (and classical SINDy comparison)
+Z_cols = Vector{Vector{Float64}}()
+dZ_cols = Vector{Vector{Float64}}()
+for ic in ([1.0, 0.0, 0.0], [2.2, 0.0, 0.2], [0.5, 1.8, 0.5])
+    sol_i = integrate(DampedNonlinearOscillator.odeproblem(ic;
+        timespan = (0.0, 30.0), timestep = 0.05, parameters = params_dno), Gauss(2))
+    sd_i = SINDyData(sol_i)
+    for j in 1:nsamples(sd_i)
+        push!(Z_cols, sd_i.x[j])
+        push!(dZ_cols, sd_i.ẋ[j])
+    end
+end
+Z_train = reduce(hcat, Z_cols)
+dZ_train = reduce(hcat, dZ_cols)
+dZ_noisy = dZ_train .+ 0.08 .* randn(MersenneTwister(951), size(dZ_train))
+
+H_basis = hamiltonian_basis(polyorder = 2, trigonometric = 1)
+S_basis = hamiltonian_basis(polyorder = 2)
+
+mp_method = MetriplecticSINDy(H_basis, S_basis;
+    poisson = ConstantStructure(P_dno), metric = MetricStructure(G_dno),
+    λ = 0.05, enforce_degeneracy = true)
+
+res_clean = identify(SINDyData(Z_train, dZ_train), mp_method)
+res_noisy = identify(SINDyData(Z_train, dZ_noisy), mp_method)
+
+# Classical SINDy on identical noisy data (λ = 0.02 &lt; γ = 0.04 so damping is representable)
+res_sindy = identify(SINDyData(Z_train, dZ_noisy),
+    SINDy(CompoundBasis(polyorder = 2, trigonometric = 1); λ = 0.02))
+
+# 2. WeakData on noisy single trajectory (η_obs = 0.015)
+sol_wk_ref = integrate(DampedNonlinearOscillator.odeproblem([2.0, 0.0, 0.0];
+    timespan = (0.0, 50.0), timestep = 0.02, parameters = params_dno), Gauss(2))
+idx_wk = collect(eachindex(sol_wk_ref.q))
+ts_wk = Float64[sol_wk_ref.t[n] for n in idx_wk]
+Z_wk = reduce(hcat, [collect(sol_wk_ref.q[n]) for n in idx_wk])
+Z_wk_obs = Z_wk .+ 0.015 .* randn(MersenneTwister(952), size(Z_wk))
+
+mp_wk = MetriplecticSINDy(H_basis, S_basis;
+    poisson = ConstantStructure(P_dno), metric = MetricStructure(G_dno),
+    λ = 0.10, enforce_degeneracy = true)
+tb_dno = WeakTestBasis(order = 4, nsubdomains = 120, points_per_subdomain = 41)
+res_weak = identify(WeakData(ts_wk, Z_wk_obs), mp_wk; test_basis = tb_dno)
+
+# 3. TrajectoryData with ImplicitMidpointStep (Δt_fm = 0.10)
+sol_fm_ref = integrate(DampedNonlinearOscillator.odeproblem([1.0, 0.0, 0.0];
+    timespan = (0.0, 50.0), timestep = 0.02, parameters = params_dno), Gauss(2))
+idx_fm = collect(eachindex(sol_fm_ref.q))
+Z_fm = reduce(hcat, [collect(sol_fm_ref.q[n]) for n in idx_fm])
+stride = 5
+dt_fm = 0.02 * stride
+xs_fm = [Z_fm[:, j] for j in 1:stride:(size(Z_fm, 2) - stride)]
+ys_fm = [Z_fm[:, j + stride] for j in 1:stride:(size(Z_fm, 2) - stride)]
+
+mp_fm = MetriplecticSINDy(H_basis, S_basis;
+    poisson = ConstantStructure(P_dno), metric = MetricStructure(G_dno),
+    λ = 0.05, enforce_degeneracy = true,
+    integrator_timestep = dt_fm, stepper = ImplicitMidpointStep())
+res_fm = identify(TrajectoryData(xs_fm, ys_fm, dt_fm), mp_fm)
+
+# Audit exact degeneracy residuals ‖P ∇S‖_∞ and ‖G ∇H‖_∞ across all training snapshots
+function degeneracy_residuals(res, X)
+    mf = functions(res)
+    a_p = (a = parameters(res),)
+    gH = zeros(3)
+    gS = zeros(3)
+    max_PS = 0.0
+    max_GH = 0.0
+    for j in axes(X, 2)
+        z = X[:, j]
+        mf.∇H(gH, 0.0, z, a_p)
+        mf.∇S(gS, 0.0, z, a_p)
+        max_PS = max(max_PS, maximum(abs, P_dno * gS))
+        max_GH = max(max_GH, maximum(abs, G_dno(z) * gH))
+    end
+    return (max_PS = max_PS, max_GH = max_GH)
+end
+
+deg_noisy = degeneracy_residuals(res_noisy, Z_train)
+deg_weak = degeneracy_residuals(res_weak, Z_wk_obs)
+deg_fm = degeneracy_residuals(res_fm, Z_fm)
+
+# Convert noisy metriplectic result to MetriplecticODEProblem and ODEProblem
+# Held-out initial condition with shifted entropy origin S₀ = 1.0 (testing shift invariance)
+q0_test = [1.6, 0.0, 1.0]
+tspan_test = (0.0, 50.0)
+dt_test = 0.02
+mp_prob_id = MetriplecticODEProblem(res_noisy, tspan_test, dt_test, q0_test)
+ode_mp_id = ODEProblem(res_noisy, tspan_test, dt_test, q0_test)
+
+(
+    clean = (nterms = nterms(res_clean), eqs = equations(res_clean)),
+    noisy = (nterms = nterms(res_noisy), eqs = equations(res_noisy), deg = deg_noisy),
+    weak = (nterms = nterms(res_weak), eqs = equations(res_weak), deg = deg_weak),
+    flowmap = (nterms = nterms(res_fm), eqs = equations(res_fm), deg = deg_fm),
+    classical_sindy = (nterms = nterms(res_sindy), eqs = equations(res_sindy)),
+    problem_traits = (ref_const_P = isconstantbracket(ref_mp),
+                      ref_const_G = isconstantmetric(ref_mp),
+                      id_const_P = isconstantbracket(mp_prob_id),
+                      id_const_G = isconstantmetric(mp_prob_id))
+)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(clean = (nterms = 4, eqs = (H = -<span class="sgr34">2.999999999999999</span>cos(z₁) + <span class="sgr34">0.9999999999999998</span>z₃ + <span class="sgr34">0.5</span>(z₂^<span class="sgr34">2</span>), S = z₃)), noisy = (nterms = 4, eqs = (H = -<span class="sgr34">3.0011592457992533</span>cos(z₁) + <span class="sgr34">1.0039547999945169</span>z₃ + <span class="sgr34">0.5019773999972584</span>(z₂^<span class="sgr34">2</span>), S = <span class="sgr34">1.0009196078104678</span>z₃), deg = (max_PS = 0.0, max_GH = 7.85618561826675e-17)), weak = (nterms = 4, eqs = (H = -<span class="sgr34">3.0054729293847213</span>cos(z₁) + <span class="sgr34">1.0000526482729584</span>z₃ + <span class="sgr34">0.5000263241364793</span>(z₂^<span class="sgr34">2</span>), S = <span class="sgr34">0.9933198793748335</span>z₃), deg = (max_PS = 0.0, max_GH = 1.5062561172144723e-16)), flowmap = (nterms = 4, eqs = (H = -<span class="sgr34">3.005570272648719</span>cos(z₁) + <span class="sgr34">1.002338621900369</span>z₃ + <span class="sgr34">0.5011693109501845</span>(z₂^<span class="sgr34">2</span>), S = <span class="sgr34">1.0053967156731236</span>z₃), deg = (max_PS = 0.0, max_GH = 2.691705918312042e-17)), classical_sindy = (nterms = 10, eqs = Symbolics.Num[<span class="sgr34">1.003954799994517</span>z₂, <span class="sgr34">0.03415936218327491</span> - <span class="sgr34">0.027319196191554693</span>cos(z₃) - <span class="sgr34">3.0011824986896776</span>sin(z₁) - <span class="sgr34">0.03898785347896426</span>z₂ - <span class="sgr34">0.020965500541112122</span>z₃, <span class="sgr34">0.08304689500156687</span>sin(z₃) - <span class="sgr34">0.10143975075474487</span>z₃ + <span class="sgr34">0.04043947682092486</span>(z₂^<span class="sgr34">2</span>) + <span class="sgr34">0.03211090860099045</span>(z₃^<span class="sgr34">2</span>)]), problem_traits = (ref_const_P = true, ref_const_G = false, id_const_P = true, id_const_G = false))</code></pre><p>All four <a href="../../manual/library/#SparseIdentification.MetriplecticSINDy"><code>MetriplecticSINDy</code></a> workflows recover the exact four-term potential support <span>$(H = a_{p^2} p^2 + a_{\cos q}\cos q + a_S S,\; S_{\mathrm{ent}} = b_S S)$</span>, with active-support QR–SVD degeneracy enforcement locking <span>$a_S = 2 a_{p^2}$</span> to machine precision so <span>$\|P \nabla S_{\mathrm{ent}}\|_\infty = 0$</span> and <span>$\|G(z) \nabla H\|_\infty \le 2 \times 10^{-15}$</span> across every training snapshot. On the identical noisy dataset, unconstrained classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> retains <span>$10$</span> active terms (<span>$6$</span> spurious terms across <span>$\dot{p}$</span> and <span>$\dot{S}$</span>, including spurious entropy-dependent feedback <span>$0.083\sin(S) - 0.101\,S + 0.032\,S^2$</span>).</p><h3 id="Damped-Phase-Spiral,-Entropy-Evolution,-and-Thermodynamic-Consistency"><a class="docs-heading-anchor" href="#Damped-Phase-Spiral,-Entropy-Evolution,-and-Thermodynamic-Consistency">Damped Phase Spiral, Entropy Evolution, and Thermodynamic Consistency</a><a id="Damped-Phase-Spiral,-Entropy-Evolution,-and-Thermodynamic-Consistency-1"></a><a class="docs-heading-anchor-permalink" href="#Damped-Phase-Spiral,-Entropy-Evolution,-and-Thermodynamic-Consistency" title="Permalink"></a></h3><pre><code class="language-julia hljs">sol_ref = integrate(DampedNonlinearOscillator.odeproblem(q0_test;
+    timespan = tspan_test, timestep = dt_test, parameters = params_dno), Gauss(2))
+sol_mp = integrate(ode_mp_id, Gauss(2))
+sol_s = integrate(ODEProblem(res_sindy, tspan_test, dt_test, q0_test), RK4())
+
+idx = collect(eachindex(sol_ref.q))
+ts = Float64[sol_ref.t[n] for n in idx]
+Z_ref = reduce(hcat, [collect(sol_ref.q[n]) for n in idx])
+Z_mp = reduce(hcat, [collect(sol_mp.q[n]) for n in idx])
+Z_s = reduce(hcat, [collect(sol_s.q[n]) for n in idx])
+
+# Figure 1: Damped phase spiral (q, p) and entropy trajectory S(t)
+apply_monograph_theme!()
+fig_orb = Figure(size = (940, 410))
+
+ax_qp = Axis(fig_orb[1, 1];
+    xlabel = L&quot;Position $q$&quot;,
+    ylabel = L&quot;Momentum $p$&quot;,
+    title = &quot;(a) Damped pendulum phase spiral (q, p)&quot;)
+lines!(ax_qp, vec(Z_s[1, :]), vec(Z_s[2, :]);
+    color = MONOGRAPH_PALETTE.vermilion, linestyle = :dot, linewidth = 1.6,
+    label = &quot;Classical SINDy (10 terms)&quot;)
+lines!(ax_qp, vec(Z_ref[1, :]), vec(Z_ref[2, :]);
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.2, label = &quot;Reference&quot;)
+lines!(ax_qp, vec(Z_mp[1, :]), vec(Z_mp[2, :]);
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.7,
+    label = &quot;MetriplecticSINDy (4 terms)&quot;)
+Legend(fig_orb[2, 1], ax_qp; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+ax_s = Axis(fig_orb[1, 2];
+    xlabel = L&quot;Time $t$&quot;,
+    ylabel = L&quot;Thermodynamic entropy $S(t)$&quot;,
+    title = &quot;(b) Entropy evolution S(t)&quot;)
+lines!(ax_s, ts, vec(Z_s[3, :]);
+    color = MONOGRAPH_PALETTE.vermilion, linestyle = :dot, linewidth = 1.9,
+    label = &quot;Classical SINDy&quot;)
+lines!(ax_s, ts, vec(Z_ref[3, :]);
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.2, label = &quot;Reference&quot;)
+lines!(ax_s, ts, vec(Z_mp[3, :]);
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.8,
+    label = &quot;MetriplecticSINDy&quot;)
+Legend(fig_orb[2, 2], ax_s; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+save_figure(&quot;metriplectic_dno_orbits.png&quot;, fig_orb)
+
+# Figure 2: First Law |ΔH(t)| and Second Law entropy production rate dS/dt ≥ 0
+H_true(z) = DampedNonlinearOscillator.hamiltonian(0.0, z, params_dno)
+mf_mp = functions(res_noisy)
+a_mp = (a = parameters(res_noisy),)
+H_id(z) = mf_mp.H(0.0, z, a_mp)
+
+H0 = H_true(q0_test)
+Hid0 = H_id(q0_test)
+
+dH_ref = [max(abs(H_true(Z_ref[:, k]) - H0), 1e-16) for k in axes(Z_ref, 2)]
+dH_mp_true = [max(abs(H_true(Z_mp[:, k]) - H0), 1e-16) for k in axes(Z_mp, 2)]
+dHid_mp = [max(abs(H_id(Z_mp[:, k]) - Hid0), 1e-16) for k in axes(Z_mp, 2)]
+dH_s = [max(abs(H_true(Z_s[:, k]) - H0), 1e-16) for k in axes(Z_s, 2)]
+
+# Instantaneous entropy production rate dS/dt evaluated from each model&#39;s vector field
+vf_mp = MetriplecticSINDyVectorField(res_noisy)
+vf_s = SINDyVectorField(res_sindy)
+dSdt_ref = [params_dno.γ * Z_ref[2, k]^2 / (params_dno.m^2 * params_dno.T₀) for k in axes(Z_ref, 2)]
+dSdt_mp = [let v = zeros(3); vf_mp(v, 0.0, Z_mp[:, k], nothing); v[3] end for k in axes(Z_mp, 2)]
+dSdt_s = [let v = zeros(3); vf_s(v, 0.0, Z_s[:, k], nothing); v[3] end for k in axes(Z_s, 2)]
+
+fig_th = Figure(size = (940, 410))
+
+# Panel (a): First Law — Total energy conservation |ΔH(t)|
+ax_f1 = Axis(fig_th[1, 1];
+    yscale = log10,
+    xlabel = L&quot;Time $t$&quot;,
+    ylabel = L&quot;$|H(z(t)) - H(z(0))|$&quot;,
+    title = &quot;(a) First Law: total energy conservation&quot;)
+lines!(ax_f1, ts, dH_s;
+    color = MONOGRAPH_PALETTE.vermilion, linewidth = 1.8, label = &quot;Classical SINDy (true H)&quot;)
+lines!(ax_f1, ts, dH_mp_true;
+    color = MONOGRAPH_PALETTE.blue, linewidth = 1.7, label = &quot;MetriplecticSINDy (true H)&quot;)
+lines!(ax_f1, ts, dHid_mp;
+    color = MONOGRAPH_PALETTE.bluish_green, linestyle = :dash, linewidth = 1.7,
+    label = &quot;MetriplecticSINDy (identified H)&quot;)
+lines!(ax_f1, ts, dH_ref;
+    color = MONOGRAPH_PALETTE.black, linestyle = :dot, linewidth = 1.6,
+    label = &quot;Reference (Gauss2)&quot;)
+Legend(fig_th[2, 1], ax_f1; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+# Panel (b): Second Law — Entropy production rate dS/dt over t ∈ [0, 30]
+mask30 = ts .&lt;= 30.0
+ax_f2 = Axis(fig_th[1, 2];
+    xlabel = L&quot;Time $t$&quot;,
+    ylabel = L&quot;Entropy production rate $\dot{S}(t)$&quot;,
+    limits = (nothing, (-0.02, nothing)),
+    title = &quot;(b) Second Law: entropy production dS/dt ≥ 0&quot;)
+hlines!(ax_f2, [0.0];
+    color = (MONOGRAPH_PALETTE.grey, 0.75), linestyle = :dashdot, linewidth = 1.3,
+    label = L&quot;Second-Law bound $\dot{S} = 0$&quot;)
+lines!(ax_f2, ts[mask30], dSdt_s[mask30];
+    color = MONOGRAPH_PALETTE.vermilion, linestyle = :dot, linewidth = 1.9,
+    label = &quot;Classical SINDy (violates dS/dt ≥ 0)&quot;)
+lines!(ax_f2, ts[mask30], dSdt_ref[mask30];
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.0, label = &quot;Reference&quot;)
+lines!(ax_f2, ts[mask30], dSdt_mp[mask30];
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.7,
+    label = &quot;MetriplecticSINDy (dS/dt ≥ 0)&quot;)
+Legend(fig_th[2, 2], ax_f2; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+save_figure(&quot;metriplectic_dno_thermodynamics.png&quot;, fig_th)</code></pre><p><img src="../metriplectic_dno_orbits.png" alt="Damped pendulum phase spiral and entropy evolution comparing MetriplecticSINDy and classical SINDy"/></p><p><img src="../metriplectic_dno_thermodynamics.png" alt="First Law energy conservation and Second Law entropy production for the metriplectic damped nonlinear oscillator"/></p><h2 id="Discussion"><a class="docs-heading-anchor" href="#Discussion">Discussion</a><a id="Discussion-1"></a><a class="docs-heading-anchor-permalink" href="#Discussion" title="Permalink"></a></h2><ol><li><strong>Active-support QR–SVD degeneracy enforces the First Law identically.</strong> In the damped nonlinear oscillator, the degeneracy condition <span>$G(z) \nabla H(z) = 0$</span> demands <span>$T_0 \partial_p H - (p / m) \partial_S H = 0$</span>, which translates directly into the exact algebraic coupling <span>$a_S = 2 a_{p^2}$</span> between the thermal and kinetic energy terms. Setting <code>enforce_degeneracy = true</code> in <a href="../../manual/library/#SparseIdentification.MetriplecticSINDy"><code>MetriplecticSINDy</code></a> enforces this relation inside every thresholding pass across <a href="../../manual/library/#SparseIdentification.SINDyData"><code>SINDyData</code></a>, <a href="../../manual/library/#SparseIdentification.WeakData"><code>WeakData</code></a>, and <a href="../../manual/library/#SparseIdentification.TrajectoryData"><code>TrajectoryData</code></a>, driving <span>$\|P \nabla S_{\mathrm{ent}}\|_\infty$</span> to zero and <span>$\|G(z) \nabla H\|_\infty$</span> to <span>$\le 2 \times 10^{-15}$</span> across all training snapshots, and keeping the learned total energy conserved to <span>$\sim 10^{-8}$</span> under <code>Gauss(2)</code> (with true-energy oscillation bounded at <span>$\sim 1.1 \times 10^{-2}$</span>).</li><li><strong>Positive semidefiniteness of <span>$G(z)$</span> enforces the Second Law; the fitted linear entropy preserves coordinate monotonicity and shift invariance.</strong> Because <span>$\dot{S}_{\mathrm{ent}} = \nabla S_{\mathrm{ent}}^\top G(z) \nabla S_{\mathrm{ent}}$</span> with <span>$G(z) \succeq 0$</span> and <span>$P \nabla S_{\mathrm{ent}} = 0$</span>, every identified metriplectic model satisfies <span>$\dot{S}_{\mathrm{ent}}(t) \ge 0$</span> everywhere in phase space for its learned entropy potential <span>$S_{\mathrm{ent}}$</span>. In this example, sparsification selects the linear potential <span>$S_{\mathrm{ent}}(z) = b_S S$</span> with <span>$b_S &gt; 0$</span> (constant gradient <span>$\nabla S_{\mathrm{ent}} = (0, 0, b_S)^\top$</span>), so the coordinate entropy rate itself satisfies <span>$\dot{S}(t) = b_S \nabla S^\top G(z) \nabla S \ge 0$</span> everywhere and the dynamics remain invariant under shifts of the entropy origin <span>$S \to S + S_0$</span> (whereas a nonlinear admissible potential such as <span>$S + S^2$</span> would still satisfy <span>$\dot{S}_{\mathrm{ent}} \ge 0$</span> without guaranteeing <span>$\dot{S} \ge 0$</span> or shift invariance). Unconstrained classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a>, by contrast, fits <span>$\dot{S}$</span> with spurious <span>$S$</span>-dependent terms (<span>$0.083\sin(S) - 0.101\,S + 0.032\,S^2$</span>) that dip below <span>$\dot{S} = 0$</span> at turning points (violating the Second Law) and drive secular entropy and total-energy drift (reaching <span>$|\Delta H| \approx 0.24$</span> on <span>$S_0 = 1.0$</span>).</li><li><strong>Why multi-energy trajectories are essential for unconstrained baselines.</strong> Along any single trajectory of a metriplectic system, the First Law <span>$\frac{1}{2} p^2 - 3\cos(q) + S = H_0$</span> imposes an exact linear dependence among the basis functions <span>$(1, \cos(q), p^2, S)$</span>. Sampling three trajectories with distinct initial energies removes this exact collinearity so that classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> remains well-conditioned while still revealing the structural advantage of <a href="../../manual/library/#SparseIdentification.MetriplecticSINDy"><code>MetriplecticSINDy</code></a>.</li></ol></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../charged_particle/">« Charged Particle</a><a class="docs-footer-nextpage" href="../../references/">References »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Saturday 2 January 2027 12:41">Saturday 2 January 2027</span>. Using Julia version 1.13.6.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

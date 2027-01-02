@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Duffing Oscillator · SparseIdentification.jl</title><meta name="title" content="Duffing Oscillator · SparseIdentification.jl"/><meta property="og:title" content="Duffing Oscillator · SparseIdentification.jl"/><meta property="twitter:title" content="Duffing Oscillator · SparseIdentification.jl"/><meta name="description" content="Documentation for SparseIdentification.jl."/><meta property="og:description" content="Documentation for SparseIdentification.jl."/><meta property="twitter:description" content="Documentation for SparseIdentification.jl."/><meta property="og:url" content="https://JuliaRCM.github.io/SparseIdentification.jl/examples/duffing_oscillator/"/><meta property="twitter:url" content="https://JuliaRCM.github.io/SparseIdentification.jl/examples/duffing_oscillator/"/><link rel="canonical" href="https://JuliaRCM.github.io/SparseIdentification.jl/examples/duffing_oscillator/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">SparseIdentification.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><span class="tocitem">Mathematical Foundations</span><ul><li><a class="tocitem" href="../../theory/hamiltonian_systems/">Hamiltonian and Poisson Systems</a></li><li><a class="tocitem" href="../../theory/sindy/">Sparse Identification</a></li><li><a class="tocitem" href="../../theory/hamiltonian_sindy/">Hamiltonian SINDy</a></li><li><a class="tocitem" href="../../theory/metriplectic_sindy/">Metriplectic SINDy</a></li><li><a class="tocitem" href="../../theory/limitations/">Failure Modes and Scope</a></li></ul></li><li><span class="tocitem">User Manual</span><ul><li><a class="tocitem" href="../../manual/getting_started/">Getting Started</a></li><li><a class="tocitem" href="../../manual/basis/">Basis Libraries and Layers</a></li><li><a class="tocitem" href="../../manual/sparsification/">Regularisation, Threshold Selection, and Ensembles</a></li><li><a class="tocitem" href="../../manual/ecosystem/">JuliaGNI Integration</a></li><li><a class="tocitem" href="../../manual/library/">API Reference</a></li></ul></li><li><span class="tocitem">Examples</span><ul><li><input class="collapse-toggle" id="menuitem-4-1" type="checkbox"/><label class="tocitem" for="menuitem-4-1"><span class="docs-label">Classical SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../linear_oscillator/">Linear 2D Oscillator</a></li><li><a class="tocitem" href="../lorenz/">Lorenz Attractor</a></li><li><a class="tocitem" href="../cylinder_wake/">Cylinder Wake</a></li><li><a class="tocitem" href="../hyperbolic_system/">Hyperbolic Slow-Manifold System</a></li><li><a class="tocitem" href="../damped_cubic_oscillator/">Damped Cubic Oscillator</a></li><li><a class="tocitem" href="../van_der_pol/">Van der Pol Oscillator</a></li><li><a class="tocitem" href="../hopf_bifurcation/">Parametric Hopf Bifurcation</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-2" type="checkbox" checked/><label class="tocitem" for="menuitem-4-2"><span class="docs-label">Hamiltonian and Poisson SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../ideal_mass_spring/">Ideal Mass–Spring</a></li><li><a class="tocitem" href="../ideal_pendulum/">Ideal Pendulum</a></li><li><a class="tocitem" href="../nonlinear_oscillator/">Nonlinear Oscillator</a></li><li class="is-active"><a class="tocitem" href>Duffing Oscillator</a><ul class="internal"><li><a class="tocitem" href="#Problem-Statement"><span>Problem Statement</span></a></li><li><a class="tocitem" href="#Mathematical-Formulation"><span>Mathematical Formulation</span></a></li><li><a class="tocitem" href="#Identification-Setup"><span>Identification Setup</span></a></li><li><a class="tocitem" href="#Quantitative-Results"><span>Quantitative Results</span></a></li><li><a class="tocitem" href="#Discussion"><span>Discussion</span></a></li></ul></li><li><a class="tocitem" href="../toda_lattice/">Toda Lattice</a></li><li><a class="tocitem" href="../point_vortices/">Planar Point Vortices</a></li><li><a class="tocitem" href="../kepler_problem/">Gravitational Kepler Problem</a></li><li><a class="tocitem" href="../charged_particle/">Charged Particle</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-4-3" type="checkbox"/><label class="tocitem" for="menuitem-4-3"><span class="docs-label">Metriplectic SINDy</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../damped_nonlinear_oscillator/">Damped Nonlinear Oscillator</a></li></ul></li></ul></li><li><a class="tocitem" href="../../references/">References</a></li><li><a class="tocitem" href="../../releasenotes/">Release Notes</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Examples</a></li><li><a class="is-disabled">Hamiltonian and Poisson SINDy</a></li><li class="is-active"><a href>Duffing Oscillator</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Duffing Oscillator</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/JuliaRCM/SparseIdentification.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/JuliaRCM/SparseIdentification.jl/blob/main/docs/src/examples/duffing_oscillator.md" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Duffing-Oscillator"><a class="docs-heading-anchor" href="#Duffing-Oscillator">Duffing Oscillator</a><a id="Duffing-Oscillator-1"></a><a class="docs-heading-anchor-permalink" href="#Duffing-Oscillator" title="Permalink"></a></h1><h2 id="Problem-Statement"><a class="docs-heading-anchor" href="#Problem-Statement">Problem Statement</a><a id="Problem-Statement-1"></a><a class="docs-heading-anchor-permalink" href="#Problem-Statement" title="Permalink"></a></h2><p>The double-well Duffing oscillator is benchmark L9 of <a href="../../references/#LeeTraskStinis2021">LeeTraskStinis2021</a>. In its undamped, unforced form, a quartic double-well potential partitions phase space into two symmetric potential wells separated by a figure-eight homoclinic separatrix passing through the unstable saddle at the origin. Small non-conservative perturbations near the separatrix cause spurious well-hopping and secular energy drift. Adding linear damping collapses orbits into one of the stable well minima, while harmonic forcing induces nonlinear resonance and chaotic switching across the barrier. This benchmark evaluates <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> versus classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> on the conservative double-well system and identifies the autonomous damped Duffing oscillator from noisy data using <code>GeometricProblems.DuffingOscillator</code>.</p><h2 id="Mathematical-Formulation"><a class="docs-heading-anchor" href="#Mathematical-Formulation">Mathematical Formulation</a><a id="Mathematical-Formulation-1"></a><a class="docs-heading-anchor-permalink" href="#Mathematical-Formulation" title="Permalink"></a></h2><p>On canonical phase space <span>$z = (q, p)^\top \in \mathbb{R}^2$</span>, <code>GeometricProblems.DuffingOscillator</code> defines the conservative Hamiltonian with mass <span>$m$</span>, linear stiffness <span>$\alpha$</span>, and cubic nonlinearity <span>$\beta$</span> as</p><p class="math-container">\[H(q, p) = \frac{p^2}{2m} + \frac{\alpha}{2} q^2 + \frac{\beta}{4} q^4 ,\]</p><p>yielding the canonical equations <span>$\dot{q} = p / m$</span>, <span>$\dot{p} = -\alpha q - \beta q^3$</span>. Choosing the double-well parameters <span>$(m, \alpha, \beta) = (1, -1, 1)$</span> gives</p><p class="math-container">\[H(q, p) = \frac{1}{2} p^2 - \frac{1}{2} q^2 + \frac{1}{4} q^4 ,\]</p><p>with stable potential minima at <span>$(q, p) = (\pm 1, 0)$</span> (<span>$H = -\frac{1}{4}$</span>), an unstable hyperbolic saddle at <span>$(0, 0)$</span> (<span>$H = 0$</span>), and the figure-eight homoclinic separatrix <span>$p = \pm q\sqrt{1 - q^2 / 2}$</span>.</p><p>With linear damping <span>$\delta$</span> and harmonic forcing <span>$\gamma \sin(\omega t)$</span>, <code>DuffingOscillator.odeproblem</code> defines the first-order ODE</p><p class="math-container">\[\begin{aligned}
+\dot{q} &amp;= \frac{p}{m} , \\
+\dot{p} &amp;= -\alpha q - \beta q^3 - \delta p + \gamma \sin(\omega t) .
+\end{aligned}\]</p><p>Setting <span>$\delta = 0.2, \gamma = 0$</span> yields an autonomous dissipative double-well system whose trajectories spiral into one of the stable equilibria <span>$(\pm 1, 0)$</span>, whereas adding periodic forcing (<span>$\gamma = 0.3, \omega = 1.0$</span>) produces a non-autonomous forced-damped oscillator.</p><h2 id="Identification-Setup"><a class="docs-heading-anchor" href="#Identification-Setup">Identification Setup</a><a id="Identification-Setup-1"></a><a class="docs-heading-anchor-permalink" href="#Identification-Setup" title="Permalink"></a></h2><p>Two identification experiments are performed with deterministic seeded RNGs:</p><ol><li><strong>Conservative double-well oscillator (<code>DuffingOscillator.hodeproblem</code>):</strong> Four trajectories spanning intra-well and cross-barrier energies — <span>$(0.2, 0), (1.6, 0), (-1.5, 0.8), (0, 1.2)$</span> — are integrated over <span>$t \in [0, 6]$</span> with <span>$\Delta t = 0.05$</span> via <code>Gauss(2)</code> (<span>$484$</span> samples total) and corrupted with additive Gaussian derivative noise <span>$\eta = 0.35$</span>. <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a><code>(hamiltonian_basis(polyorder = 4); λ = 0.05)</code> (<span>$14$</span> scalar candidates) is compared against classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a><code>(CompoundBasis(polyorder = 3); λ = 0.05)</code> (<span>$10$</span> terms per component, <span>$20$</span> parameters) on the identical noisy dataset.</li><li><strong>Damped autonomous double-well oscillator (<code>DuffingOscillator.odeproblem</code>):</strong> A trajectory from <span>$(1.8, 0.5)$</span> with <span>$\delta = 0.2, \gamma = 0$</span> over <span>$t \in [0, 30]$</span> at <span>$\Delta t = 0.02$</span> (<span>$1501$</span> samples) is identified via <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> on clean <code>SINDyData</code> and on noisy observations (<span>$\eta = 0.02$</span>) via <a href="../../manual/library/#SparseIdentification.WeakData"><code>WeakData</code></a> with <code>WeakTestBasis(order = 4, nsubdomains = 150, points_per_subdomain = 31)</code>. For reference, a harmonically forced damped trajectory (<span>$\gamma = 0.3, \omega = 1.0$</span>) is also integrated to contrast autonomous dissipation with non-autonomous forced dynamics.</li></ol><h2 id="Quantitative-Results"><a class="docs-heading-anchor" href="#Quantitative-Results">Quantitative Results</a><a id="Quantitative-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Quantitative-Results" title="Permalink"></a></h2><h3 id="Conservative-Double-Well-Recovery:-HamiltonianSINDy-versus-Classical-SINDy"><a class="docs-heading-anchor" href="#Conservative-Double-Well-Recovery:-HamiltonianSINDy-versus-Classical-SINDy">Conservative Double-Well Recovery: <code>HamiltonianSINDy</code> versus Classical <code>SINDy</code></a><a id="Conservative-Double-Well-Recovery:-HamiltonianSINDy-versus-Classical-SINDy-1"></a><a class="docs-heading-anchor-permalink" href="#Conservative-Double-Well-Recovery:-HamiltonianSINDy-versus-Classical-SINDy" title="Permalink"></a></h3><pre><code class="language-julia hljs">using CairoMakie
+using GeometricEquations: HODEProblem, ODEProblem
+using GeometricIntegrators: Gauss, ImplicitMidpoint, RK4, integrate
+using GeometricProblems: DuffingOscillator
+using Random
+using SparseIdentification
+
+include(joinpath(pkgdir(SparseIdentification), &quot;docs&quot;, &quot;plot_helpers.jl&quot;))
+
+params_c = (m = 1.0, α = -1.0, β = 1.0)
+ics_c = [([0.2], [0.0]), ([1.6], [0.0]), ([-1.5], [0.8]), ([0.0], [1.2])]
+
+Z_cols = Vector{Vector{Float64}}()
+dZ_cols = Vector{Vector{Float64}}()
+for (q0_i, p0_i) in ics_c
+    sol_i = integrate(DuffingOscillator.hodeproblem(q0_i, p0_i;
+        timespan = (0.0, 6.0), timestep = 0.05, parameters = params_c), Gauss(2))
+    sd_i = SINDyData(sol_i)
+    for j in 1:nsamples(sd_i)
+        push!(Z_cols, sd_i.x[j])
+        push!(dZ_cols, sd_i.ẋ[j])
+    end
+end
+Z_c = reduce(hcat, Z_cols)
+dZ_c = reduce(hcat, dZ_cols)
+dZ_c_noisy = dZ_c .+ 0.35 .* randn(MersenneTwister(901), size(dZ_c))
+
+res_h = identify(SINDyData(Z_c, dZ_c_noisy),
+    HamiltonianSINDy(hamiltonian_basis(polyorder = 4); λ = 0.05))
+res_s = identify(SINDyData(Z_c, dZ_c_noisy),
+    SINDy(CompoundBasis(polyorder = 3); λ = 0.05))
+
+(
+    nsamples = size(Z_c, 2),
+    hamiltonian_sindy = (nterms = nterms(res_h), H = equations(res_h)),
+    classical_sindy = (nterms = nterms(res_s), eqs = equations(res_s))
+)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(nsamples = 484, hamiltonian_sindy = (nterms = 3, H = <span class="sgr34">0.49579174102435714</span>(p₁^<span class="sgr34">2</span>) - <span class="sgr34">0.5040154088529369</span>(q₁^<span class="sgr34">2</span>) + <span class="sgr34">0.2488639277139725</span>(q₁^<span class="sgr34">4</span>)), classical_sindy = (nterms = 5, eqs = Symbolics.Num[<span class="sgr34">0.9915834820487139</span>z₂, <span class="sgr34">1.0071977759651862</span>z₁ - <span class="sgr34">0.06741652849653311</span>z₂ - <span class="sgr34">0.9957148661478175</span>(z₁^<span class="sgr34">3</span>) + <span class="sgr34">0.051970446647099516</span>(z₂^<span class="sgr34">3</span>)]))</code></pre><p>Under <span>$\eta = 0.35$</span> derivative noise, <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> recovers the exact three-term quartic Hamiltonian <span>$H_{\mathrm{id}}(q, p) \approx 0.4958\,p^2 - 0.5040\,q^2 + 0.2489\,q^4$</span> with zero spurious monomials. Classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> retains two spurious non-conservative damping/anti-damping terms in <span>$\dot{p}$</span> (<span>$-0.0674\,p + 0.0520\,p^3$</span>), destroying Hamiltonian structure.</p><pre><code class="language-julia hljs"># Long-time rollout on a held-out cross-well orbit (q₀ = 1.45, p₀ = 0.35, H₀ &gt; 0)
+q0_t, p0_t = [1.45], [0.35]
+tspan_c = (0.0, 60.0)
+dt_c = 0.02
+
+sol_c_ref = integrate(DuffingOscillator.hodeproblem(q0_t, p0_t;
+    timespan = tspan_c, timestep = dt_c, parameters = params_c), ImplicitMidpoint())
+sol_c_h = integrate(HODEProblem(res_h, tspan_c, dt_c, q0_t, p0_t), ImplicitMidpoint())
+sol_c_s = integrate(ODEProblem(res_s, tspan_c, dt_c, vcat(q0_t, p0_t)), RK4())
+
+idx_c = collect(eachindex(sol_c_ref.q))
+ts_c = Float64[sol_c_ref.t[n] for n in idx_c]
+
+H_true(q, p) = DuffingOscillator.hamiltonian(0.0, q, p, params_c)
+a_h = (a = parameters(res_h),)
+H_id(q, p) = res_h.hamiltonian.H(0.0, q, p, a_h)
+
+H0_c = H_true(q0_t, p0_t)
+Hid0_c = H_id(q0_t, p0_t)
+
+dH_ref = [max(abs(H_true(collect(sol_c_ref.q[n]), collect(sol_c_ref.p[n])) - H0_c), 1e-16) for n in idx_c]
+dH_h = [max(abs(H_true(collect(sol_c_h.q[n]), collect(sol_c_h.p[n])) - H0_c), 1e-16) for n in idx_c]
+dHid_h = [max(abs(H_id(collect(sol_c_h.q[n]), collect(sol_c_h.p[n])) - Hid0_c), 1e-16) for n in idx_c]
+dH_s = [max(abs(H_true([sol_c_s.q[n][1]], [sol_c_s.q[n][2]]) - H0_c), 1e-16) for n in idx_c]
+
+apply_monograph_theme!()
+fig_c = Figure(size = (940, 420))
+
+# Panel (a): Double-well Hamiltonian contours and phase orbits
+qg = range(-1.8, 1.8; length = 140)
+pg = range(-1.4, 1.4; length = 140)
+H_grid = [H_true([q], [p]) for q in qg, p in pg]
+
+ax_ph = Axis(fig_c[1, 1];
+    xlabel = L&quot;Position $q$&quot;,
+    ylabel = L&quot;Momentum $p$&quot;,
+    title = &quot;(a) Conservative double-well contours and orbits&quot;)
+contour!(ax_ph, collect(qg), collect(pg), H_grid;
+    levels = [-0.15, 0.0, 0.35], color = (MONOGRAPH_PALETTE.grey, 0.5), linewidth = 1.1)
+lines!(ax_ph, [sol_c_s.q[n][1] for n in idx_c], [sol_c_s.q[n][2] for n in idx_c];
+    color = MONOGRAPH_PALETTE.vermilion, linewidth = 1.3, label = &quot;Classical SINDy (5 terms)&quot;)
+lines!(ax_ph, [sol_c_ref.q[n][1] for n in idx_c], [sol_c_ref.p[n][1] for n in idx_c];
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.0, label = &quot;Reference&quot;)
+lines!(ax_ph, [sol_c_h.q[n][1] for n in idx_c], [sol_c_h.p[n][1] for n in idx_c];
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.7,
+    label = &quot;HamiltonianSINDy (3 terms)&quot;)
+Legend(fig_c[2, 1], ax_ph; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+# Panel (b): Long-time energy error over t ∈ [0, 60]
+ax_en = Axis(fig_c[1, 2];
+    yscale = log10,
+    xlabel = L&quot;Time $t$&quot;,
+    ylabel = L&quot;$|H(z(t)) - H(z(0))|$&quot;,
+    title = &quot;(b) Long-time energy conservation&quot;)
+lines!(ax_en, ts_c, dH_s;
+    color = MONOGRAPH_PALETTE.vermilion, linewidth = 1.8, label = &quot;Classical SINDy (true H)&quot;)
+lines!(ax_en, ts_c, dH_h;
+    color = MONOGRAPH_PALETTE.blue, linewidth = 1.7, label = &quot;H-SINDy (true H)&quot;)
+lines!(ax_en, ts_c, dHid_h;
+    color = MONOGRAPH_PALETTE.bluish_green, linestyle = :dash, linewidth = 1.7,
+    label = &quot;H-SINDy (identified H)&quot;)
+lines!(ax_en, ts_c, dH_ref;
+    color = MONOGRAPH_PALETTE.black, linestyle = :dot, linewidth = 1.6,
+    label = &quot;Reference (ImplicitMidpoint)&quot;)
+Legend(fig_c[2, 2], ax_en; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+save_figure(&quot;duffing_conservative.png&quot;, fig_c)</code></pre><p><img src="../duffing_conservative.png" alt="Conservative double-well Duffing phase contours, orbits, and long-time energy conservation"/></p><h3 id="Damped-Autonomous-Identification-and-Forced-Damped-Trajectory"><a class="docs-heading-anchor" href="#Damped-Autonomous-Identification-and-Forced-Damped-Trajectory">Damped Autonomous Identification and Forced-Damped Trajectory</a><a id="Damped-Autonomous-Identification-and-Forced-Damped-Trajectory-1"></a><a class="docs-heading-anchor-permalink" href="#Damped-Autonomous-Identification-and-Forced-Damped-Trajectory" title="Permalink"></a></h3><pre><code class="language-julia hljs">params_d = (m = 1.0, α = -1.0, β = 1.0, δ = 0.2, γ = 0.0, ω = 0.0)
+x0_d = [1.8, 0.5]
+tspan_d = (0.0, 30.0)
+dt_d = 0.02
+
+sol_d_ref = integrate(DuffingOscillator.odeproblem(x0_d;
+    timespan = tspan_d, timestep = dt_d, parameters = params_d), RK4())
+idx_d = collect(eachindex(sol_d_ref.q))
+ts_d = Float64[sol_d_ref.t[n] for n in idx_d]
+X_d = reduce(hcat, [collect(sol_d_ref.q[n]) for n in idx_d])
+
+# Clean and noisy weak identification of the autonomous damped double-well ODE
+res_d_clean = identify(SINDyData(sol_d_ref), SINDy(CompoundBasis(polyorder = 3); λ = 0.05))
+X_d_noisy = X_d .+ 0.02 .* randn(MersenneTwister(902), size(X_d))
+tb_d = WeakTestBasis(order = 4, nsubdomains = 150, points_per_subdomain = 31)
+res_d_wk = identify(WeakData(ts_d, X_d_noisy), SINDy(CompoundBasis(polyorder = 3); λ = 0.05);
+    test_basis = tb_d)
+
+sol_d_wk = integrate(ODEProblem(res_d_wk, tspan_d, dt_d, x0_d), RK4())
+
+# Forced-damped reference trajectory (γ = 0.3, ω = 1.0, non-autonomous)
+params_f = DuffingOscillator.default_ode_parameters()
+sol_f = integrate(DuffingOscillator.odeproblem([0.5, 0.0];
+    timespan = (0.0, 80.0), timestep = 0.02, parameters = params_f), RK4())
+idx_f = collect(eachindex(sol_f.q))
+
+apply_monograph_theme!()
+fig_d = Figure(size = (940, 410))
+
+# Panel (a): Autonomous damped spiral into potential well (q = 1, p = 0)
+ax_da = Axis(fig_d[1, 1];
+    xlabel = L&quot;Position $q$&quot;,
+    ylabel = L&quot;Momentum $p$&quot;,
+    title = &quot;(a) Damped autonomous Duffing (δ = 0.2, γ = 0)&quot;)
+scatter!(ax_da, vec(X_d_noisy[1, 1:5:end]), vec(X_d_noisy[2, 1:5:end]);
+    color = (MONOGRAPH_PALETTE.grey, 0.3), markersize = 4, label = &quot;Noisy observations (η = 0.02)&quot;)
+lines!(ax_da, [sol_d_ref.q[n][1] for n in idx_d], [sol_d_ref.q[n][2] for n in idx_d];
+    color = MONOGRAPH_PALETTE.black, linewidth = 2.2, label = &quot;Reference&quot;)
+lines!(ax_da, [sol_d_wk.q[n][1] for n in idx_d], [sol_d_wk.q[n][2] for n in idx_d];
+    color = MONOGRAPH_PALETTE.blue, linestyle = :dash, linewidth = 1.7,
+    label = &quot;Weak SINDy (4 terms)&quot;)
+scatter!(ax_da, [-1.0, 1.0], [0.0, 0.0];
+    color = MONOGRAPH_PALETTE.bluish_green, marker = :star5, markersize = 11,
+    label = &quot;Stable wells (±1, 0)&quot;)
+Legend(fig_d[2, 1], ax_da; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+# Panel (b): Forced-damped double-well trajectory (δ = 0.2, γ = 0.3, ω = 1.0)
+ax_df = Axis(fig_d[1, 2];
+    xlabel = L&quot;Position $q$&quot;,
+    ylabel = L&quot;Momentum $p$&quot;,
+    title = &quot;(b) Forced-damped trajectory (δ = 0.2, γ = 0.3, ω = 1)&quot;)
+lines!(ax_df, [sol_f.q[n][1] for n in idx_f], [sol_f.q[n][2] for n in idx_f];
+    color = MONOGRAPH_PALETTE.vermilion, linewidth = 1.2,
+    label = &quot;Non-autonomous forced orbit (t ∈ [0, 80])&quot;)
+scatter!(ax_df, [-1.0, 1.0], [0.0, 0.0];
+    color = MONOGRAPH_PALETTE.bluish_green, marker = :star5, markersize = 11,
+    label = &quot;Unforced well minima (±1, 0)&quot;)
+Legend(fig_d[2, 2], ax_df; orientation = :horizontal, nbanks = 2,
+    tellheight = true, tellwidth = false)
+
+save_figure(&quot;duffing_damped.png&quot;, fig_d)
+
+(
+    damped_clean = (nterms = nterms(res_d_clean), eqs = equations(res_d_clean)),
+    damped_weak = (nterms = nterms(res_d_wk), eqs = equations(res_d_wk))
+)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">(damped_clean = (nterms = 4, eqs = Symbolics.Num[<span class="sgr34">0.9999999999999997</span>z₂, <span class="sgr34">0.9999999999999998</span>z₁ - <span class="sgr34">0.19999999999999998</span>z₂ - <span class="sgr34">1.0000000000000002</span>(z₁^<span class="sgr34">3</span>)]), damped_weak = (nterms = 4, eqs = Symbolics.Num[<span class="sgr34">0.9998321369512474</span>z₂, <span class="sgr34">0.9963292347494842</span>z₁ - <span class="sgr34">0.1970999637518526</span>z₂ - <span class="sgr34">0.9943098163947998</span>(z₁^<span class="sgr34">3</span>)]))</code></pre><p><img src="../duffing_damped.png" alt="Autonomous damped double-well identification and forced-damped Duffing trajectory"/></p><h2 id="Discussion"><a class="docs-heading-anchor" href="#Discussion">Discussion</a><a id="Discussion-1"></a><a class="docs-heading-anchor-permalink" href="#Discussion" title="Permalink"></a></h2><ol><li><strong>Structural protection against spurious dissipation near a double-well barrier.</strong> In the conservative double-well Duffing oscillator, classical <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> retains spurious odd momentum terms <span>$-0.067\,p + 0.052\,p^3$</span> under <span>$\eta = 0.35$</span> derivative noise. Because the linear damping term removes energy at moderate velocities, the classical SINDy trajectory loses energy monotonically and falls across the homoclinic barrier <span>$H = 0$</span> into a single potential well (visible in panel (a) of the conservative figure), whereas <a href="../../manual/library/#SparseIdentification.HamiltonianSINDy"><code>HamiltonianSINDy</code></a> closely preserves the closed cross-well orbit without secular energy drift, with <code>ImplicitMidpoint()</code> keeping <span>$|\Delta H_{\mathrm{id}}(t)| \lesssim 10^{-4}$</span> across <span>$t \in [0, 60]$</span>.</li><li><strong>Damped autonomous recovery with <code>WeakData</code>.</strong> When physical dissipation (<span>$\delta = 0.2$</span>) is present, <a href="../../manual/library/#SparseIdentification.SINDy"><code>SINDy</code></a> with <a href="../../manual/library/#SparseIdentification.WeakData"><code>WeakData</code></a> recovers all four autonomous terms <span>$(\dot{q} = p,\; \dot{p} = q - q^3 - 0.2 p)$</span> accurately from noisy observations, capturing both the cross-barrier loop and the damped spiral into the right-hand well <span>$(+1, 0)$</span>.</li><li><strong>Autonomous versus forced-damped scope.</strong> The forced Duffing oscillator (<span>$\gamma = 0.3, \omega = 1.0$</span>) is explicitly time-dependent (<span>$\gamma \sin(\omega t)$</span>); discovering non-autonomous forcing requires either augmenting the state with time/phase coordinates <span>$(\cos \omega t, \sin \omega t)$</span> or supplying the forcing as an external control input.</li></ol></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../nonlinear_oscillator/">« Nonlinear Oscillator</a><a class="docs-footer-nextpage" href="../toda_lattice/">Toda Lattice »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Saturday 2 January 2027 12:41">Saturday 2 January 2027</span>. Using Julia version 1.13.6.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
